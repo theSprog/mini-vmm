@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
 | 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci · vfio-user · sev-csv |
 | 11 | ptp-kvm · virtio-blk · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
-| 12 | virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
+| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
 | 13 | virtio-gpu-venus · virtio-fs · sriov-pf-driver · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy |
 
@@ -486,6 +486,8 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 - [ ] feature 协商只接受双方都支持的位，guest 写入 0 状态时设备完整复位
 - [ ] 每个 virtqueue 有独立的 MSI-X vector，也支持没有 MSI-X 时退回 INTx
 - [ ] 第一个设备是 virtio-rng（只有一个队列、设备到驱动单向），guest 从 `/dev/hwrng` 读到数据
+- [ ] 裸 payload 扮演不守约定的驱动：描述符指向越界 GPA、chain 成环或超长、读写方向标反、avail idx 一次跳过整个队列、`DRIVER_OK` 之前发通知、写入设备没提供的 feature、队列启用后改队列大小、请求处理到一半时复位设备。每一种 VMM 都不崩溃，拒绝时输出诊断（queue、desc、flags、len、GPA），guest 写 0 复位后设备恢复可用
+- [ ] guest 侧 fuzz payload 随机写 transport 寄存器和描述符，VMM 用 ASan/UBSan 构建跑满规定时长没有报告
 
 ### virtio-blk — 半虚拟化磁盘
 
@@ -502,6 +504,14 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 - [ ] 复用 emu-net 的 TAP 后端，RX/TX 队列和控制队列工作正常，guest 与 host 互通
 - [ ] 支持 checksum offload 和 TSO，guest 和 TAP 两侧的 offload 设置一致
 - [ ] 同一负载下和 emu-net 对比每包的 exit 次数和吞吐，结论写进笔记
+
+### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
+
+依赖: virtio-blk, virtio-net · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`
+
+- [ ] `tools/build_guest_kernel.sh` 能用钉住 commit 以外的树（主线最新、mst/vhost.git）构建，并能叠加调试配置片段（KASAN、`DMA_API_DEBUG`、`DEBUG_SG`、lockdep）
+- [ ] virtio 设备有故障注入选项，可单独开关每一种违规：used 环的 `len` 超过 buffer、`id` 越界或重复、used idx 跳跃、配置变更中断风暴、`FEATURES_OK` 之后改变 feature；每次注入的位置和次数有日志
+- [ ] 每种注入下 guest 的结果分成三类记录：报错并停用设备、静默容忍、崩溃或调试选项报告；后两类整理成可复现用例，按上游流程报告或修复
 
 ### virtio-mmio — 第二种 transport
 
