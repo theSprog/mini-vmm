@@ -2,11 +2,15 @@
 """tests/fuzz/mkseeds.py — 生成 fuzz 的种子语料
 
 种子的作用是让 libFuzzer 从“已经能走到深处”的输入开始变异，而不是
-先花几百万次执行去猜 ELF 魔数和 HdrS。这里给两类：
+先花几百万次执行去猜 ELF 魔数、HdrS 或者一条合法的 descriptor chain。
+内核加载器的种子有两类：
 
   1. 手写的最小合法镜像。不依赖机器上有没有真内核，CI 里也能跑。
   2. 真 vmlinux / bzImage 的头部切片（如果找得到）。真镜像的 header
      字段组合是手写不出来的，切片保留了它们，又不会让语料变成几十 MB。
+
+virtqueue 的种子是几条合法的 chain（direct、indirect、EVENT_IDX、满队列），
+fuzz 从合法输入出发，变异一两个字段就能走到各条拒绝路径。
 
 用法：mkseeds.py <输出目录>          可选 VMLINUX= / BZIMAGE= 环境变量
 """
@@ -85,6 +89,35 @@ def head_of(path, nbytes):
         return None
 
 
+# virtqueue_fuzz 的输入：3 字节头 + slot A 镜像 + slot B 镜像 + 操作串。
+# 布局常量和 tests/fuzz/virtqueue_fuzz.c 里的一致，那边改了这里要跟着改
+VQ_SLOT_A = 0x800
+VQ_SLOT_B = 0x400
+VQ_DESC, VQ_AVAIL, VQ_USED = 0x000, 0x100, 0x140
+VQ_F_NEXT, VQ_F_WRITE, VQ_F_INDIRECT = 1, 2, 4
+
+
+def vq_image(log2num, descs, heads, event_idx=False, indirect=False,
+             cap=8, tables=(), slot_b=b"", ops=()):
+    """descs: {index: (addr, len, flags, next)}；heads: 依次放进 avail ring；
+    tables: [(gpa, [(addr, len, flags, next), ...])]；ops: [(offset, u16)]"""
+    num = 1 << log2num
+    a = bytearray(VQ_SLOT_A)
+    for i, d in descs.items():
+        struct.pack_into("<QIHH", a, VQ_DESC + 16 * i, *d)
+    for gpa, entries in tables:
+        for i, d in enumerate(entries):
+            struct.pack_into("<QIHH", a, gpa + 16 * i, *d)
+    for i, h in enumerate(heads):
+        struct.pack_into("<H", a, VQ_AVAIL + 4 + 2 * (i % num), h)
+    struct.pack_into("<H", a, VQ_AVAIL + 2, len(heads))
+    hdr = bytes([log2num, (1 if event_idx else 0) | (2 if indirect else 0),
+                 cap - 1])
+    b = bytes(slot_b).ljust(VQ_SLOT_B, b"\0")
+    tail = b"".join(struct.pack("<HH", off, v) for off, v in ops)
+    return hdr + bytes(a) + b + tail
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -92,8 +125,10 @@ def main():
     root = sys.argv[1]
     elf_dir = os.path.join(root, "elf")
     bz_dir = os.path.join(root, "bzimage")
+    vq_dir = os.path.join(root, "virtqueue")
     os.makedirs(elf_dir, exist_ok=True)
     os.makedirs(bz_dir, exist_ok=True)
+    os.makedirs(vq_dir, exist_ok=True)
 
     seeds = {}
 
@@ -139,6 +174,26 @@ def main():
         if blob:
             seeds[os.path.join(bz_dir, "real_bzimage_head")] = blob
 
+
+    # --- virtqueue ---
+    # out + in 两段的 chain，第二段在 slot B
+    seeds[os.path.join(vq_dir, "chain")] = vq_image(
+        3, {0: (0x400, 16, VQ_F_NEXT, 1), 1: (0x1000, 64, VQ_F_WRITE, 0)}, [0])
+    # direct 段之后接 indirect table
+    seeds[os.path.join(vq_dir, "indirect")] = vq_image(
+        3, {2: (0x400, 8, VQ_F_NEXT, 3), 3: (0x600, 32, VQ_F_INDIRECT, 0)}, [2],
+        indirect=True,
+        tables=[(0x600, [(0x480, 8, VQ_F_NEXT, 1), (0x1100, 16, VQ_F_WRITE, 0)])])
+    # EVENT_IDX：第一轮之后驱动再放一个条目、改 used_event
+    seeds[os.path.join(vq_dir, "event_idx_more")] = vq_image(
+        2, {0: (0x400, 8, VQ_F_WRITE, 0), 1: (0x480, 8, VQ_F_WRITE, 0)}, [0],
+        event_idx=True,
+        ops=[(VQ_AVAIL + 4 + 2, 1), (VQ_AVAIL + 4 + 2 * 4, 1), (VQ_AVAIL + 2, 2)])
+    # 一次放满整个队列，然后 avail idx 继续往前走
+    seeds[os.path.join(vq_dir, "full_queue")] = vq_image(
+        4, {i: (0x400 + 16 * i, 16, VQ_F_WRITE, 0) for i in range(16)},
+        list(range(16)), ops=[(VQ_AVAIL + 2, 20)])
+
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
     here = os.path.dirname(os.path.abspath(__file__))
     regress = os.path.join(here, "regress")
@@ -150,7 +205,12 @@ def main():
             blob = head_of(os.path.join(regress, fn), 1 << 20)
             if blob is None:
                 continue
-            sub = elf_dir if fn.startswith("elf-") else bz_dir
+            if fn.startswith("elf-"):
+                sub = elf_dir
+            elif fn.startswith("vq-"):
+                sub = vq_dir
+            else:
+                sub = bz_dir
             seeds[os.path.join(sub, "regress_" + fn)] = blob
             n_regress += 1
 
@@ -158,9 +218,9 @@ def main():
         with open(path, "wb") as f:
             f.write(blob)
 
-    print("seeds: %d in %s (elf=%d bzimage=%d, regress=%d)" % (
-        len(seeds), root,
-        len(os.listdir(elf_dir)), len(os.listdir(bz_dir)), n_regress))
+    print("seeds: %d in %s (elf=%d bzimage=%d virtqueue=%d, regress=%d)" % (
+        len(seeds), root, len(os.listdir(elf_dir)), len(os.listdir(bz_dir)),
+        len(os.listdir(vq_dir)), n_regress))
     return 0
 
 

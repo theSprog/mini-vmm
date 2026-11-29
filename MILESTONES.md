@@ -28,7 +28,7 @@
 | 5 | pci-msi ✓ |
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
-| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue · fw-cfg-seabios · iommufd-selftest |
+| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
 | 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci · vfio-user · sev-csv |
 | 11 | ptp-kvm · virtio-blk · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
@@ -474,9 +474,9 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: guest-memory · 参考: OASIS VirtIO Spec（Basic Facilities、Split Virtqueues）、`linux/virtio_ring.h`
 
-- [ ] 解析 descriptor chain，支持 indirect descriptor，生成 used ring 条目，处理 idx 回绕，支持 event idx 通知抑制
-- [ ] 越界地址、成环的 chain、超长 chain、读写方向不符都会被拒绝并输出诊断（queue index、desc index、flags、len、GPA）
-- [ ] 不依赖任何 transport，用合成的内存镜像做单元测试和 fuzz；每类拒绝都有 mutant 能让测试变红
+- [x] 解析 descriptor chain，支持 indirect descriptor，生成 used ring 条目，处理 idx 回绕，支持 event idx 通知抑制
+- [x] 越界地址、成环的 chain、超长 chain、读写方向不符都会被拒绝并输出诊断（queue index、desc index、flags、len、GPA）
+- [x] 不依赖任何 transport，用合成的内存镜像做单元测试和 fuzz；每类拒绝都有 mutant 能让测试变红
 
 ### virtio-pci — Modern VirtIO-PCI transport
 

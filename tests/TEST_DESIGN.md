@@ -224,12 +224,13 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E37 | 换内核检查工具（`kbump` suite，判据是脚本里现造的一对新旧假源码树，期望结果按构造方式算出：新树每个文件前插 100 行、改掉一行、把一个函数挪到另一个文件、另有一个两边相同的文件）：`remap` 只自动改写能用上下文标识符确认的引用，挪了文件或改了内容的给 SUGGEST 或 UNRESOLVED，`--apply` 只写确认过的那部分、重复执行结果不变、读后文件被改过就拒绝写；`refs` 报出新树里不存在的文件、超出范围的行号和找不到的函数名，仓库自己的路径不查；`logs` 报出日志里没有的引用行；`expect-not` 报出源码里找不到的反向断言；用法错误退出码 2 | **PASS** — `kbump` 9/9。对照：12 个手工 mutant（去重、已正确的引用被跳过、SUGGEST 被应用、仓库路径不跳过、host/guest 分侧过滤、dry-run 写文件、退出码等）全部变红。真实数据：以 6.6.91 → 7.4-rc2 回放重写前的卷 05-07，24 处自动改写全部正确；对当前文档跑 `refs` 找出的行号偏移、函数改名、文件被删都是真错误 | `make test kbump` |
 | E38 | 教学 PCI 设备与自己写的 guest 驱动（`edu_test` 和 `edu-dev` suite，判据是本项目自己写下的规范 `include/devices/edu_regs.h`、PCI Local Bus 3.0 的 6.2.2、6.8，Linux `Documentation/core-api/dma-api.rst` 与 `include/trace/events/dma.h`，guest 的 `/proc`、sysfs 和配置空间）：设备层面，寄存器只认对齐的 4 字节访问、其他宽度读回全 1，缓冲区任意宽度可访问；INTx 电平等于 INT_STATUS != 0；MSI 只在原因位由 0 变 1 时发、ACK 不发；写 START 后 DMA 层一次都没被调用、START 读回 1，I/O 线程回调之后才搬运并置中断；执行中写 DMA 寄存器被丢弃，命令按 START 时取下的参数执行；长度 0、越界、偏移加长度回绕给 BAD_RANGE，Bus Master 关或地址出 RAM 给 BUS_ERROR，都不搬一个字节、照常计数和中断；设备交给 DMA 层的 host 缓冲区整段落在它自己的缓冲区里；复位丢弃执行中的命令。guest 层面，Arch guest 用镜像里的 linux-headers 编出模块，vermagic 等于 `uname -r`；驱动映射 BAR0、申请 MSI、注册 `/dev/edu0`，模块、字符设备、中断、`/proc/iomem` 占用、enable、Bus Master、MSI Enable 七样资源可见；MSI 与 INTx（IO-APIC 17-fasteoi）下各 20 轮 selftest：DMA 进设备经 MMIO 读回、MMIO 写入经 DMA 读回、越界 DMA 得 EINVAL、软件中断，中断数与完成数恰为 80 与 60；卸载后七样资源全部归还；加载卸载 100 次（MSI/INTx 交替）探测各 50 次，`dma:dma_alloc`/`dma:dma_free` 按设备过滤各 100 次，dmesg 无警告，之后资源全部归还；对照驱动（remove 漏掉 `dma_free_coherent`）10 次分配 0 次释放 | **PASS** — `edu_test` 122 checks / 13 cases（含 MSI-X 分项）；`edu-dev` 8/8。对照：11 个源码 mutant 全部变红（`tests/mutate.py edu-dev`），设备语义和缓冲区越过 BAR0 结尾的 6 个由单测挡住，不发 MSI、不拉 INTx、DMA 方向反、不计完成数、驱动 remove 漏掉 `pci_disable_device` 这 5 个各让 e2e 里对应的用例变红 | `make test unit edu-dev`；`tests/mutate.py edu-dev` |
 | E39 | MSI-X（`pci_bus_test`、`edu_test` 和 `pci-msix` suite，判据是 PCI Local Bus 3.0 的 6.8.2、6.8.3（屏蔽与 pending 在 6.8.3.5），本项目的 `include/devices/edu_regs.h`，Linux `drivers/pci/msi/msi.c` 的 `msix_capability_init` 与 `kernel/irq/chip.c` 的 lazy disable 语义，guest 的 `/proc/interrupts` 和配置空间）：核心层面，capability 的 Table Size 编码为 N-1、BIR 和偏移指向设备交出的 BAR，只有 Enable 与 Function Mask 可写；table 只接受对齐的 4/8 字节访问，其他宽度读回全 1、写丢弃且只记一次日志，地址 bit 1:0 读 0，Vector Control 只有 Mask 位，PBA 只读；Enable 之前 notify 只记 pending；单项 Mask 或 Function Mask 下 notify 只置 PBA 位，解除屏蔽时用此刻的表项补发一条并清 PBA；`pci_msix_clear_pending` 后解除屏蔽不补发；8 字节写先低后高，补发带的是新数据；32 位数据原样发出；MSI-X 打开后 INTx 撤下；复位后每项屏蔽、PBA 清零。edu 层面，INT_STATUS 第 n 字节新出现的位走第 n 项，字节被确认成 0 时清这一项的 pending。guest 层面，驱动 `pci_alloc_irq_vectors(4, 4, PCI_IRQ_MSIX)` 得到 4 行 PCI-MSIX；20 轮 selftest 每个向量的认领次数等于按轮数算出的值；`IRQ_DISABLE_UNLAZY` 让 `disable_irq` 写到设备，单项屏蔽、Function Mask、屏蔽期间确认三种情形的 PBA 和各向量次数逐字匹配；INTx 加载时 MSI-X 关闭、INTA 回到线上；卸载后 Enable 与 Function Mask 为 0；加载卸载 20 次无告警；VMM 日志无丢失消息和非法 table 访问 | **PASS** — `pci_bus_test` 373 checks / 24 cases，`edu_test` 122 checks / 13 cases；`pci-msix` 8/8。对照：18 个源码 mutant 全部变红（`tests/mutate.py pci-msix`），核心和 edu 的 13 个由单测挡住，guest 侧单项屏蔽无效、不补发、Function Mask 无效、确认后不清 pending、字节走错项这 5 个各让 e2e 里对应的用例变红 | `make test unit pci-msix`；`tests/mutate.py pci-msix` |
+| E40 | split virtqueue 设备侧（`virtqueue_test` 和 `virtqueue_fuzz`，判据是 OASIS VirtIO spec 的 Split Virtqueues 一章：Descriptor Table、Indirect Descriptors、Available Ring、Used Ring 的布局与规则，Used Buffer / Available Buffer Notification Suppression 两节和 `vring_need_event`，期望值由用例自己按布局写下的环推出，不照抄实现）：Queue Size 必须是 2 的幂，三块环按 16/2/4 字节对齐且连同 used_event/avail_event 整块落在 RAM 里；chain 按 next 展开成先只读后可写的段，0 长度的 descriptor 不占段也不去映射；direct 段之后接 indirect table，table 内 next 是表内下标，table 可以比队列长；push 只写条目，flush 才发布 used.idx；连续 70000 轮往返让 avail/used idx 越过 65535，之后一次放满整个队列仍按序取出；不协商 EVENT_IDX 时按 `NO_INTERRUPT` 决定通知、无视 used_event，协商后按 `vring_need_event` 判断、无视 flags，一批发布越过 used_event 只通知一次；关通知用 `NO_NOTIFY`（EVENT_IDX 下不碰 flags），开通知写 avail_event 并复查，期间到达的 buffer 由复查报告；avail idx 超前多于一个队列、head 越界、next 越界、成环（direct 和 indirect 各一）、buffer 越过 RAM 结尾或落进 hole、可写段之后出现只读段（含 0 长度）、未协商的 INDIRECT、INDIRECT 带 NEXT、嵌套 indirect、indirect 长度为 0 或不是 16 的倍数、indirect table 不在 RAM、总长超过 32 位、段数超过设备上限，每一种都让队列 broken、只打一条含 queue 号和对应 desc 的 addr/len/flags 的诊断、之后不再交出 chain，复位后恢复可用；设备经 `vq_fail_elem` 拒绝一个元素时诊断列出全部段。fuzz 的契约：交出的每一段整段落在某一块 RAM 里（两块 RAM 分开分配，中间是 hole）、长度大于 0、段数不超过 cap，map 从不以 0 长度调用，broken 之后不再交出 chain | **PASS** — `virtqueue_test` 238 checks / 34 cases；`virtqueue_fuzz` 32547717 runs / 301s，0 发现，种子语料覆盖 `vq_pop` 的每条拒绝分支。对照：19 个源码 mutant 全部变红（`tests/mutate.py virtqueue`），每类拒绝各拿掉一条检查，另有 idx 不回绕、`vring_need_event` 差一、EVENT_IDX 下仍看 flags、开通知不复查 | `make test unit`；`FUZZ_TIME=300 make test fuzz`；`tests/mutate.py virtqueue` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics` 7/7、`linux-boot` 8/8、`legacy-devices` 3/3（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
 
 ```sh
-make test unit                     # E1 E2 E3 E7 E13 E14 E17 E18 E20 E22 E24 E26 E28 E32 E33 E34 E35 E38 E39
+make test unit                     # E1 E2 E3 E7 E13 E14 E17 E18 E20 E22 E24 E26 E28 E32 E33 E34 E35 E38 E39 E40
 make test emu-net                  # E19 E21
 make test emu-blk                  # E23 E25
 make test pci-msi                  # E27
@@ -251,13 +252,14 @@ make test edu-dev                  # E38（需要 tools/build_arch_image.sh 生�
 tests/mutate.py edu-dev            # E38 对照
 make test pci-msix                 # E39（镜像要求同 edu-dev）
 tests/mutate.py pci-msix           # E39 对照
+tests/mutate.py virtqueue          # E40 对照
 make test arch-distro              # E31（需要 tools/build_arch_image.sh 生成的镜像）
 ARCH_DISTRO_BASELINE=1 tests/e2e/arch-distro.sh -a   # E31 基线
 ARCH_DISTRO_ONLINE=1 tests/e2e/arch-distro.sh -a     # E31 真实外网（需要 pasta）
 TMPDIR=$PWD/build tests/mutate.py arch-distro       # E31 对照
-make test negctl                   # E10 E26 E28 E32 E33 E34 E35（源码层 mutant）
+make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40（源码层 mutant）
 make test tables                   # E8
-FUZZ_TIME=300 make test fuzz       # E4 E5 E6
+FUZZ_TIME=300 make test fuzz       # E4 E5 E6 E40
 ./build/fuzz/elf_loader_fuzz         build/fuzz/artifacts/elf-crash-50a488df453d94bf401917e701686c4e8ae6bed5
 ./build/fuzz/elf_loader_fuzz_noalign build/fuzz/artifacts/elf-noalign-crash-8d3e279f900d453ddeffdcb924b3c391a947c0e7
 ```

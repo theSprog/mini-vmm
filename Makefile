@@ -70,7 +70,8 @@ SRCS := \
 	src/gdb/x86.c \
 	src/gdb/gdbstub.c \
 	src/monitor.c \
-	src/monitor_cmds.c
+	src/monitor_cmds.c \
+	src/virtio/virtqueue.c
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
@@ -215,7 +216,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/ioapic_test \
              $(BUILD)/tests/pic_test \
              $(BUILD)/tests/pit_test \
-             $(BUILD)/tests/acpi_pm_test
+             $(BUILD)/tests/acpi_pm_test \
+             $(BUILD)/tests/virtqueue_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
 # 严格版负责报出未对齐访问这类未定义行为（unit suite 用它），
@@ -226,7 +228,8 @@ CFLAGS_TEST_NOALIGN := $(CFLAGS_TEST) -fno-sanitize=alignment
 FUZZ_BINS := $(BUILD)/fuzz/elf_loader_fuzz \
              $(BUILD)/fuzz/bzimage_fuzz \
              $(BUILD)/fuzz/elf_loader_fuzz_noalign \
-             $(BUILD)/fuzz/bzimage_fuzz_noalign
+             $(BUILD)/fuzz/bzimage_fuzz_noalign \
+             $(BUILD)/fuzz/virtqueue_fuzz
 
 # 为什么每个加载器有两个 target：
 # 严格版一旦发现未对齐访问就立刻终止（-fno-sanitize-recover），这在
@@ -336,6 +339,14 @@ $(BUILD)/tests/kvm_stats_test: tests/unit/kvm_stats_test.c src/kvm_stats.c
 $(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/virtqueue_test: tests/unit/virtqueue_test.c src/virtio/virtqueue.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c src/virtio/virtqueue.c
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^)
 
 $(BUILD)/fuzz/elf_loader_fuzz: tests/fuzz/elf_loader_fuzz.c \
                                src/boot/elf_loader.c src/boot/image_file.c

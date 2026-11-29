@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
-# tests/offline/fuzz.sh — 内核加载器的 libFuzzer 跑批（不需要 /dev/kvm）
+# tests/offline/fuzz.sh — libFuzzer 跑批（不需要 /dev/kvm）
 #
-# 被测：src/boot/elf_loader.c、src/boot/bzimage.c —— 这个 VMM 里唯一
-# 解析外部文件的两处，且解析的偏移与长度完全由文件内容决定。
+# 被测：src/boot/elf_loader.c、src/boot/bzimage.c 解析外部文件，偏移与长度
+# 完全由文件内容决定；src/virtio/virtqueue.c 解析 guest 写的环，偏移与长度
+# 完全由 guest 决定。
 #
 # oracle 是 sanitizer + “必须有限时间内返回”，不需要知道正确解析结果，
 # 因此不存在自产自销的问题。判据：libFuzzer 退出码为 0 且没有 crash
@@ -26,14 +27,14 @@ FUZZ_JOBS="${FUZZ_JOBS:-1}"
 FUZZ_RSS="${FUZZ_RSS:-2048}"
 
 # target 名 -> 语料子目录
-TARGETS="elf_loader_fuzz:elf bzimage_fuzz:bzimage"
+TARGETS="elf_loader_fuzz:elf bzimage_fuzz:bzimage virtqueue_fuzz:virtqueue"
 
 export ASAN_OPTIONS="${ASAN_OPTIONS:-abort_on_error=0:print_stacktrace=1}"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1}"
 
 auto_tests() {
 
-head1 "内核加载器 fuzz（libFuzzer + ASan + UBSan，每个 target ${FUZZ_TIME}s）"
+head1 "fuzz（libFuzzer + ASan + UBSan，每个 target ${FUZZ_TIME}s）"
 
 mkdir -p "$ARTIFACTS"
 run_case "生成种子语料" python3 "$ROOT/tests/fuzz/mkseeds.py" "$CORPUS"

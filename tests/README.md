@@ -68,11 +68,13 @@ tests/
 │   ├── pit_test.c          82C54 计数器（注入假时钟）：六种模式的 OUT 波形与边沿计数、写入后下一拍才装载、GATE、计数锁存与 read-back、BCD、模式 2/3 运行中改写在周期末生效；PIIX4 端口 0x61 的 GATE2、OUT2、刷新位翻转
 │   ├── monitor_test.c      monitor 协议：回复的缩进与结束标记、拆包与 CRLF、空行、各类错误、超长行的边界与只回一次 ERR、help/info 由注册表生成、异步命令期间后续请求等待、连接断开后的孤儿请求、每连接的当前 CPU、回复积压上限
 │   ├── acpi_pm_test.c      ACPI PM1 寄存器（ACPI 6.5 4.8.3）：上电值、PWRBTN_STS 只由硬件置位且写 1 清、SCI = STS & EN 只在电平变化时通知、先按后使能也拉起 SCI、未实现位读 0、GBL_EN 能写进去且不发 SCI、高低字节单独访问、PM1_CNT 的 SCI_EN 恒 1 和只写位、三种写法的 S5 请求、复位落下 SCI
-│   └── kvm_stats_test.c    KVM_GET_STATS_FD 文件解析：乱序布局、不对齐、损坏文件
+│   ├── kvm_stats_test.c    KVM_GET_STATS_FD 文件解析：乱序布局、不对齐、损坏文件
+│   └── virtqueue_test.c    split virtqueue 设备侧（合成的 guest 内存扮演驱动）：chain 展开成先读后写的段、indirect table、used 条目与发布时机、idx 越过 65535 回绕、EVENT_IDX 与 flags 两套通知抑制、关通知期间到达的 buffer 由复查拿到；每类违规让队列 broken、只留一条带 queue/desc/flags/len/GPA 的诊断
 └── fuzz/           libFuzzer target
-    ├── fuzz_common.h   公共桩：guest RAM、memfd 输入
+    ├── fuzz_common.h   两个加载器 target 的公共桩：guest RAM、memfd 输入
     ├── elf_loader_fuzz.c
     ├── bzimage_fuzz.c
+    ├── virtqueue_fuzz.c 输入是 guest 内存镜像加驱动的改写序列，跑标准处理循环
     ├── mkseeds.py      生成种子语料
     └── regress/        曾经崩过的输入，修好后留下来当回归
 ```

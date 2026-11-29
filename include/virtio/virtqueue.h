@@ -1,1 +1,158 @@
-// Split Virtqueue 描述符/Avail/Used Ring 结构
+/* include/virtio/virtqueue.h — split virtqueue 的设备侧
+ *
+ * 只管三块环（descriptor table、avail ring、used ring）在 guest 内存里的
+ * 布局和读写顺序，不认识任何 transport 和设备：GPA 到 HVA 的转换由调用方
+ * 经 struct vq_mem 提供，队列地址和协商结果经 struct vq_config 传进来，
+ * 通知 guest（MSI-X / INTx）由调用方根据 vq_should_interrupt 自己做。
+ * 这样单元测试和 fuzz 可以用一块合成的内存镜像扮演驱动。
+ *
+ * 线程模型：一个队列只由一个线程操作（处理它的 I/O 线程），这里没有锁。
+ * 和 guest 之间的同步只靠环里的 idx 字段加内存屏障，规则写在各函数旁。
+ *
+ * 处理一个队列的标准循环（漏掉最后的 vq_kick_enable 复查会丢通知：
+ * 驱动在关通知期间放进来的 buffer 不会再有 kick）：
+ *
+ *     do {
+ *         vq_kick_disable(q);
+ *         while (vq_pop(q, &e) == VQ_GOT) {
+ *             ...处理 e，written 是写进 in 段的字节数...
+ *             vq_push(q, &e, written);
+ *         }
+ *         vq_flush(q);
+ *         if (vq_should_interrupt(q))
+ *             ...通知 guest...
+ *     } while (vq_kick_enable(q));
+ *
+ * guest 违反 spec（越界、成环、方向错、idx 乱跳……）时整个队列进入 broken
+ * 状态，只打一条诊断（queue、desc、flags、len、GPA），之后 vq_pop 一律返回
+ * VQ_BROKEN，直到 vq_reset。不尝试跳过坏 chain 继续：坏 chain 没法完整地
+ * push 回去（head 本身可能就越界），驱动永远等不到它；而写出坏 chain 的
+ * 驱动，环里其余内容也不可信，继续处理只会把错误扩散成更难查的现象。
+ * transport 看到 broken 后按 spec 置 DEVICE_NEEDS_RESET 并发配置变更中断。
+ */
+#ifndef VMM_VIRTIO_VIRTQUEUE_H
+#define VMM_VIRTIO_VIRTQUEUE_H
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+/* spec 规定 split virtqueue 的 Queue Size 最大 32768 */
+#define VQ_MAX_SIZE 32768
+
+/* 环里的 descriptor flags 和 avail/used flags，取值来自 spec */
+#define VQ_DESC_F_NEXT          1
+#define VQ_DESC_F_WRITE         2
+#define VQ_DESC_F_INDIRECT      4
+#define VQ_AVAIL_F_NO_INTERRUPT 1
+#define VQ_USED_F_NO_NOTIFY     1
+
+/* guest 内存访问。map 成功时返回 0 并写 *hva，保证 [gpa, gpa+len) 在 HVA
+ * 上连续可访问，直到 vq_reset；失败返回非 0，*hva 不动。len 总是 > 0。
+ * 跨 memory slot 的范围由 map 拒绝，virtqueue 不拆分：拆开后一个
+ * descriptor 对应多个 seg，seg 和 descriptor 不再一一对应，cap 的含义和
+ * 诊断里的 desc index 都会跟着变。 */
+struct vq_mem {
+    int  (*map)(void *opaque, uint64_t gpa, uint64_t len, void **hva);
+    void  *opaque;
+};
+
+/* 驱动经 transport 写下的队列参数。event_idx 和 indirect 是协商结果
+ * （VIRTIO_F_EVENT_IDX、VIRTIO_F_INDIRECT_DESC） */
+struct vq_config {
+    uint16_t index;     /* 只用于诊断 */
+    uint16_t num;       /* Queue Size，2 的幂，1..VQ_MAX_SIZE */
+    uint64_t desc_gpa;  /* 16 字节对齐 */
+    uint64_t avail_gpa; /* 2 字节对齐 */
+    uint64_t used_gpa;  /* 4 字节对齐 */
+    bool     event_idx;
+    bool     indirect;
+};
+
+/* buffer 的一段。hva 指向 guest 内存，从 vq_pop 到 vq_push 或 vq_reset
+ * 之间有效。gpa 只用于诊断 */
+struct vq_seg {
+    void     *hva;
+    uint64_t  gpa;
+    uint32_t  len;
+};
+
+/* 一个 descriptor chain。seg 数组由调用方提供，容量 cap 是设备自己的上限
+ * （例如 virtio-blk 的 seg_max），超过它算 guest 违规。前 n_out 段是设备
+ * 读的（驱动写好的数据），后 n_in 段是设备写的；spec 要求设备可写的段全部
+ * 排在只读段之后，顺序不对的 chain 在 vq_pop 里就被拒绝。长度为 0 的
+ * descriptor 不占 seg：它不携带数据，gpa_to_hva 一类的接口也不接受 0 长度。
+ * 每种设备对方向的要求（例如 virtio-rng 只要 in 段）由设备检查 n_out/n_in，
+ * 不符时调 vq_fail_elem。 */
+struct vq_elem {
+    uint16_t       head;    /* chain 头的 descriptor index，push 时作为 used id */
+    uint16_t       n_out;
+    uint16_t       n_in;
+    struct vq_seg *seg;
+    unsigned       cap;
+};
+
+enum vq_pop_result {
+    VQ_EMPTY,   /* 没有新的 avail 条目 */
+    VQ_GOT,     /* *e 填好了 */
+    VQ_BROKEN,  /* 队列已 broken（可能就是这次发现的） */
+};
+
+struct vq_ring_desc;
+struct vq_ring_avail;
+struct vq_ring_used;
+
+/* 放在头文件里是为了让设备把它直接嵌进自己的结构体；字段只由
+ * virtqueue.c 读写 */
+struct vq {
+    struct vq_config      cfg;
+    struct vq_mem         mem;
+    struct vq_ring_desc  *desc;
+    struct vq_ring_avail *avail;
+    struct vq_ring_used  *used;
+    uint16_t              last_avail;     /* 下一个要取的 avail 条目，只由 vq_pop 推进 */
+    uint16_t              used_idx;       /* 下一个要写的 used 条目，只由 vq_push 推进 */
+    uint16_t              signalled_used; /* 上次判断要不要通知时的 used_idx */
+    bool                  pushed;         /* 上次判断之后有没有 push 过 */
+    bool                  enabled;
+    bool                  broken;
+};
+
+/* 检查 cfg（Queue Size、三块环的对齐、完整落在 guest 内存里）并映射三块
+ * 环。返回 0 成功；参数不合法时返回 VMM_ERR_GUEST，打一条诊断，队列进入
+ * broken。 */
+int  vq_enable(struct vq *q, const struct vq_config *cfg,
+               const struct vq_mem *mem);
+
+/* 回到未启用状态，清掉 broken。之前 pop 出来的 elem 全部作废 */
+void vq_reset(struct vq *q);
+
+bool vq_broken(const struct vq *q);
+
+/* 取下一个 avail chain 填进 *e（e->seg、e->cap 由调用方事先设好） */
+enum vq_pop_result vq_pop(struct vq *q, struct vq_elem *e);
+
+/* 设备认定 e 不符合自己的要求（方向、长度……）时调用：打一条带全部段的
+ * 诊断，队列进入 broken。why 是英文短语 */
+void vq_fail_elem(struct vq *q, const struct vq_elem *e, const char *why);
+
+/* 把 e 写进 used ring，written 是写进 in 段的总字节数。只写条目不发布：
+ * 驱动看到的 used.idx 要到 vq_flush 才变，这样一批 push 只需一次屏障 */
+void vq_push(struct vq *q, const struct vq_elem *e, uint32_t written);
+
+/* 发布到目前为止 push 的条目（release 写 used.idx） */
+void vq_flush(struct vq *q);
+
+/* vq_flush 之后调用：按 spec 的通知抑制规则（EVENT_IDX 时看 used_event，
+ * 否则看 avail.flags）判断要不要通知 guest。上次判断之后没有 push 过时
+ * 返回 false */
+bool vq_should_interrupt(struct vq *q);
+
+/* 请驱动不要再 kick（处理期间 kick 只会白白产生 exit） */
+void vq_kick_disable(struct vq *q);
+
+/* 重新请驱动 kick，然后复查 avail.idx：返回 true 表示关通知期间来了新的
+ * buffer，调用方必须再处理一轮，因为驱动已经不会为它们 kick 了 */
+bool vq_kick_enable(struct vq *q);
+
+#endif /* VMM_VIRTIO_VIRTQUEUE_H */
