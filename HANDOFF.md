@@ -2,7 +2,7 @@
 
 <!-- HANDOFF.md -->
 
-这里只放挂不到某一处代码上的东西：开发环境、跨模块的约束、测试环境的坑。具体某个设备或函数为什么这样写，看它旁边的注释和对应的 `learning-note/` 卷；进度看 `MILESTONES.md`；工作方式看 `AGENTS.md`。
+这里只放挂不到某一处代码上的东西：开发环境、跨模块的约束、测试环境的坑。具体某个设备或函数为什么这样写，看它旁边的注释和对应的 `blog/` 章节；进度看 `MILESTONES.md`；工作方式看 `AGENTS.md`。
 
 ## 开发环境
 
@@ -47,27 +47,26 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 - **VMM 只看得见自己拥有的设备。** 内核态接管的 PIC、PIT、LAPIC、IOAPIC 永远不会出现在 trace 里，“trace 里没有”不等于“guest 没访问”。
 - MMIO trace 的地址列是 GPA，不是寄存器偏移。PCI 设备的 BAR 基址由 VMM 分配（`src/pci/pci.c`），guest 可以改写，以启动日志里 `pci ... BAR0 [mem ...]` 那一行为准。
 - 一次完整启动加关机的 PIO 次数是判断有没有轮询超时的快速指标：某个探测循环跑满超时，次数会多出几万次。这个基线依赖 guest 内核配置和串口输出量，换内核或改设备后先用 `--summary` 重新得到基线。
-- 症状到原因的对照表在 `learning-note/07` 第 10.2 节。
 
 ## 子系统与笔记索引
 
-改动下面这些区域之前，先读对应的卷。每一卷都记录了“少做一点 guest 会怎样出错”的判据，判据来自 guest 内核源码和实测 trace。
+改动下面这些区域之前，先读对应的章节。
 
 | 区域 | 代码 | 笔记 |
 |---|---|---|
-| vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `learning-note/01`、`03` |
-| guest 内存、memslot、MMIO hole | `src/mem.c` | `blog/13`、`learning-note/02`、`learning-note/05` 4.4 节 |
-| 中断控制器、中断注入 | `src/devices/irqchip.c`；split 模式另有 `src/devices/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `learning-note/04`、`blog/34`–`36` |
-| 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `learning-note/05` |
-| boot_params、E820、MP/ACPI 表 | `src/boot/` | `learning-note/05` |
-| SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `learning-note/06` |
-| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/irqchip.c`、split 模式的 `src/devices/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/37`、`learning-note/07` |
-| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/`、`src/boot/acpi.c`、`src/io_bus.c` | `learning-note/07` |
+| vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `blog/01`、`blog/02` |
+| guest 内存、memslot、MMIO hole | `src/mem.c` | `blog/13` |
+| 中断控制器、中断注入 | `src/devices/irqchip.c`；split 模式另有 `src/devices/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/03`、`blog/04`、`blog/35`–`38` |
+| 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `blog/08`、`blog/09`、`blog/12` |
+| boot_params、E820、MP/ACPI 表 | `src/boot/` | `blog/08`、`blog/09` |
+| SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `blog/10`、`blog/11` |
+| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/irqchip.c`、split 模式的 `src/devices/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/38` |
+| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/06`、`blog/07`、`blog/39`、`blog/40` |
 | I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/console.c` | `blog/14` |
 | exit 统计、KVM 二进制统计 | `src/exit_stats.c`、`src/kvm_stats.c`、`src/vcpu.c` 和 `src/io_bus.c` 的分发路径 | `blog/15` |
 | PCI 总线、BAR 路由、PCI0 的 `_CRS`/`_PRT`、AML 编码 | `src/pci/`、`src/boot/aml.c`、`src/boot/acpi.c`、`src/boot/mptable.c` | `blog/16`、`blog/17` |
 | gdb 远程协议、整机暂停、guest debug 与断点 | `src/gdb/`、`src/vcpu.c` 的 `KVM_EXIT_DEBUG`、`src/smp.c` 的 `vm_request_stop` | `blog/30` |
-| monitor 协议与命令注册、vCPU 工作队列（`vcpu_queue_work`）、运行中读统计 | `src/monitor.c`、`src/monitor_cmds.c`、`src/smp.c`、`src/vcpu.c` 运行循环的 `EINTR` 分支 | `blog/33` |
+| monitor 协议与命令注册、vCPU 工作队列（`vcpu_queue_work`）、运行中读统计 | `src/monitor.c`、`src/monitor_cmds.c`、`src/smp.c`、`src/vcpu.c` 运行循环的 `EINTR` 分支 | `blog/34` |
 
 ## 已知的小缺口
 
