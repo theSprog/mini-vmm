@@ -42,6 +42,11 @@ expect_rc 0
 expect_has "seeds:"
 end_case
 
+# 带 -jobs 时 libFuzzer 把每个 worker 的输出写进当前目录的 fuzz-<N>.log，
+# 退出前再整份打印到 stdout（下面的判据看的是这份打印）。在仓库根目录跑会
+# 把 log 留在工作区里，所以先进 build/fuzz；下面的路径都是绝对路径
+cd "$FUZZ_DIR" || return 1
+
 local spec name sub
 for spec in $TARGETS; do
     name="${spec%%:*}"
