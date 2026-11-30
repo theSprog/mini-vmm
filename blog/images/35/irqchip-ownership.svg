@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="510" viewBox="0 0 1040 510" role="img"><defs>
+<marker id="ink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#203047"/></marker>
+<marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#1c649a"/></marker>
+<marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#087e75"/></marker>
+<marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#ad5d16"/></marker>
+<marker id="red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#a73838"/></marker>
+<marker id="muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#53657b"/></marker>
+</defs>
+<rect x="0" y="0" width="1040" height="510" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="520.0" y="30" font-family="Inter, Arial, sans-serif" font-size="24" font-weight="600" fill="#203047" text-anchor="middle">Same guest hardware, different ownership</text>
+<text x="520.0" y="54" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">The split moves device models, not the guest-visible hardware interface</text>
+<text x="265" y="87" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="600" fill="#203047" text-anchor="middle">Kernel irqchip</text>
+<rect x="20" y="105" width="490" height="169" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="36" y="129" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" fill="#53657b" text-anchor="start">USER SPACE / VMM</text>
+<rect x="20" y="303" width="490" height="171" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="36" y="327" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" fill="#53657b" text-anchor="start">KERNEL / KVM</text>
+<rect x="48" y="141" width="434" height="49" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="265.0" y="162.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">Device models</text>
+<text x="265.0" y="184.5" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">serial / i8042 / e1000 / AHCI / RTC</text>
+<polyline points="265,190 265,342" fill="none" stroke="#1c649a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#blue)"/>
+<text x="278" y="289" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#1c649a" text-anchor="start">KVM_IRQ_LINE</text>
+<rect x="37" y="343" width="145" height="48" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="109.5" y="373.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">PIC (8259A)</text>
+<rect x="192" y="343" width="145" height="48" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="264.5" y="373.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">IOAPIC</text>
+<rect x="347" y="343" width="145" height="48" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="419.5" y="373.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">PIT (8254)</text>
+<rect x="52" y="414" width="426" height="45" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="265.0" y="442.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">LAPIC × N</text>
+<polyline points="265,391 265,414" fill="none" stroke="#1c649a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#blue)"/>
+<text x="775" y="87" font-family="Inter, Arial, sans-serif" font-size="22" font-weight="600" fill="#203047" text-anchor="middle">Split irqchip</text>
+<rect x="530" y="105" width="490" height="169" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="546" y="129" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" fill="#53657b" text-anchor="start">USER SPACE / VMM</text>
+<rect x="530" y="303" width="490" height="171" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="546" y="327" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="600" fill="#53657b" text-anchor="start">KERNEL / KVM</text>
+<rect x="558" y="141" width="434" height="49" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="775.0" y="162.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">Device models</text>
+<text x="775.0" y="184.5" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">serial / i8042 / e1000 / AHCI / RTC</text>
+<polyline points="775,190 775,211" fill="none" stroke="#1c649a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#blue)"/>
+<polyline points="775,259 775,370" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="788" y="289" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="start">MSI / ExtINT / EOI</text>
+<rect x="547" y="211" width="145" height="48" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="619.5" y="241.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">PIC (8259A)</text>
+<rect x="702" y="211" width="145" height="48" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="774.5" y="241.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">IOAPIC</text>
+<rect x="857" y="211" width="145" height="48" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="929.5" y="241.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">PIT (8254)</text>
+<rect x="562" y="370" width="426" height="45" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="775.0" y="398.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">LAPIC × N</text>
+</svg>

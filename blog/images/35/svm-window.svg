@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="445" viewBox="0 0 1000 445" role="img"><defs>
+<marker id="ink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#203047"/></marker>
+<marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#1c649a"/></marker>
+<marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#087e75"/></marker>
+<marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#ad5d16"/></marker>
+<marker id="red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#a73838"/></marker>
+<marker id="muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#53657b"/></marker>
+</defs>
+<rect x="0" y="0" width="1000" height="445" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="500.0" y="30" font-family="Inter, Arial, sans-serif" font-size="24" font-weight="600" fill="#203047" text-anchor="middle">SVM: pending virtual IRQ and interception are independent</text>
+<text x="500.0" y="54" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">Simplified ordinary software injection path (not AVIC or nested SVM)</text>
+<rect x="40" y="90" width="280" height="86" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="180.0" y="130.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">VMCB virtual IRQ</text>
+<text x="180.0" y="152.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">V_IRQ + VECTOR + PRIO</text>
+<rect x="360" y="90" width="280" height="86" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="500.0" y="130.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">Hardware evaluator</text>
+<text x="500.0" y="152.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">IF / shadow / priority</text>
+<rect x="680" y="90" width="280" height="86" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="820.0" y="130.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">INTERCEPT_VINTR</text>
+<text x="820.0" y="152.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">changes the action</text>
+<polyline points="320,133 360,133" fill="none" stroke="#1c649a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#blue)"/>
+<polyline points="680,133 640,133" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<rect x="40" y="234" width="440" height="163" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<rect x="520" y="234" width="440" height="163" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="260" y="260" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="600" fill="#087e75" text-anchor="middle">Intercept = 0</text>
+<text x="740" y="260" font-family="Inter, Arial, sans-serif" font-size="20" font-weight="600" fill="#ad5d16" text-anchor="middle">Intercept = 1</text>
+<polyline points="500,176 500,205 260,205 260,234" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<polyline points="500,205 740,205 740,234" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<rect x="65" y="280" width="390" height="58" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="260.0" y="306.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">Deliver configured vector</text>
+<text x="260.0" y="328.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">no window VMEXIT</text>
+<rect x="545" y="280" width="390" height="58" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="740.0" y="306.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">VINTR VMEXIT</text>
+<text x="740.0" y="328.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">dummy vector is not delivered</text>
+<text x="260" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">V_IRQ is an injection mechanism</text>
+<text x="740" y="360" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">KVM can notify VMM of readiness</text>
+<text x="740" y="381" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">Real vector via EVENTINJ at VM Entry</text>
+</svg>

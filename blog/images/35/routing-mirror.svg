@@ -1,0 +1,66 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="455" viewBox="0 0 1000 455" role="img"><defs>
+<marker id="ink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#203047"/></marker>
+<marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#1c649a"/></marker>
+<marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#087e75"/></marker>
+<marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#ad5d16"/></marker>
+<marker id="red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#a73838"/></marker>
+<marker id="muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#53657b"/></marker>
+</defs>
+<rect x="0" y="0" width="1000" height="455" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="500.0" y="30" font-family="Inter, Arial, sans-serif" font-size="24" font-weight="600" fill="#203047" text-anchor="middle">Route mirror and per-vCPU EOI subscription</text>
+<text x="500.0" y="54" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">Illustrative vectors, not a captured runtime routing table</text>
+<rect x="20" y="76" width="960" height="155" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="35" y="100" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="600" fill="#53657b" text-anchor="start">VMM / IOAPIC RTEs</text>
+<rect x="45" y="110" width="910" height="25" rx="4" fill="#ffffff" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="150" y="128" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">pin 0</text>
+<text x="380" y="128" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x30</text>
+<text x="610" y="128" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">vCPU 0</text>
+<text x="840" y="128" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">edge</text>
+<rect x="45" y="138" width="910" height="25" rx="4" fill="#ffffff" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="150" y="156" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">pin 4</text>
+<text x="380" y="156" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x34</text>
+<text x="610" y="156" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">vCPU 0</text>
+<text x="840" y="156" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">edge</text>
+<rect x="45" y="166" width="910" height="25" rx="4" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="150" y="184" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">pin 17</text>
+<text x="380" y="184" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">0x51</text>
+<text x="610" y="184" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">vCPU 1</text>
+<text x="840" y="184" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">level</text>
+<rect x="45" y="194" width="910" height="25" rx="4" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="150" y="212" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">pin 18</text>
+<text x="380" y="212" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">0x52</text>
+<text x="610" y="212" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">vCPU 0</text>
+<text x="840" y="212" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="middle">level</text>
+<polyline points="500,231 500,292" fill="none" stroke="#1c649a" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#blue)"/>
+<text x="515" y="265" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="600" fill="#1c649a" text-anchor="start">KVM_SET_GSI_ROUTING</text>
+<rect x="20" y="292" width="960" height="143" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="35" y="317" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="600" fill="#53657b" text-anchor="start">KVM / ioapic_handled_vectors</text>
+<rect x="48" y="329" width="432" height="90" rx="10" fill="#ffffff" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="264" y="350" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#203047" text-anchor="middle">vCPU 0</text>
+<text x="108" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x30</text>
+<rect x="60" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="108" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+<text x="212" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x34</text>
+<rect x="164" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="212" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+<text x="316" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x51</text>
+<rect x="268" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="316" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+<text x="420" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x52</text>
+<rect x="372" y="378" width="96" height="30" rx="4" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="420" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#087e75" text-anchor="middle">1</text>
+<rect x="520" y="329" width="432" height="90" rx="10" fill="#ffffff" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="736" y="350" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#203047" text-anchor="middle">vCPU 1</text>
+<text x="580" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x30</text>
+<rect x="532" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="580" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+<text x="684" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x34</text>
+<rect x="636" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="684" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+<text x="788" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x51</text>
+<rect x="740" y="378" width="96" height="30" rx="4" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="788" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#087e75" text-anchor="middle">1</text>
+<text x="892" y="372" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">0x52</text>
+<rect x="844" y="378" width="96" height="30" rx="4" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="892" y="399" font-family="Inter, Arial, sans-serif" font-size="17" font-weight="600" fill="#53657b" text-anchor="middle">0</text>
+</svg>

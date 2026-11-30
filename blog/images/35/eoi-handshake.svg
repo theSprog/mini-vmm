@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img"><defs>
+<marker id="ink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#203047"/></marker>
+<marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#1c649a"/></marker>
+<marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#087e75"/></marker>
+<marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#ad5d16"/></marker>
+<marker id="red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#a73838"/></marker>
+<marker id="muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#53657b"/></marker>
+</defs>
+<rect x="0" y="0" width="1000" height="460" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="500.0" y="30" font-family="Inter, Arial, sans-serif" font-size="24" font-weight="600" fill="#203047" text-anchor="middle">Level-triggered interrupt: two-way handshake</text>
+<text x="500.0" y="54" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">The source and completion live on opposite sides of the KVM_RUN boundary</text>
+<rect x="25" y="79" width="950" height="154" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="42" y="105" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="600" fill="#53657b" text-anchor="start">VMM / IOAPIC</text>
+<rect x="70" y="127" width="275" height="70" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="207.5" y="159.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">Pin asserted</text>
+<text x="207.5" y="181.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">RTE: level / vector v</text>
+<rect x="655" y="127" width="275" height="70" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="792.5" y="159.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">Remote IRR</text>
+<text x="792.5" y="181.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">1 = waiting for EOI</text>
+<polyline points="345,162 655,162" fill="none" stroke="#53657b" stroke-width="2.2" stroke-linejoin="round"/>
+<text x="500" y="153" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">same RTE</text>
+<rect x="25" y="306" width="950" height="132" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="42" y="332" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="600" fill="#53657b" text-anchor="start">KVM / LAPIC</text>
+<rect x="70" y="350" width="275" height="66" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="207.5" y="380.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">IRR → ISR</text>
+<text x="207.5" y="402.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">Guest handles vector v</text>
+<rect x="655" y="350" width="275" height="66" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="792.5" y="380.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">Guest writes EOI</text>
+<text x="792.5" y="402.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">LAPIC completes vector v</text>
+<polyline points="345,383 655,383" fill="none" stroke="#53657b" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#muted)"/>
+<polyline points="207,197 207,350" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<text x="221" y="266" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="400" fill="#ad5d16" text-anchor="start">KVM_SIGNAL_MSI</text>
+<polyline points="792,350 792,197" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="778" y="266" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="400" fill="#087e75" text-anchor="end">KVM_EXIT_IOAPIC_EOI</text>
+<text x="792" y="220" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#087e75" text-anchor="middle">clear Remote IRR; retry if still asserted</text>
+</svg>

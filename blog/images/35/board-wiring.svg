@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1040" height="600" viewBox="0 0 1040 600" role="img"><defs>
+<marker id="ink" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#203047"/></marker>
+<marker id="blue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#1c649a"/></marker>
+<marker id="teal" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#087e75"/></marker>
+<marker id="orange" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#ad5d16"/></marker>
+<marker id="red" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#a73838"/></marker>
+<marker id="muted" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto-start-reverse"><path d="M0 0 L8 4 L0 8z" fill="#53657b"/></marker>
+</defs>
+<rect x="0" y="0" width="1040" height="600" rx="0" fill="#ffffff" stroke="#ffffff" stroke-width="1.5"/>
+<text x="520.0" y="30" font-family="Inter, Arial, sans-serif" font-size="24" font-weight="600" fill="#203047" text-anchor="middle">Virtual motherboard wiring</text>
+<text x="520.0" y="54" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#53657b" text-anchor="middle">ISA lines fan out; PCI INTx reaches IOAPIC through PIRQ</text>
+<rect x="20" y="78" width="1000" height="340" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="37" y="104" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="600" fill="#53657b" text-anchor="start">VMM</text>
+<rect x="20" y="446" width="1000" height="132" rx="10" fill="#f8fafc" stroke="#8c9db0" stroke-width="1.5"/>
+<text x="37" y="472" font-family="Inter, Arial, sans-serif" font-size="16" font-weight="600" fill="#53657b" text-anchor="start">KVM</text>
+<rect x="55" y="120" width="200" height="60" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="155.0" y="147.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">PIT ch. 0</text>
+<text x="155.0" y="169.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">IRQ0</text>
+<rect x="278" y="120" width="200" height="60" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="378.0" y="147.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">Keyboard</text>
+<text x="378.0" y="169.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">IRQ1</text>
+<rect x="501" y="120" width="200" height="60" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="601.0" y="147.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">Serial</text>
+<text x="601.0" y="169.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">IRQ4</text>
+<rect x="760" y="120" width="200" height="60" rx="10" fill="#e5f2ff" stroke="#1c649a" stroke-width="1.5"/>
+<text x="860.0" y="147.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#1c649a" text-anchor="middle">PCI INTx</text>
+<text x="860.0" y="169.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">PIRQ / GSI 16–23</text>
+<rect x="90" y="301" width="350" height="75" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="265.0" y="335.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">8259A master + slave</text>
+<text x="265.0" y="357.5" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">ISA inputs 0–15</text>
+<rect x="580" y="301" width="350" height="75" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="755.0" y="335.5" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">IOAPIC</text>
+<text x="755.0" y="357.5" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">Pins 0–23</text>
+<polyline points="155,180 155,208 140,208 140,301" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<polyline points="155,208 640,208 640,301" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="140" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#ad5d16" text-anchor="middle">0</text>
+<text x="640" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#087e75" text-anchor="middle">0</text>
+<circle cx="155" cy="208" r="4" fill="#203047"/>
+<polyline points="378,180 378,236 246,236 246,301" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<polyline points="378,236 736,236 736,301" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="246" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#ad5d16" text-anchor="middle">1</text>
+<text x="736" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#087e75" text-anchor="middle">1</text>
+<circle cx="378" cy="236" r="4" fill="#203047"/>
+<polyline points="601,180 601,264 352,264 352,301" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<polyline points="601,264 832,264 832,301" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="352" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#ad5d16" text-anchor="middle">4</text>
+<text x="832" y="294" font-family="Inter, Arial, sans-serif" font-size="13" font-weight="400" fill="#087e75" text-anchor="middle">4</text>
+<circle cx="601" cy="264" r="4" fill="#203047"/>
+<polyline points="860,180 955,180 955,280 908,280 908,301" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<rect x="90" y="487" width="350" height="64" rx="10" fill="#fff1da" stroke="#ad5d16" stroke-width="1.5"/>
+<text x="265.0" y="516.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#ad5d16" text-anchor="middle">BSP LAPIC / ExtINT</text>
+<text x="265.0" y="538.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">vCPU 0</text>
+<rect x="580" y="487" width="350" height="64" rx="10" fill="#e1f5ef" stroke="#087e75" stroke-width="1.5"/>
+<text x="755.0" y="516.0" font-family="Inter, Arial, sans-serif" font-size="18" font-weight="600" fill="#087e75" text-anchor="middle">Destination LAPIC</text>
+<text x="755.0" y="538.0" font-family="Inter, Arial, sans-serif" font-size="14" font-weight="400" fill="#53657b" text-anchor="middle">Any matching vCPU</text>
+<polyline points="265,376 265,487" fill="none" stroke="#ad5d16" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#orange)"/>
+<polyline points="755,376 755,487" fill="none" stroke="#087e75" stroke-width="2.2" stroke-linejoin="round" marker-end="url(#teal)"/>
+<text x="280" y="435" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#ad5d16" text-anchor="start">KVM_INTERRUPT</text>
+<text x="770" y="435" font-family="Inter, Arial, sans-serif" font-size="15" font-weight="400" fill="#087e75" text-anchor="start">KVM_SIGNAL_MSI</text>
+</svg>
