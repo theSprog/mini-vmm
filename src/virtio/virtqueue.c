@@ -93,14 +93,14 @@ static int map_ring(struct vq *q, const char *name, uint64_t gpa,
                     uint64_t len, uint64_t align, void **hva)
 {
     if (gpa & (align - 1)) {
-        vmm_warn("virtqueue %u: %s ring at GPA 0x%" PRIx64
-                 " is not %" PRIu64 "-byte aligned",
-                 q->cfg.index, name, gpa, align);
+        vmm_guest_warn("virtqueue %u: %s ring at GPA 0x%" PRIx64
+                       " is not %" PRIu64 "-byte aligned",
+                       q->cfg.index, name, gpa, align);
         return VMM_ERR_GUEST;
     }
     if (q->mem.map(q->mem.opaque, gpa, len, hva)) {
-        vmm_warn("virtqueue %u: %s ring GPA [0x%" PRIx64 ", +0x%" PRIx64
-                 ") is not guest RAM", q->cfg.index, name, gpa, len);
+        vmm_guest_warn("virtqueue %u: %s ring GPA [0x%" PRIx64 ", +0x%" PRIx64
+                       ") is not guest RAM", q->cfg.index, name, gpa, len);
         return VMM_ERR_GUEST;
     }
     return 0;
@@ -117,8 +117,8 @@ int vq_enable(struct vq *q, const struct vq_config *cfg,
     q->mem = *mem;
 
     if (n == 0 || n > VQ_MAX_SIZE || (n & (n - 1))) {
-        vmm_warn("virtqueue %u: queue size %u is not a power of 2 in 1..%u",
-                 cfg->index, cfg->num, VQ_MAX_SIZE);
+        vmm_guest_warn("virtqueue %u: queue size %u is not a power of 2 in 1..%u",
+                       cfg->index, cfg->num, VQ_MAX_SIZE);
         q->broken = true;
         return VMM_ERR_GUEST;
     }
@@ -165,18 +165,18 @@ struct walk {
     uint64_t             total;     /* 已经走过的长度之和 */
 };
 
-/* chain 里某条 descriptor 不合法：打一条诊断，队列进入 broken */
-static enum vq_pop_result bad_desc(struct vq *q, const struct walk *w,
-                                   const struct vq_ring_desc *d,
-                                   const char *why)
-{
-    vmm_warn("virtqueue %u: %s: head %u, %s desc %u addr 0x%" PRIx64
-             " len %" PRIu32 " flags 0x%x next %u",
-             q->cfg.index, why, w->head, w->indirect ? "indirect" : "direct",
-             w->idx, d->addr, d->len, d->flags, d->next);
-    q->broken = true;
-    return VQ_BROKEN;
-}
+/* chain 里某条 descriptor 不合法：打一条诊断，队列进入 broken，值是 VQ_BROKEN。
+ * 是宏而不是函数，这样每种错误各自计数 */
+#define bad_desc(q, w, d, why)                                                \
+    ({                                                                        \
+        vmm_guest_warn("virtqueue %u: %s: head %u, %s desc %u addr 0x%" PRIx64 \
+                       " len %" PRIu32 " flags 0x%x next %u",                 \
+                       (q)->cfg.index, why, (w)->head,                        \
+                       (w)->indirect ? "indirect" : "direct", (w)->idx,       \
+                       (d)->addr, (d)->len, (d)->flags, (d)->next);           \
+        (q)->broken = true;                                                   \
+        VQ_BROKEN;                                                            \
+    })
 
 /* d 带 INDIRECT：检查后把 w 切到它指向的 indirect table。spec 允许 chain
  * 先有若干 direct descriptor，最后一条是 INDIRECT */
@@ -198,7 +198,12 @@ static enum vq_pop_result enter_indirect(struct vq *q, struct walk *w,
         return bad_desc(q, w, d, "indirect table is not guest RAM");
 
     w->table    = hva;
+    /* next 只有 16 位，更后面的项走不到，走过 65536 步也必然成环。截断不改变
+     * 任何合法 chain，只是不让驱动用一张声明为几 GiB 的表加上长度为 0 的自环
+     * 把本线程（连同它持有的锁）占住 */
     w->size     = d->len / sizeof(struct vq_ring_desc);
+    if (w->size > UINT16_MAX + 1u)
+        w->size = UINT16_MAX + 1u;
     w->indirect = true;
     w->steps    = 0;
     w->idx      = 0;
@@ -305,18 +310,18 @@ enum vq_pop_result vq_pop(struct vq *q, struct vq_elem *e)
     if (pending == 0)
         return VQ_EMPTY;
     if (pending > q->cfg.num) {
-        vmm_warn("virtqueue %u: avail idx %u is %u entries ahead of "
-                 "last_avail %u, more than queue size %u",
-                 q->cfg.index, avail_idx, pending, q->last_avail, q->cfg.num);
+        vmm_guest_warn("virtqueue %u: avail idx %u is %u entries ahead of "
+                       "last_avail %u, more than queue size %u",
+                       q->cfg.index, avail_idx, pending, q->last_avail, q->cfg.num);
         q->broken = true;
         return VQ_BROKEN;
     }
 
     head = ld16(&q->avail->ring[q->last_avail & (q->cfg.num - 1)]);
     if (head >= q->cfg.num) {
-        vmm_warn("virtqueue %u: avail ring entry %u holds head %u, "
-                 "queue size %u", q->cfg.index, q->last_avail, head,
-                 q->cfg.num);
+        vmm_guest_warn("virtqueue %u: avail ring entry %u holds head %u, "
+                       "queue size %u", q->cfg.index, q->last_avail, head,
+                       q->cfg.num);
         q->broken = true;
         return VQ_BROKEN;
     }
@@ -331,12 +336,12 @@ void vq_fail_elem(struct vq *q, const struct vq_elem *e, const char *why)
 {
     unsigned i;
 
-    vmm_warn("virtqueue %u: %s: head %u, %u out + %u in segments",
-             q->cfg.index, why, e->head, e->n_out, e->n_in);
+    vmm_guest_warn("virtqueue %u: %s: head %u, %u out + %u in segments",
+                   q->cfg.index, why, e->head, e->n_out, e->n_in);
     for (i = 0; i < (unsigned)e->n_out + e->n_in; i++)
-        vmm_warn("virtqueue %u:   seg %u %s GPA 0x%" PRIx64 " len %" PRIu32,
-                 q->cfg.index, i, i < e->n_out ? "out" : "in",
-                 e->seg[i].gpa, e->seg[i].len);
+        vmm_guest_warn("virtqueue %u:   seg %u %s GPA 0x%" PRIx64 " len %" PRIu32,
+                       q->cfg.index, i, i < e->n_out ? "out" : "in",
+                       e->seg[i].gpa, e->seg[i].len);
     q->broken = true;
 }
 

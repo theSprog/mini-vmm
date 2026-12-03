@@ -8,6 +8,7 @@
 
 #include "vmm.h"
 #include "memory.h"
+#include "io_lock.h"
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
 #include "devices/irqchip.h"
@@ -161,7 +162,7 @@ int vm_create(struct vmm_vm *vm, const struct vmm_config *cfg)
     memset(vm, 0, sizeof(*vm));
     vm->kvm_fd = vm->vm_fd = vm->stats_fd = -1;
     vm->cfg = *cfg;
-    pthread_mutex_init(&vm->io_lock, NULL);
+    io_lock_init(vm);
     io_trace_open(vm);
 
     vm->kvm_fd = kvm_open();

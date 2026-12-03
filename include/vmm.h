@@ -14,6 +14,7 @@
 #include <stdio.h>
 #include <time.h>
 #include <pthread.h>
+#include <stdatomic.h>
 #include <linux/kvm.h>
 
 #include "memory.h"
@@ -62,6 +63,23 @@ void vmm_log(int level, const char *file, int line, const char *fmt, ...)
 #define vmm_warn(...)  vmm_log(1, __FILE__, __LINE__, __VA_ARGS__)
 #define vmm_info(...)  vmm_log(2, __FILE__, __LINE__, __VA_ARGS__)
 #define vmm_dbg(...)   vmm_log(3, __FILE__, __LINE__, __VA_ARGS__)
+
+/* guest 能反复触发的诊断用它：每个调用点前 16 次照常打印，之后只在第 32、
+ * 64、128……次打印并注明次数，日志既不会被刷爆，又看得出次数还在涨。计数是
+ * 进程级的，设备复位不清零，否则 guest 反复复位就绕过了限制。一个函数替多种
+ * 错误打印时，要让每种错误各有自己的调用点（做成宏），否则一种错误刷满之后
+ * 别的错误第一次出现也看不见 */
+#define vmm_guest_warn(fmt, ...)                                              \
+    do {                                                                      \
+        static uint64_t n_;                                                   \
+        uint64_t c_ = __atomic_add_fetch(&n_, 1, __ATOMIC_RELAXED);           \
+                                                                              \
+        if (c_ <= 16)                                                         \
+            vmm_warn(fmt, ##__VA_ARGS__);                                     \
+        else if ((c_ & (c_ - 1)) == 0)                                        \
+            vmm_warn(fmt " (%llu times)", ##__VA_ARGS__,                      \
+                     (unsigned long long)c_);                                 \
+    } while (0)
 
 /* ------------------------------------------------------------------ */
 /* 前向声明                                                            */
@@ -176,6 +194,12 @@ struct vmm_vm {
      * 都在这把锁下进行（见 vmm_io_move）。
      * I/O 线程的回调也遵守“先 io_lock、后设备锁”，见 io/event_loop.h。 */
     pthread_mutex_t   io_lock;
+    /* I/O 线程向 vCPU 让出 io_lock 用的状态，见 io_lock.h。io_waiting 在锁外
+     * 更新，其余由 io_lock 保护 */
+    atomic_uint       io_waiting;       /* 已登记、还没拿到锁的 vCPU 线程数 */
+    uint64_t          io_served;        /* vCPU 线程用完锁的次数 */
+    bool              io_yielding;
+    pthread_cond_t    io_served_cond;
 
     struct vmm_config cfg;
 

@@ -22,6 +22,7 @@ SRCS := \
 	src/vm.c \
 	src/vcpu.c \
 	src/io_bus.c \
+	src/io_lock.c \
 	src/main.c \
 	src/machine.c \
 	src/config.c \
@@ -258,7 +259,7 @@ $(BUILD)/tests/mem_test: tests/unit/mem_test.c tests/unit/mem_mutants.c \
 
 $(BUILD)/tests/io_bus_test: tests/unit/io_bus_test.c \
                             tests/unit/io_bus_mutants.c src/io_bus.c \
-                            src/vcpu.c
+                            src/io_lock.c src/vcpu.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
