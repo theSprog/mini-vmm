@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" role="img" aria-labelledby="title"><title id="title">批与批之间放锁，不等于别人能拿到锁</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="440" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">批与批之间放锁，不等于别人能拿到锁</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="80" font-size="16" text-anchor="start" fill="#bd3540" font-weight="600">只放锁、再拿锁</text>
+<text x="28" y="121" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">I/O 线程</text>
+<rect x="130" y="94" width="180" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="220.0" y="120.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">第 1 批</text>
+<rect x="316" y="94" width="180" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="406.0" y="120.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">第 2 批</text>
+<rect x="502" y="94" width="180" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="592.0" y="120.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">第 3 批</text>
+<rect x="688" y="94" width="180" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="778.0" y="120.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">第 4 批</text>
+<text x="28" y="187" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">vCPU</text>
+<rect x="130" y="160" width="90" height="42" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="175.0" y="186.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">Guest</text>
+<rect x="220" y="160" width="654" height="42" rx="7" fill="#fdecee" stroke="#bd3540" stroke-width="1.3"/>
+<text x="547.0" y="186.04" font-size="14" text-anchor="middle" fill="#bd3540" font-weight="600">等 io_lock：每次被唤醒时，锁已经又被 I/O 线程拿走</text>
+<rect x="874" y="160" width="58" height="42" rx="7" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="903.0" y="186.04" font-size="14" text-anchor="middle" fill="#a85a13" font-weight="600">复位</text>
+<path d="M28 222 L932 222" fill="none" stroke="#607187" stroke-width="0.8"/>
+<text x="28" y="252" font-size="16" text-anchor="start" fill="#16794a" font-weight="600">io_lock_yield</text>
+<text x="28" y="293" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">I/O 线程</text>
+<rect x="130" y="266" width="180" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="220.0" y="292.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">第 1 批</text>
+<rect x="310" y="266" width="150" height="42" rx="7" fill="#f4f7fa" stroke="#607187" stroke-width="1.3"/>
+<text x="385.0" y="292.04" font-size="14" text-anchor="middle" fill="#607187" font-weight="600">睡在条件变量上</text>
+<rect x="460" y="266" width="220" height="42" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="570.0" y="292.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">设备已复位，回调直接返回</text>
+<text x="28" y="359" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">vCPU</text>
+<rect x="130" y="332" width="90" height="42" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="175.0" y="358.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">Guest</text>
+<rect x="220" y="332" width="90" height="42" rx="7" fill="#fdecee" stroke="#bd3540" stroke-width="1.3"/>
+<text x="265.0" y="358.04" font-size="14" text-anchor="middle" fill="#bd3540" font-weight="600">等锁</text>
+<rect x="310" y="332" width="150" height="42" rx="7" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="385.0" y="358.04" font-size="14" text-anchor="middle" fill="#a85a13" font-weight="600">写 status = 0</text>
+<rect x="460" y="332" width="472" height="42" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="696.0" y="358.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">设备已停，可以回收内存</text>
+<path d="M310 310 V328" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M460 330 V312" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<text x="28" y="410" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">I/O 线程发现有 vCPU 登记在等，就睡到至少一个 vCPU 用过锁为止；没人等时直接返回，不产生线程切换。</text>
+</g></svg>

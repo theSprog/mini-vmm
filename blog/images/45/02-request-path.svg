@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">一次随机数请求经过的线程</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="470" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">一次随机数请求经过的线程</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="35" y="66" width="190" height="34" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="130.0" y="88.4" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">Guest 驱动</text>
+<path d="M130 100 V450" fill="none" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="275" y="66" width="190" height="34" rx="7" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="370.0" y="88.4" font-size="15" text-anchor="middle" fill="#a85a13" font-weight="600">vCPU 线程</text>
+<path d="M370 100 V450" fill="none" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="515" y="66" width="190" height="34" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="610.0" y="88.4" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程</text>
+<path d="M610 100 V450" fill="none" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="745" y="66" width="190" height="34" rx="7" fill="#f3effa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="840.0" y="88.4" font-size="15" text-anchor="middle" fill="#7154aa" font-weight="600">Guest 内存 / irqchip</text>
+<path d="M840 100 V450" fill="none" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<path d="M130 140 H836" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<rect x="345.95" y="116" width="278.1" height="18" fill="#fff" stroke="none"/>
+<text x="485.0" y="131" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="400">写描述符、avail 表项，再发布 avail.idx</text>
+<path d="M130 180 H366" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<text x="250.0" y="171" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="400">写 doorbell（MMIO exit）</text>
+<path d="M370 220 H606" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<text x="490.0" y="211" font-size="13" text-anchor="middle" fill="#a85a13" font-weight="400">持锁检查，写 eventfd</text>
+<path d="M370 250 H134" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<text x="250.0" y="241" font-size="13" text-anchor="middle" fill="#a85a13" font-weight="400">KVM_RUN，guest 继续</text>
+<path d="M610 290 H836" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="725.0" y="281" font-size="13" text-anchor="middle" fill="#16794a" font-weight="400">vq_pop：校验并映射</text>
+<path d="M610 325 H836" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="725.0" y="316" font-size="13" text-anchor="middle" fill="#16794a" font-weight="400">getrandom 写 buffer</text>
+<path d="M610 360 H836" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="725.0" y="351" font-size="13" text-anchor="middle" fill="#16794a" font-weight="400">vq_push，再 vq_flush</text>
+<path d="M610 395 H836" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="725.0" y="386" font-size="13" text-anchor="middle" fill="#16794a" font-weight="400">需要时发 MSI-X</text>
+<path d="M840 432 H134" fill="none" stroke="#7154aa" stroke-width="1.8" marker-end="url(#arr-p)"/>
+<rect x="374.25" y="408" width="221.5" height="18" fill="#fff" stroke="none"/>
+<text x="485.0" y="423" font-size="13" text-anchor="middle" fill="#7154aa" font-weight="400">中断处理函数读 used，回收描述符</text>
+</g></svg>
