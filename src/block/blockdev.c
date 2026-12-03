@@ -2,6 +2,7 @@
  *
  * 接口约定和生命周期见 include/block/blockdev.h。
  */
+#define _GNU_SOURCE            /* fallocate */
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
@@ -9,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/stat.h>
 
 #include "vmm.h"
 #include "opts.h"
@@ -131,6 +133,20 @@ int blockdev_link(struct vmm_device *devs, int nr_devs,
     return r;
 }
 
+/* st_blksize 是文件系统建议的 I/O 大小，在常见文件系统上就是分配单位。有的文件
+ * 系统给出很大的值（例如网络文件系统的传输大小），拿来当对齐要求会让 guest 几乎
+ * 不发丢弃，所以超出合理范围时退回 4096 */
+static uint32_t alloc_size(int fd)
+{
+    struct stat st;
+    long b;
+
+    if (fstat(fd, &st) < 0)
+        return 4096;
+    b = (long)st.st_blksize;
+    return b >= 512 && b <= 65536 && !(b & (b - 1)) ? (uint32_t)b : 4096;
+}
+
 int blockdev_open(struct blockdev *bd)
 {
     off_t end;
@@ -161,6 +177,7 @@ int blockdev_open(struct blockdev *bd)
         goto fail;
     }
     bd->size = (uint64_t)end;
+    bd->alloc_size = alloc_size(bd->fd);
     vmm_info("drive %s: %s, %llu bytes%s", bd->id, bd->filename,
              (unsigned long long)bd->size, bd->read_only ? ", read-only" : "");
     return VMM_OK;
@@ -188,12 +205,17 @@ static bool iov_total(const struct iovec *iov, int iovcnt, uint64_t *total)
 
 /* 范围检查。guest 给的 LBA 和长度先由前端换算成字节，这里不信任换算结果：
  * offset + len 的加法本身可能溢出回绕 */
+static bool in_image(const struct blockdev *bd, uint64_t offset, uint64_t len)
+{
+    return offset <= bd->size && len <= bd->size - offset;
+}
+
 static int check_range(struct blockdev *bd, const char *op,
                        const struct iovec *iov, int iovcnt, uint64_t offset,
                        uint64_t *len)
 {
     if (iovcnt < 0 || iovcnt > BLK_MAX_IOV || !iov_total(iov, iovcnt, len) ||
-        offset > bd->size || *len > bd->size - offset) {
+        !in_image(bd, offset, *len)) {
         bd->stats.errors++;
         vmm_err("drive %s: %s of %d segments at offset 0x%llx is outside the "
                 "%llu-byte image", bd->id, op, iovcnt,
@@ -310,6 +332,100 @@ int blk_flush(struct blockdev *bd)
     return VMM_OK;
 }
 
+/* 丢弃和清零共同的检查：可写、落在镜像内 */
+static int check_unmap(struct blockdev *bd, const char *op, uint64_t offset,
+                       uint64_t len)
+{
+    if (!bd->read_only && in_image(bd, offset, len))
+        return VMM_OK;
+    bd->stats.errors++;
+    if (bd->read_only)
+        vmm_err("drive %s: %s at offset 0x%llx on a read-only drive", bd->id, op,
+                (unsigned long long)offset);
+    else
+        vmm_err("drive %s: %s of %llu bytes at offset 0x%llx is outside the "
+                "%llu-byte image", bd->id, op, (unsigned long long)len,
+                (unsigned long long)offset, (unsigned long long)bd->size);
+    return VMM_ERR_INVAL;
+}
+
+/* len > 0。EINVAL 也算做不到：参数已经检查过，剩下的原因是 host 块设备的逻辑
+ * 扇区大于 512 而范围没对齐 */
+static int try_fallocate(struct blockdev *bd, const char *op, int mode,
+                         uint64_t offset, uint64_t len)
+{
+    int r;
+
+    do {
+        r = fallocate(bd->fd, mode | FALLOC_FL_KEEP_SIZE, (off_t)offset, (off_t)len);
+    } while (r < 0 && errno == EINTR);
+    if (r == 0)
+        return VMM_OK;
+    if (errno == EOPNOTSUPP || errno == EINVAL)
+        return VMM_ERR_UNSUPPORTED;
+    bd->stats.errors++;
+    vmm_err("drive %s: %s of %llu bytes at offset 0x%llx: %s", bd->id, op,
+            (unsigned long long)len, (unsigned long long)offset, strerror(errno));
+    return VMM_ERR_SYS;
+}
+
+int blk_discard(struct blockdev *bd, uint64_t offset, uint64_t len)
+{
+    int r = check_unmap(bd, "discard", offset, len);
+
+    if (r == VMM_OK && len)
+        r = try_fallocate(bd, "discard", FALLOC_FL_PUNCH_HOLE, offset, len);
+    if (r == VMM_OK) {
+        bd->stats.discard_ops++;
+        bd->stats.discard_bytes += len;
+    }
+    return r;
+}
+
+/* host 没有快捷办法时的清零：同一块全 0 缓冲重复引用，一次系统调用写很多 */
+static int write_zero_bytes(struct blockdev *bd, uint64_t offset, uint64_t len)
+{
+    static const uint8_t zero[65536];
+    struct iovec iov[64];
+    int r = VMM_OK;
+
+    while (len && r == VMM_OK) {
+        uint64_t batch = 0;
+        int n;
+
+        for (n = 0; n < 64 && batch < len; n++) {
+            iov[n].iov_base = (void *)(uintptr_t)zero;
+            iov[n].iov_len  = len - batch < sizeof(zero) ? len - batch : sizeof(zero);
+            batch += iov[n].iov_len;
+        }
+        r = xfer(bd, true, iov, n, offset, batch);
+        offset += batch;
+        len -= batch;
+    }
+    return r;
+}
+
+int blk_write_zeroes(struct blockdev *bd, uint64_t offset, uint64_t len,
+                     bool unmap)
+{
+    int r = check_unmap(bd, "write zeroes", offset, len);
+
+    if (r == VMM_OK && len) {
+        /* 打洞后的范围读出 0（fallocate(2)），所以它也是清零的一种办法 */
+        r = unmap ? try_fallocate(bd, "write zeroes", FALLOC_FL_PUNCH_HOLE, offset, len)
+                  : VMM_ERR_UNSUPPORTED;
+        if (r == VMM_ERR_UNSUPPORTED)
+            r = try_fallocate(bd, "write zeroes", FALLOC_FL_ZERO_RANGE, offset, len);
+        if (r == VMM_ERR_UNSUPPORTED)
+            r = write_zero_bytes(bd, offset, len);
+    }
+    if (r == VMM_OK) {
+        bd->stats.zero_ops++;
+        bd->stats.zero_bytes += len;
+    }
+    return r;
+}
+
 void blockdev_close(struct blockdev *bd)
 {
     const struct blockdev_stats *s = &bd->stats;
@@ -321,6 +437,11 @@ void blockdev_close(struct blockdev *bd)
              (unsigned long long)s->rd_ops, (unsigned long long)s->rd_bytes,
              (unsigned long long)s->wr_ops, (unsigned long long)s->wr_bytes,
              (unsigned long long)s->flush_ops, (unsigned long long)s->errors);
+    if (s->discard_ops || s->zero_ops)
+        vmm_info("drive %s: discard %llu ops %llu bytes, write zeroes %llu ops %llu bytes",
+                 bd->id, (unsigned long long)s->discard_ops,
+                 (unsigned long long)s->discard_bytes, (unsigned long long)s->zero_ops,
+                 (unsigned long long)s->zero_bytes);
     close(bd->fd);
     bd->fd = -1;
 }

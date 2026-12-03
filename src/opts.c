@@ -163,6 +163,26 @@ int opts_get_bool(const struct opts *o, const char *key, bool def, bool *out)
     return opts_fail(o, "property '%s' must be 'on' or 'off', not '%s'", key, v);
 }
 
+int opts_get_uint(const struct opts *o, const char *key, unsigned min,
+                  unsigned max, unsigned def, unsigned *out)
+{
+    const char *v = opts_get(o, key);
+    unsigned long n;
+
+    if (!v) {
+        *out = def;
+        return VMM_OK;
+    }
+    /* strtoul 接受前导空白和正负号，"-1" 会变成很大的数，所以先要求全是数字；
+     * 溢出时它返回 ULONG_MAX，落在范围外 */
+    n = strtoul(v, NULL, 10);
+    if (!v[0] || strspn(v, "0123456789") != strlen(v) || n < min || n > max)
+        return opts_fail(o, "property '%s' must be an integer in %u..%u, not '%s'",
+                         key, min, max, v);
+    *out = (unsigned)n;
+    return VMM_OK;
+}
+
 bool opts_id_wellformed(const char *id)
 {
     size_t i;

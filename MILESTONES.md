@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
 | 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · sev-csv |
-| 11 | ptp-kvm · virtio-blk · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
+| 11 | ptp-kvm · virtio-blk ✓ · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
 | 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
 | 13 | virtio-gpu-venus · virtio-fs · sriov-pf-driver · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy |
@@ -493,9 +493,9 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: virtio-pci, emu-blk · 参考: OASIS VirtIO Spec（Block Device）、`linux/virtio_blk.h`
 
-- [ ] 复用 emu-blk 的磁盘后端，读、写、flush、discard 正确，guest 能从 `/dev/vda` 启动
-- [ ] 支持多队列，队列数与 vCPU 数对应
-- [ ] 同一镜像、同一 fio 负载下，和 emu-blk、nvme 对比每次 IO 的 exit 次数和吞吐，结论写进笔记
+- [x] 复用 emu-blk 的磁盘后端，读、写、flush、discard 正确，guest 能从 `/dev/vda` 启动
+- [x] 支持多队列，队列数与 vCPU 数对应
+- [x] 同一镜像、同一 fio 负载下，和 emu-blk 对比每次 IO 的 exit 次数和吞吐，结论写进笔记
 
 ### virtio-net — 半虚拟化网卡
 
@@ -663,10 +663,11 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 ### blk-io-uring — 异步磁盘后端
 
-依赖: virtio-blk, event-loop · 参考: `io_uring(7)`
+依赖: virtio-blk, nvme, event-loop · 参考: `io_uring(7)`
 
 - [ ] 磁盘后端可以在同步 `preadv/pwritev` 和 io_uring 之间切换，所有块设备都能用
 - [ ] 高队列深度负载下对比两种后端，结论写进笔记
+- [ ] 同一镜像、同一 fio 负载下对比 emu-blk、nvme、virtio-blk 三种前端每次 IO 的 exit 次数和吞吐，结论写进笔记
 
 ### shmem-channel — 共享内存设备
 

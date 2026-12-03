@@ -49,7 +49,8 @@ struct event_loop;
 struct virtio_dev;
 struct vmm_vm;
 
-#define VIRTIO_MAX_QUEUES 8
+/* 够 virtio-blk 给每个 vCPU 一个队列 */
+#define VIRTIO_MAX_QUEUES 32
 
 struct virtio_dev_ops {
     /* I/O 线程上调用，持 io_lock，设备处于 DRIVER_OK，队列已启用且没坏。

@@ -112,6 +112,7 @@ int evl_del(struct event_loop *l, int fd)
         s->opaque = NULL;
         s->fd = -1;
         s->retired = l->dispatching;
+        l->any_retired |= s->retired;
         return VMM_OK;
     }
     vmm_err("evl_del(fd=%d): fd is not registered", fd);
@@ -177,8 +178,11 @@ static void *io_thread(void *arg)
                 s->fn(s->opaque, s->fd, evs[i].events);
         }
         l->dispatching = false;
+        if (!l->any_retired)
+            continue;
         for (i = 0; i < EVL_MAX_HANDLERS; i++)
             l->slots[i].retired = false;
+        l->any_retired = false;
     }
     vmm_dbg("io thread: stopped");
     return NULL;

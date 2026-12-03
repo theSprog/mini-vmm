@@ -9,7 +9,10 @@
  *     可以让每次调用只传几个字节或先返回一次 EINTR。普通文件上真实的
  *     preadv 几乎从不部分返回，不这样做，xfer 里推进 iovec 的那段代码
  *     就永远测不到。
+ *   - fallocate 同样换成替身：记下每次的 mode，并能让指定的 mode 返回指定的
+ *     errno，于是“host 不支持”时的退路不依赖跑测试的文件系统。
  */
+#define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
 #include <stdarg.h>
@@ -18,6 +21,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/uio.h>
 
 #include "vmm.h"
@@ -86,6 +91,25 @@ ssize_t preadv(int fd, const struct iovec *iov, int cnt, off_t off)
 ssize_t pwritev(int fd, const struct iovec *iov, int cnt, off_t off)
 {
     return fake_io(true, fd, iov, cnt, off);
+}
+
+/* g_falloc_log 依次记 P（打洞）、Z（清零）、?（别的 mode）；mode 命中
+ * g_falloc_fail 时不动文件，返回 g_falloc_errno */
+static char g_falloc_log[32];
+static int  g_falloc_fail, g_falloc_errno;
+
+int fallocate(int fd, int mode, off_t off, off_t len)
+{
+    size_t n = strlen(g_falloc_log);
+
+    if (n + 1 < sizeof(g_falloc_log))
+        g_falloc_log[n] = mode == (FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE) ? 'P'
+                        : mode == (FALLOC_FL_ZERO_RANGE | FALLOC_FL_KEEP_SIZE) ? 'Z' : '?';
+    if (mode & g_falloc_fail) {
+        errno = g_falloc_errno;
+        return -1;
+    }
+    return (int)syscall(SYS_fallocate, fd, mode, off, len);
 }
 
 /* ---- 辅助 ---- */
@@ -466,6 +490,97 @@ static void case_partial(void)
     blockdev_close(bd);
 }
 
+/* [0, size) 里只有 [off, off + len) 是 0，其余还是 pattern */
+static void expect_zeroed(const char *img, size_t size, size_t off, size_t len, const char *what)
+{
+    uint8_t *b = malloc(size);
+    size_t i, bad = 0;
+
+    read_back(img, 0, b, size);
+    for (i = 0; i < size; i++)
+        bad += b[i] != (i >= off && i < off + len ? 0 : pattern(i));
+    CHECK_U64(bad, 0, "%s: bytes that are not as expected", what);
+    free(b);
+}
+
+static void case_discard(void)
+{
+    char *img = make_image("discard.img", 1 << 20);
+    struct blockdev *bd = open_ok(img, false);
+    struct stat before, after;
+    int i;
+
+    T_CASE("丢弃：host 收回空间，镜像长度和范围外的内容不变");
+    stat(img, &before);
+    memset(g_falloc_log, 0, sizeof(g_falloc_log));
+    CHECK_U64(blk_discard(bd, 65536, 262144), VMM_OK, "discard 256 KiB (%s)", g_last_log);
+    CHECK(!strcmp(g_falloc_log, "P"), "one punch, got \"%s\"", g_falloc_log);
+    stat(img, &after);
+    CHECK(after.st_blocks < before.st_blocks, "blocks %ld -> %ld", (long)before.st_blocks,
+          (long)after.st_blocks);
+    CHECK_U64(after.st_size, before.st_size, "size kept");
+    expect_zeroed(img, 1 << 20, 65536, 262144, "discard");
+    CHECK_U64(blk_discard(bd, 1 << 20, 0), VMM_OK, "empty range at the end");
+    CHECK_U64(bd->stats.discard_ops, 2, "discard_ops");
+    CHECK_U64(bd->stats.discard_bytes, 262144, "discard_bytes");
+
+    T_CASE("丢弃：host 不支持不算错误，别的失败算");
+    g_falloc_fail = FALLOC_FL_PUNCH_HOLE;
+    for (i = 0; i < 2; i++) {
+        g_falloc_errno = i ? EINVAL : EOPNOTSUPP;
+        CHECK_U64(blk_discard(bd, 0, 4096), VMM_ERR_UNSUPPORTED, "errno %d", g_falloc_errno);
+    }
+    CHECK_U64(bd->stats.errors, 0, "not errors");
+    g_falloc_errno = EIO;
+    CHECK_U64(blk_discard(bd, 0, 4096), VMM_ERR_SYS, "EIO");
+    CHECK_U64(bd->stats.errors, 1, "an error");
+    g_falloc_fail = 0;
+
+    CHECK_U64(blk_discard(bd, (1 << 20) - 511, 512), VMM_ERR_INVAL, "past the end");
+    CHECK_U64(blk_discard(bd, UINT64_MAX - 511, 1024), VMM_ERR_INVAL, "wraps around");
+    blockdev_close(bd);
+    bd = open_ok(img, true);
+    CHECK_U64(blk_discard(bd, 0, 4096), VMM_ERR_INVAL, "read-only");
+    CHECK_U64(blk_write_zeroes(bd, 0, 4096, true), VMM_ERR_INVAL, "read-only");
+    expect_zeroed(img, 1 << 20, 65536, 262144, "refused calls");
+    blockdev_close(bd);
+}
+
+/* 每种退路都必须真的清零，包括不对齐的边界 */
+static void case_write_zeroes(void)
+{
+    static const struct { bool unmap; int fail; const char *log, *what; } t[] = {
+        { true,  0, "P", "unmap punches" },
+        { true,  FALLOC_FL_PUNCH_HOLE, "PZ", "unmap falls back to ZERO_RANGE" },
+        { true,  FALLOC_FL_PUNCH_HOLE | FALLOC_FL_ZERO_RANGE, "PZ", "unmap falls back to writing" },
+        { false, FALLOC_FL_ZERO_RANGE, "Z", "no unmap: never punches, falls back to writing" },
+    };
+    const size_t size = 5 << 20, off = 1536, len = (4 << 20) + 70000;
+    struct stat st;
+    char *img;
+    struct blockdev *bd;
+    size_t i;
+
+    T_CASE("清零：每条路径之后都读出 0，范围外不变");
+    g_falloc_errno = EOPNOTSUPP;
+    for (i = 0; i < sizeof(t) / sizeof(t[0]); i++) {
+        img = make_image("zero.img", size);
+        bd = open_ok(img, false);
+        g_falloc_fail = t[i].fail;
+        memset(g_falloc_log, 0, sizeof(g_falloc_log));
+        CHECK_U64(blk_write_zeroes(bd, off, len, t[i].unmap), VMM_OK, "%s", t[i].what);
+        CHECK(!strcmp(g_falloc_log, t[i].log), "%s: got \"%s\"", t[i].what, g_falloc_log);
+        expect_zeroed(img, size, off, len, t[i].what);
+        CHECK_U64(bd->stats.zero_bytes, len, "zero_bytes");
+        CHECK_U64(bd->stats.wr_ops, 0, "not counted as writes");
+        stat(img, &st);
+        if (!t[i].unmap)
+            CHECK((uint64_t)st.st_blocks * 512 >= size, "space stays allocated");
+        blockdev_close(bd);
+    }
+    g_falloc_fail = 0;
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -491,6 +606,8 @@ int main(int argc, char **argv)
     case_range();
     case_readonly();
     case_partial();
+    case_discard();
+    case_write_zeroes();
 
     i = T_SUMMARY();
     {

@@ -31,9 +31,10 @@
 #include <stdint.h>
 #include <pthread.h>
 
-/* 当前只有 host 终端一个后端；全模拟网卡、磁盘各加一两个 fd，32 个足够，
- * 用定长表是为了让处理器槽位的地址在整个生命周期里不变（见 slot 的注释） */
-#define EVL_MAX_HANDLERS 32
+/* virtio 设备每个队列占一个 fd，最多 31 个设备 x 32 个队列，其余后端再占几个，
+ * 1024 放得下任何配置。用定长表是为了让处理器槽位的地址在整个生命周期里不变
+ * （见 slot 的注释） */
+#define EVL_MAX_HANDLERS 1024
 
 /* events 是 epoll_wait 报上来的 EPOLLIN / EPOLLOUT / EPOLLHUP / EPOLLERR 组合 */
 typedef void (*evl_handler_fn)(void *opaque, int fd, uint32_t events);
@@ -54,6 +55,7 @@ struct event_loop {
     pthread_t       thread;
     bool            started;
     bool            dispatching;    /* I/O 线程正在派发一批事件 */
+    bool            any_retired;    /* 有槽位 retired，派发完要扫一遍表 */
     struct evl_slot slots[EVL_MAX_HANDLERS];
 };
 

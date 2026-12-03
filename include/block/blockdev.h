@@ -2,17 +2,23 @@
  *
  * 分层：磁盘控制器（AHCI，以后的 NVMe、virtio-blk）是前端，只和 guest 的
  * 寄存器、命令结构、DMA 打交道；后端负责把字节读写到 host 上的镜像文件。
- * 前端不碰后端 fd，后端不认识扇区、命令和寄存器，两者之间只有三个动作：
+ * 前端不碰后端 fd，后端不认识扇区、命令和寄存器，两者之间只有五个动作：
  *
- *   读   blk_preadv  从字节偏移 offset 读满整个 iovec
- *   写   blk_pwritev 把整个 iovec 写到 offset
- *   刷盘 blk_flush   之前写入的数据落到稳定存储
+ *   读   blk_preadv        从字节偏移 offset 读满整个 iovec
+ *   写   blk_pwritev       把整个 iovec 写到 offset
+ *   刷盘 blk_flush         之前写入的数据落到稳定存储
+ *   丢弃 blk_discard       这段内容不再需要，host 可以收回空间
+ *   清零 blk_write_zeroes  这段之后必须读出 0
+ *
+ * 丢弃和清零是两个动作，因为保证不同：丢弃只是提示，后端做不到也不影响正确性，
+ * 之后读出什么没有约定；清零是数据操作，后端没有快捷办法时也必须逐字节写 0。
  *
  * 接口按字节而不是按扇区，因为扇区大小是前端的语义：AHCI 盘是 512 字节
  * 逻辑扇区，NVMe 的 LBA 格式可以是 4096。容量也只给字节数，前端自己换算，
  * 并决定镜像尾部不满一个扇区的字节怎么处理。
  *
- * I/O 是同步的，在调用者的线程上完成（目前是 vCPU 线程，持着设备锁）。
+ * I/O 是同步的，在调用者的线程上完成，调用者持着设备锁：AHCI 在写寄存器的
+ * vCPU 线程上，virtio-blk 在 I/O 线程上。
  * 这是先慢路径后快路径里的“慢路径”：一次 guest 命令对应一次阻塞的
  * preadv/pwritev，执行流一眼能看完；异步提交留给 blk-io-uring 里程碑，
  * 到时这里的同步实现就是对照组。
@@ -53,6 +59,8 @@ struct blockdev_stats {
     uint64_t rd_ops, rd_bytes;
     uint64_t wr_ops, wr_bytes;
     uint64_t flush_ops;
+    uint64_t discard_ops, discard_bytes;
+    uint64_t zero_ops, zero_bytes;
     uint64_t errors;              /* 越界、只读盘上的写、系统调用失败 */
 };
 
@@ -65,6 +73,9 @@ struct blockdev {
 
     int         fd;               /* 未打开时为 -1 */
     uint64_t    size;             /* 镜像字节数，blockdev_open 填 */
+    /* host 按多大的块分配空间（2 的幂，至少 512），blockdev_open 填。丢弃不满
+     * 一块的部分收不回空间，前端拿它告诉 guest 怎么对齐 */
+    uint32_t    alloc_size;
 
     struct blockdev_stats stats;
 };
@@ -93,6 +104,17 @@ int  blk_pwritev(struct blockdev *bd, const struct iovec *iov, int iovcnt,
 
 /* fdatasync。只读盘上什么也不做，返回 VMM_OK */
 int  blk_flush(struct blockdev *bd);
+
+/* 收回 [offset, offset + len) 在 host 上占的空间，镜像长度不变。范围和只读的
+ * 约定同 blk_pwritev，len 可以是 0。host 的文件系统或块设备做不到时返回
+ * VMM_ERR_UNSUPPORTED，不算错误 */
+int  blk_discard(struct blockdev *bd, uint64_t offset, uint64_t len);
+
+/* 成功返回后 [offset, offset + len) 读出全 0。unmap 为 true 时允许收回空间，
+ * 为 false 时空间保持分配，后续写入不会因为磁盘满而失败。范围和只读的约定同
+ * blk_pwritev */
+int  blk_write_zeroes(struct blockdev *bd, uint64_t offset, uint64_t len,
+                      bool unmap);
 
 /* 打印统计并关闭 fd，在所有 vCPU 停下之后调用 */
 void blockdev_close(struct blockdev *bd);

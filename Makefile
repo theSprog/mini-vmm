@@ -75,7 +75,8 @@ SRCS := \
 	src/virtio/virtqueue.c \
 	src/virtio/virtio.c \
 	src/virtio/pci_transport.c \
-	src/virtio/rng.c
+	src/virtio/rng.c \
+	src/virtio/blk.c
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
@@ -210,7 +211,7 @@ TEST_SUITES := all offline e2e unit negctl tables gshell milestones kbump fuzz \
                kvm-basics linux-boot smp legacy-devices guest-memory \
                event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub \
                system-reset arch-distro monitor split-irqchip \
-               acpi-events pvpanic edu-dev pci-msix virtio-pci
+               acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话
 # 会报 "No rule to make target 'smp'"。all 例外——它是真实目标。
@@ -257,7 +258,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/pit_test \
              $(BUILD)/tests/acpi_pm_test \
              $(BUILD)/tests/virtqueue_test \
-             $(BUILD)/tests/virtio_pci_test
+             $(BUILD)/tests/virtio_pci_test \
+             $(BUILD)/tests/virtio_blk_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
 # 严格版负责报出未对齐访问这类未定义行为（unit suite 用它），
@@ -383,6 +385,12 @@ $(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
 $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/io_bus.c \
                                 src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
                                 src/virtio/pci_transport.c src/virtio/rng.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
+                                src/virtio/virtio.c src/virtio/virtqueue.c \
+                                src/block/blockdev.c src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

@@ -58,6 +58,11 @@ const char *opts_require(const struct opts *o, const char *key);
  * （qapi/qapi-util.c）：on/yes/true/y 与 off/no/false/n，其余报错。 */
 int  opts_get_bool(const struct opts *o, const char *key, bool def, bool *out);
 
+/* 十进制整数属性，必须落在 [min, max]。键不存在时 *out = def（def 不受范围
+ * 限制，可以用范围外的值表示“没写”） */
+int  opts_get_uint(const struct opts *o, const char *key, unsigned min,
+                   unsigned max, unsigned def, unsigned *out);
+
 /* id= 的取值规则，沿用 QEMU 的 id_wellformed（util/id.c）：字母开头，其后
  * 是字母、数字或 "-._"，这样从 QEMU 搬过来的命令行里的 id 都能直接用 */
 bool opts_id_wellformed(const char *id);

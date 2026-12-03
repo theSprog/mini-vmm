@@ -198,6 +198,37 @@ static void case_bool(void)
     opts_free(&o);
 }
 
+static void case_uint(void)
+{
+    static const char *const bad[] = { "0", "33", "", "-1", "+4", " 4", "4x", "0x4",
+                                       "99999999999999999999" };
+    char arg[64];
+    struct opts o;
+    unsigned v;
+    size_t i;
+
+    T_CASE("整数属性：只认十进制数字，必须在范围内，缺省时取默认值");
+    CHECK_U64(opts_parse(&o, "--device", "a=1,b=32,c=007", NULL), VMM_OK, "parse");
+    CHECK_U64(opts_get_uint(&o, "a", 1, 32, 0, &v), VMM_OK, "lower bound");
+    CHECK_U64(v, 1, "a");
+    CHECK_U64(opts_get_uint(&o, "b", 1, 32, 0, &v), VMM_OK, "upper bound");
+    CHECK_U64(v, 32, "b");
+    CHECK_U64(opts_get_uint(&o, "c", 1, 32, 0, &v), VMM_OK, "leading zeros");
+    CHECK_U64(v, 7, "c is decimal");
+    CHECK_U64(opts_get_uint(&o, "absent", 1, 32, 0, &v), VMM_OK, "absent");
+    CHECK_U64(v, 0, "the default may lie outside the range");
+    opts_free(&o);
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(arg, sizeof(arg), "n=%s", bad[i]);
+        CHECK_U64(opts_parse(&o, "--device", arg, NULL), VMM_OK, "parse %s", arg);
+        g_last_log[0] = '\0';
+        CHECK_U64(opts_get_uint(&o, "n", 1, 32, 0, &v), VMM_ERR_INVAL, "\"%s\" rejected", bad[i]);
+        CHECK(strstr(g_last_log, "property 'n' must be an integer in 1..32") != NULL,
+              "message: \"%s\"", g_last_log);
+        opts_free(&o);
+    }
+}
+
 static void case_id(void)
 {
     T_CASE("id 规则同 QEMU 的 id_wellformed：字母开头，其后字母、数字或 -._");
@@ -225,6 +256,7 @@ int main(int argc, char **argv)
     case_errors();
     case_check_keys();
     case_bool();
+    case_uint();
     case_id();
     return T_SUMMARY();
 }

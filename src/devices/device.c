@@ -10,6 +10,7 @@
 #include "devices/edu.h"
 #include "devices/pci_test.h"
 #include "devices/pvpanic.h"
+#include "virtio/blk.h"
 #include "virtio/rng.h"
 
 static const struct vmm_device_type *const device_types[] = {
@@ -18,6 +19,7 @@ static const struct vmm_device_type *const device_types[] = {
     &edu_device_type,
     &pci_test_device_type,
     &pvpanic_device_type,
+    &virtio_blk_pci_device_type,
     &virtio_rng_pci_device_type,
 };
 
