@@ -4,7 +4,7 @@
  * 错误的内容去调它们。寄存器偏移和标志位取自 host 的 linux/virtio_pci.h、
  * linux/virtio_config.h（UAPI，只用其中的宏）。
  *
- * guest 物理内存的用法（默认 128 MiB）：
+ * guest 物理内存的用法：
  *   16M..32M   SCRATCH：环、buffer、indirect table，设备可以随便写
  *   64M..      payload 自己的代码、栈、页表
  * payload 放在高处，是因为 fuzz 时设备会把环里的小整数当成地址，落点集中在
@@ -20,7 +20,6 @@
 #include <linux/virtio_config.h>
 #include <linux/virtio_pci.h>
 
-#define RAM_END       0x08000000u      /* --mem 128M */
 #define PAYLOAD_BASE  0x04000000u
 #define PAYLOAD_END   0x04400000u
 #define SCRATCH_BASE  0x01000000u
@@ -50,6 +49,10 @@ struct used  { uint16_t flags, idx; struct { uint32_t id, len; } ring[]; };
 #define DESC   ((volatile struct desc *)(uintptr_t)DESC_GPA)
 #define AVAIL  ((volatile struct avail *)(uintptr_t)AVAIL_GPA)
 #define USED   ((volatile struct used *)(uintptr_t)USED_GPA)
+
+/* payload 所在那块 RAM 的结尾，启动时从 E820 读出。要构造 RAM 之外的地址就用
+ * 它，写成常量的话，换一个 --mem 这些地址就成了合法内存 */
+extern uint64_t ram_end;
 
 /* 设备在哪里，由 vdev_probe 填 */
 struct vdev {

@@ -43,8 +43,8 @@ static uint64_t any_gpa(void)
     if (!bad())
         return SCRATCH_BASE + rnd(SCRATCH_SIZE - 0x10000);
     switch (rnd(5)) {
-    case 0:  return RAM_END - rnd(0x2000);              /* 横跨 RAM 结尾 */
-    case 1:  return RAM_END + rnd(0x10000000);
+    case 0:  return ram_end - rnd(0x2000);              /* 横跨 RAM 结尾 */
+    case 1:  return ram_end + rnd(0x10000000);
     case 2:  return 0xC0000000u + rnd(0x10000);         /* BAR 一带 */
     case 3:  return ~0ull - rnd(0x2000);                /* 加上长度会回绕 */
     default: return rnd64() | 1ull << 40;

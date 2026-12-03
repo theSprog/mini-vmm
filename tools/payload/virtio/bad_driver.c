@@ -117,7 +117,7 @@ static void good_indirect(void)
 static void bad_gpa(void)
 {
     dev_start(0);
-    put_desc(0, RAM_END + 0x1000, 64, F_WRITE, 0);
+    put_desc(0, ram_end + 0x1000, 64, F_WRITE, 0);
     make_avail(0);
     kick();
     expect_broken();
@@ -306,7 +306,7 @@ static void bad_ring_gpa(void)
     set_status(S_INIT);
     write_features(FEAT_VERSION_1);
     set_status(S_INIT | VIRTIO_CONFIG_S_FEATURES_OK);
-    queue_addrs(DESC_GPA, AVAIL_GPA, RAM_END - 16);
+    queue_addrs(DESC_GPA, AVAIL_GPA, ram_end - 16);
     CW2(VIRTIO_PCI_COMMON_Q_ENABLE, 1);
     EXPECT(CR2(VIRTIO_PCI_COMMON_Q_ENABLE) == 0);
     EXPECT(status() == (S_INIT | VIRTIO_CONFIG_S_FEATURES_OK | VIRTIO_CONFIG_S_NEEDS_RESET));

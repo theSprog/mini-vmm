@@ -140,6 +140,29 @@ static void map_4g(void)
 
 /* boot_params 的 hdr.cmd_line_ptr（Documentation/arch/x86/boot.rst） */
 #define BP_CMDLINE_PTR  0x228
+/* E820 表：项数一个字节，每项 20 字节，没有填充 */
+#define BP_E820_COUNT   0x1E8
+#define BP_E820_TABLE   0x2D0
+#define E820_RAM        1
+
+struct e820_entry { uint64_t addr, size; uint32_t type; } __attribute__((packed));
+
+uint64_t ram_end;
+
+static void find_ram_end(const uint8_t *boot_params)
+{
+    const struct e820_entry *e = (const void *)(boot_params + BP_E820_TABLE);
+    unsigned i;
+
+    for (i = 0; i < boot_params[BP_E820_COUNT]; i++)
+        if (e[i].type == E820_RAM && e[i].addr <= PAYLOAD_BASE &&
+            e[i].addr + e[i].size >= PAYLOAD_END)
+            ram_end = e[i].addr + e[i].size;
+    if (!ram_end) {
+        say("no E820 RAM entry covers the payload\n");
+        payload_exit(1);
+    }
+}
 
 void payload_start(const uint8_t *boot_params);
 void payload_start(const uint8_t *boot_params)
@@ -148,6 +171,7 @@ void payload_start(const uint8_t *boot_params)
         (const char *)(uintptr_t)*(const uint32_t *)(boot_params + BP_CMDLINE_PTR);
 
     map_4g();
+    find_ram_end(boot_params);
     if (!vdev_probe()) {
         say("no virtio-rng-pci device with all capabilities\n");
         payload_exit(2);

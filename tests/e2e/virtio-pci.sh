@@ -154,6 +154,16 @@ expect_has "queue 0: notification before DRIVER_OK (status 0x0b) ignored"
 expect_has "FEATURES_OK refused: driver accepted features 0x1 that are not offered"
 expect_has "queue 0: queue_size write while the queue is enabled ignored"
 end_case
+
+# RAM 之外的地址要跟着 --mem 走：写死的话，内存变大后它们成了合法地址，设备
+# 正常处理，用例误报
+run_case "换一个内存大小，结论不变" \
+    timeout 120 "$VMM" --mode linux --mem 256M --device virtio-rng-pci \
+    --initrd "$WORK/initrd" "$ROOT/build/virtio_bad_driver.elf"
+expect_rc 0
+expect_has "bad_driver: 24 cases, 0 failed"
+expect_has "direct desc 0 addr 0x10001000 len 64"
+end_case
 }
 
 fuzz_tests() {
