@@ -10,6 +10,7 @@
 #include "devices/edu.h"
 #include "devices/pci_test.h"
 #include "devices/pvpanic.h"
+#include "virtio/rng.h"
 
 static const struct vmm_device_type *const device_types[] = {
     &ahci_device_type,
@@ -17,6 +18,7 @@ static const struct vmm_device_type *const device_types[] = {
     &edu_device_type,
     &pci_test_device_type,
     &pvpanic_device_type,
+    &virtio_rng_pci_device_type,
 };
 
 #define NR_DEVICE_TYPES  (sizeof(device_types) / sizeof(device_types[0]))
@@ -27,7 +29,7 @@ void vmm_device_list_types(FILE *f)
 
     fprintf(f, "Available --device drivers:\n");
     for (i = 0; i < NR_DEVICE_TYPES; i++)
-        fprintf(f, "  %-12s %s\n", device_types[i]->name, device_types[i]->desc);
+        fprintf(f, "  %-14s %s\n", device_types[i]->name, device_types[i]->desc);
 }
 
 int vmm_device_parse(const char *arg, struct vmm_device *out)

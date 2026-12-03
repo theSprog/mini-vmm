@@ -94,7 +94,7 @@ MUTANTS = [
         name="pci-send-without-bus-master",
         breaks="PCI 3.0 6.2.2: an MSI is a memory write and needs Bus Master",
         file="src/pci/pci.c",
-        old="if (!(cfg_get(d, PCI_COMMAND, 2) & PCI_COMMAND_MASTER))\n        why",
+        old="if (!pci_bus_master_enabled(d))\n        why",
         new="if (0)\n        why",
         tests=["pci_bus_test"],
     ),

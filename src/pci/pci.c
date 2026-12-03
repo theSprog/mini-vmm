@@ -177,6 +177,11 @@ void pci_set_irq(struct pci_device *d, bool level)
 #define MSI_ADDR_HI(d) ((d)->msi_cap + PCI_MSI_ADDRESS_HI)
 #define MSI_DATA(d)    ((d)->msi_cap + PCI_MSI_DATA_64)
 
+bool pci_bus_master_enabled(const struct pci_device *d)
+{
+    return cfg_get(d, PCI_COMMAND, 2) & PCI_COMMAND_MASTER;
+}
+
 bool pci_msi_enabled(const struct pci_device *d)
 {
     return d->msi && (cfg_get(d, MSI_CTRL(d), 2) & PCI_MSI_FLAGS_ENABLE);
@@ -212,7 +217,7 @@ static void msi_deliver(struct pci_device *d, const char *what, uint64_t addr,
     const char *why;
 
     /* 消息是设备发起的内存写，Bus Master 为 0 时不能发（第 6.2.2 节） */
-    if (!(cfg_get(d, PCI_COMMAND, 2) & PCI_COMMAND_MASTER))
+    if (!pci_bus_master_enabled(d))
         why = "bus master disabled";
     else if (!(why = irqchip_msi_invalid(addr, data)) &&
              irqchip_signal_msi(d->bus->vm, addr, data, &why) == VMM_OK) {
@@ -463,7 +468,7 @@ static int msix_bar_write(void *opaque, uint64_t off, uint32_t size,
 static bool dma_allowed(struct pci_device *d, uint64_t gpa, size_t len,
                         const char *dir)
 {
-    if (cfg_get(d, PCI_COMMAND, 2) & PCI_COMMAND_MASTER)
+    if (pci_bus_master_enabled(d))
         return true;
     if (!d->dma_blocked_logged) {
         d->dma_blocked_logged = true;
@@ -535,6 +540,8 @@ uint32_t pci_cfg_read(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
 
     if (!d || !access_ok(reg, size))
         return ones;
+    if (d->cfg_read)
+        d->cfg_read(d, reg, size);
     return cfg_get(d, reg, size);
 }
 
@@ -576,6 +583,8 @@ void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
             intx_line_update(bus, d);
         msix_flush(d);
     }
+    if (d->cfg_written)
+        d->cfg_written(d, reg, size);
 }
 
 /* ------------------------------------------------------------------ */
@@ -789,6 +798,28 @@ static void msix_cap_setup(struct pci_device *d, unsigned *link, unsigned *pos)
     cfg_set32(d, d->msix_cap + PCI_MSIX_PBA, PCI_MSIX_BAR_PBA | d->msix_bar);
 }
 
+/* 设备自己的 vendor-specific capability，布局见 pci.h 的 struct pci_vcap */
+static int vcaps_setup(struct pci_device *d, unsigned *link, unsigned *pos)
+{
+    unsigned i, n;
+
+    for (i = 0; i < d->nr_vcaps; i++) {
+        struct pci_vcap *c = &d->vcaps[i];
+
+        n = c->len - 2u;
+        if (c->len < 3 || n > PCI_VCAP_DATA_MAX || *pos + c->len > PCI_CFG_SPACE_SIZE) {
+            vmm_err("pci: %s: vendor capability %u of %u bytes does not fit at 0x%02x",
+                    d->name, i, c->len, *pos);
+            return VMM_ERR_INVAL;
+        }
+        c->at = cap_add(d, link, pos, PCI_CAP_ID_VNDR, c->len);
+        memcpy(d->cfg + c->at + 2, c->data, n);
+        memcpy(d->wmask + c->at + 2, c->wmask, n);
+        cfg_set8(d, c->at + 2, c->len);
+    }
+    return VMM_OK;
+}
+
 /* 设备声明的 MSI-X 参数是否可用，可用时把 msix_bar 交给核心的回调 */
 static int msix_bar_claim(struct pci_device *d)
 {
@@ -864,6 +895,9 @@ static int dev_setup(struct pci_bus *bus, struct pci_device *d)
         msi_setup(d, &cap_link, &cap_pos);
     if (d->msix_vectors)
         msix_cap_setup(d, &cap_link, &cap_pos);
+    r = vcaps_setup(d, &cap_link, &cap_pos);
+    if (r != VMM_OK)
+        return r;
     msix_reset(d);
 
     /* command 里只有设备真正具备的功能位可写，其余只读为 0

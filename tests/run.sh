@@ -45,14 +45,14 @@ suite_script() {
     gshell) echo "offline/guest_shell.sh" ;;
     milestones) echo "offline/milestones.sh" ;;
     kbump)  echo "offline/kernel_bump.sh" ;;
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix) echo "e2e/$1.sh" ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci) echo "e2e/$1.sh" ;;
     *)      echo "" ;;
     esac
 }
 
 suite_needs_kvm() {
     case "$1" in
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix) return 0 ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -85,12 +85,13 @@ suite_desc() {
     pvpanic)        echo "pvpanic：DSDT 描述的 QEMU0001 被驱动绑定，guest panic 时 VMM 以退出码 3 退出，对照组走复位路径" ;;
     edu-dev)        echo "edu 教学设备：Arch guest 里编译自己的驱动，DMA 与 INTx/MSI 闭环，加载卸载 100 次资源配平（无镜像时 SKIP）" ;;
     pci-msix)       echo "MSI-X：edu 的 4 个向量各自计数，单项屏蔽、Function Mask 与 PBA 补发在真实 guest 驱动里可观察（无镜像时 SKIP）" ;;
+    virtio-pci)     echo "virtio-pci 与 virtio-rng：Linux 经 MSI-X 或 INTx 读 /dev/hwrng，裸 payload 扮演犯错的驱动，ASan/UBSan 构建的 VMM 上跑 guest 侧 fuzz" ;;
     arch-distro)    echo "Arch Linux：systemd running、本地仓库 pacman、reboot/poweroff 后文件系统干净（无镜像时 SKIP）" ;;
     esac
 }
 
 # e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix arch-distro"
+E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci arch-distro"
 ALL_SUITES="unit negctl tables gshell milestones kbump fuzz $E2E_SUITES"
 DEFAULT_SUITES="unit negctl tables gshell milestones kbump $E2E_SUITES"
 

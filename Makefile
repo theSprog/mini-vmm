@@ -72,12 +72,16 @@ SRCS := \
 	src/gdb/gdbstub.c \
 	src/monitor.c \
 	src/monitor_cmds.c \
-	src/virtio/virtqueue.c
+	src/virtio/virtqueue.c \
+	src/virtio/virtio.c \
+	src/virtio/pci_transport.c \
+	src/virtio/rng.c
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 DEPS := $(OBJS:.o=.d)
 
-PAYLOADS := $(BUILD)/payload16.bin $(BUILD)/payload64.bin $(BUILD)/serial64.bin
+PAYLOADS := $(BUILD)/payload16.bin $(BUILD)/payload64.bin $(BUILD)/serial64.bin \
+            $(BUILD)/virtio_bad_driver.elf $(BUILD)/virtio_fuzz.elf
 
 .PHONY: all clean cc-json
 
@@ -119,6 +123,40 @@ $(BUILD)/serial64.elf: tools/payload/serial_stub.S
 
 $(BUILD)/%.bin: $(BUILD)/%.elf
 	$(OBJCOPY) -O binary $< $@
+
+# virtio payload 是 C 写的 ELF64，用 --mode linux 装载（见
+# tools/payload/virtio/start.S）。没有 IDT 和 SSE 状态，所以只用通用寄存器；
+# -ffreestanding 之下编译器仍会生成 memset/memcpy 调用，lib.c 提供了它们，
+# -fno-tree-loop-distribute-patterns 防止编译器把它们自己的循环又变成调用。
+# 直接用 $(LD) 而不经 $(CC) 链接，理由是发行版可以把 cc 的默认链接器换成
+# 不支持链接脚本的那种。
+VIRTIO_PAYLOAD_CFLAGS := -Wall -Wextra -O2 -g -std=gnu11 -ffreestanding -fno-builtin \
+                         -fno-pic -mno-red-zone -mgeneral-regs-only -fno-stack-protector \
+                         -fcf-protection=none -fno-asynchronous-unwind-tables \
+                         -fno-tree-loop-distribute-patterns
+$(BUILD)/virtio_payload/%.o: tools/payload/virtio/%.c tools/payload/virtio/lib.h
+	@mkdir -p $(dir $@)
+	$(CC) $(VIRTIO_PAYLOAD_CFLAGS) -c -o $@ $<
+
+$(BUILD)/virtio_payload/start.o: tools/payload/virtio/start.S
+	@mkdir -p $(dir $@)
+	$(CC) -c -o $@ $<
+
+.SECONDARY: $(addprefix $(BUILD)/virtio_payload/,bad_driver.o fuzz.o)
+$(BUILD)/virtio_%.elf: $(BUILD)/virtio_payload/start.o $(BUILD)/virtio_payload/%.o \
+                       $(BUILD)/virtio_payload/lib.o tools/payload/virtio/payload.lds
+	$(LD) -n -T tools/payload/virtio/payload.lds -o $@ $(filter %.o,$^)
+
+# 带 ASan/UBSan 的 VMM，给 guest 侧的 fuzz 用。标志和单元测试一致；对象文件
+# 单独放，不和正常构建混
+ASAN_OBJS := $(patsubst src/%.c,$(BUILD)/asan/%.o,$(SRCS))
+$(BUILD)/asan/%.o: src/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -MMD -MP -c -o $@ $<
+
+$(BUILD)/vmm-asan: $(ASAN_OBJS)
+	$(CC) $(CFLAGS_TEST) $(LDFLAGS) -o $@ $^
+-include $(ASAN_OBJS:.o=.d)
 
 # ---- compile_commands.json ----
 #
@@ -172,7 +210,7 @@ TEST_SUITES := all offline e2e unit negctl tables gshell milestones kbump fuzz \
                kvm-basics linux-boot smp legacy-devices guest-memory \
                event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub \
                system-reset arch-distro monitor split-irqchip \
-               acpi-events pvpanic edu-dev pci-msix
+               acpi-events pvpanic edu-dev pci-msix virtio-pci
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话
 # 会报 "No rule to make target 'smp'"。all 例外——它是真实目标。
@@ -218,7 +256,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/pic_test \
              $(BUILD)/tests/pit_test \
              $(BUILD)/tests/acpi_pm_test \
-             $(BUILD)/tests/virtqueue_test
+             $(BUILD)/tests/virtqueue_test \
+             $(BUILD)/tests/virtio_pci_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
 # 严格版负责报出未对齐访问这类未定义行为（unit suite 用它），
@@ -340,6 +379,12 @@ $(BUILD)/tests/kvm_stats_test: tests/unit/kvm_stats_test.c src/kvm_stats.c
 $(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/io_bus.c \
+                                src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
+                                src/virtio/pci_transport.c src/virtio/rng.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/virtqueue_test: tests/unit/virtqueue_test.c src/virtio/virtqueue.c
 	@mkdir -p $(dir $@)

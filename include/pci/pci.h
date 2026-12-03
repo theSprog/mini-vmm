@@ -76,8 +76,15 @@
  * Data 和 Vector Control，数据先于屏蔽位生效，拆分的顺序保证了这一点。
  * Vector Control 只有 Mask 位，保留位读 0；PBA 只读，写被丢弃。
  *
- * capability 由核心依次排在 0x40 起：有 MSI 时 MSI 在前，然后是 MSI-X。
- * 偏移记在 msi_cap/msix_cap 里，guest 按链表找，不依赖具体位置。
+ * capability 由核心依次排在 0x40 起：有 MSI 时 MSI 在前，然后是 MSI-X，
+ * 最后是设备自己的 vendor-specific capability（第 6.7 节，ID 0x09），按
+ * vcaps 数组的次序。偏移记在 msi_cap/msix_cap/vcaps[].at 里，guest 按链表
+ * 找，不依赖具体位置。
+ *
+ * vendor-specific capability 的内容由设备定义，核心只管排布和按 wmask 存下
+ * guest 的写。内容需要随访问产生动作时（virtio 的 PCI 配置访问窗口把对
+ * pci_cfg_data 的读写转成一次 BAR 访问），设备填 cfg_read/cfg_written 两个
+ * 回调：前者在取值之前调，设备可以先更新 cfg[]；后者在写入生效之后调。
  *
  * DMA 经 pci_dma_read/pci_dma_write，它们先检查 command 的 Bus Master
  * Enable：规范规定这一位为 0 时设备不能发起总线访问（第 6.2.2 节），驱动
@@ -187,6 +194,21 @@ struct pci_bar {
 #define PCI_MSIX_BAR_TABLE     0x000
 #define PCI_MSIX_BAR_PBA       0x800
 
+/* 设备自己的 vendor-specific capability。data 是头两个字节（ID、next 指针，
+ * 由核心填）之后的内容，从 capability 的第三个字节起；规范规定这个字节是
+ * capability 的总长度，所以 data[0] 也由核心填。wmask 和 data 一一对应 */
+#define PCI_VCAP_DATA_MAX      22
+
+struct pci_vcap {
+    /* 由设备填写 */
+    uint8_t len;                       /* 总长度，含头两个字节，3..24 */
+    uint8_t data[PCI_VCAP_DATA_MAX];
+    uint8_t wmask[PCI_VCAP_DATA_MAX];
+
+    /* 由 PCI 核心填写：capability 在配置空间里的偏移 */
+    uint8_t at;
+};
+
 /* 一个 MSI-X table 项，字段次序即 BAR 里的布局（第 6.8.2 节图 6-11） */
 struct pci_msix_entry {
     uint32_t addr_lo;
@@ -215,6 +237,12 @@ struct pci_device {
      * 由核心放 table 和 PBA；Bus Master 位也随之可写 */
     uint16_t msix_vectors;
     uint8_t  msix_bar;
+    struct pci_vcap *vcaps;        /* 生命周期同设备；没有时 nr_vcaps 为 0 */
+    unsigned nr_vcaps;
+    /* 配置空间访问的回调，可以为 NULL，见文件头。持 io_lock 调用，reg 和
+     * size 已经检查过 */
+    void (*cfg_read)(struct pci_device *dev, uint16_t reg, uint32_t size);
+    void (*cfg_written)(struct pci_device *dev, uint16_t reg, uint32_t size);
     struct pci_bar bars[PCI_NUM_BARS];
 
     /* 以下由 PCI 核心维护 */
@@ -294,6 +322,11 @@ void pci_msix_notify(struct pci_device *dev, unsigned n);
 /* 第 n 项对应的中断原因已经没有了（软件处理掉了），清它的 pending 位。
  * 没有 pending 时什么都不做。 */
 void pci_msix_clear_pending(struct pci_device *dev, unsigned n);
+
+/* guest 是否允许设备发起总线访问（command 的 Bus Master 位）。下面的
+ * pci_dma_* 自己会查；长期保存映射的设备（virtqueue 的三块环）每次动手前
+ * 用它查一遍，因为映射时是开着的不代表现在还开着 */
+bool pci_bus_master_enabled(const struct pci_device *dev);
 
 /* 设备发起的 DMA。Bus Master 关闭返回 VMM_ERR_GUEST；地址范围的检查和
  * 失败原因同 mem_read/mem_write。 */

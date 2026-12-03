@@ -30,7 +30,7 @@
 | 7 | arch-distro ✓ |
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
-| 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci · vfio-user · sev-csv |
+| 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · sev-csv |
 | 11 | ptp-kvm · virtio-blk · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
 | 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
 | 13 | virtio-gpu-venus · virtio-fs · sriov-pf-driver · guest-vfio · live-migration |
@@ -482,12 +482,12 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: virtqueue, pci-msix · 参考: OASIS VirtIO Spec（PCI transport、Entropy Device）、`linux/virtio_pci.h`
 
-- [ ] common / notify / ISR / device cfg 四个 capability 正确，设备状态机按 spec 走完 ACKNOWLEDGE → DRIVER → FEATURES_OK → DRIVER_OK
-- [ ] feature 协商只接受双方都支持的位，guest 写入 0 状态时设备完整复位
-- [ ] 每个 virtqueue 有独立的 MSI-X vector，也支持没有 MSI-X 时退回 INTx
-- [ ] 第一个设备是 virtio-rng（只有一个队列、设备到驱动单向），guest 从 `/dev/hwrng` 读到数据
-- [ ] 裸 payload 扮演不守约定的驱动：描述符指向越界 GPA、chain 成环或超长、读写方向标反、avail idx 一次跳过整个队列、`DRIVER_OK` 之前发通知、写入设备没提供的 feature、队列启用后改队列大小、请求处理到一半时复位设备。每一种 VMM 都不崩溃，拒绝时输出诊断（queue、desc、flags、len、GPA），guest 写 0 复位后设备恢复可用
-- [ ] guest 侧 fuzz payload 随机写 transport 寄存器和描述符，VMM 用 ASan/UBSan 构建跑满规定时长没有报告
+- [x] common / notify / ISR / device cfg 四个 capability 正确，设备状态机按 spec 走完 ACKNOWLEDGE → DRIVER → FEATURES_OK → DRIVER_OK
+- [x] feature 协商只接受双方都支持的位，guest 写入 0 状态时设备完整复位
+- [x] 每个 virtqueue 有独立的 MSI-X vector，也支持没有 MSI-X 时退回 INTx
+- [x] 第一个设备是 virtio-rng（只有一个队列、设备到驱动单向），guest 从 `/dev/hwrng` 读到数据
+- [x] 裸 payload 扮演不守约定的驱动：描述符指向越界 GPA、chain 成环或超长、读写方向标反、avail idx 一次跳过整个队列、`DRIVER_OK` 之前发通知、写入设备没提供的 feature、队列启用后改队列大小、请求处理到一半时复位设备。每一种 VMM 都不崩溃，拒绝时输出诊断（queue、desc、flags、len、GPA），guest 写 0 复位后设备恢复可用
+- [x] guest 侧 fuzz payload 随机写 transport 寄存器和描述符，VMM 用 ASan/UBSan 构建跑满规定时长没有报告
 
 ### virtio-blk — 半虚拟化磁盘
 
