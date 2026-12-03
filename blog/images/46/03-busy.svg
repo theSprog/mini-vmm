@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="430" viewBox="0 0 960 430" role="img" aria-labelledby="title"><title id="title">同样的深度，队列会不会排空决定要不要敲门</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="430" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">同样的深度，队列会不会排空决定要不要敲门</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="84" font-size="15" text-anchor="start" fill="#bd3540" font-weight="600">一个 fio job：提交的速度跟不上 I/O 线程，环时常被取空</text>
+<text x="28" y="123" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">vCPU</text>
+<rect x="120" y="96" width="70" height="38" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="155.0" y="119.68" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">提交</text>
+<rect x="250" y="96" width="70" height="38" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="285.0" y="119.68" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">提交</text>
+<rect x="380" y="96" width="70" height="38" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="415.0" y="119.68" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">提交</text>
+<rect x="510" y="96" width="70" height="38" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="545.0" y="119.68" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">提交</text>
+<text x="28" y="173" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">I/O 线程</text>
+<rect x="190" y="146" width="56" height="38" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="218.0" y="169.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">处理</text>
+<rect x="320" y="146" width="56" height="38" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="348.0" y="169.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">处理</text>
+<rect x="450" y="146" width="56" height="38" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="478.0" y="169.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">处理</text>
+<rect x="580" y="146" width="56" height="38" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="608.0" y="169.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">处理</text>
+<path d="M182 134 V146" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<path d="M312 134 V146" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<path d="M442 134 V146" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<path d="M572 134 V146" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<text x="670" y="120" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">环取空后重新打开通知，</text>
+<text x="670" y="140" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">于是下一个请求要敲一次门</text>
+<text x="28" y="246" font-size="15" text-anchor="start" fill="#16794a" font-weight="600">四个 fio job：队列里始终有请求，I/O 线程一直不离开循环</text>
+<text x="28" y="285" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">vCPU 0-3</text>
+<rect x="120" y="258" width="760" height="38" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="500.0" y="281.68" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">四条队列一直在往里放请求</text>
+<text x="28" y="335" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">I/O 线程</text>
+<rect x="120" y="308" width="760" height="38" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="500.0" y="331.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">处理一批、让出锁、再处理一批：期间通知一直关着</text>
+<path d="M128 296 V308" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<text x="150" y="372" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">开头敲一次门，之后只有某条队列偶尔被取空时才需要再敲。</text>
+<text x="150" y="396" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">通知抑制把「每个请求一次 exit」变成「越忙越不用 exit」。</text>
+</g></svg>

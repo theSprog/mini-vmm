@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="420" viewBox="0 0 960 420" role="img" aria-labelledby="title"><title id="title">一条 chain 就是一个请求，切成几段由驱动说了算</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="420" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">一条 chain 就是一个请求，切成几段由驱动说了算</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="86" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">Linux 的切法</text>
+<rect x="200" y="62" width="150" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="275.0" y="82.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">请求头</text>
+<text x="275.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">可读，16 字节</text>
+<rect x="354" y="62" width="400" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="554.0" y="82.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据</text>
+<text x="554.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写盘时可读，读盘时可写</text>
+<rect x="758" y="62" width="150" height="50" rx="7" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="833.0" y="82.04" font-size="14" text-anchor="middle" fill="#a85a13" font-weight="600">状态</text>
+<text x="833.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">可写，1 字节</text>
+<text x="28" y="178" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">同样合法的切法</text>
+<rect x="200" y="154" width="60" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="230.0" y="174.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">头</text>
+<text x="230.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">1</text>
+<rect x="264" y="154" width="90" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="309.0" y="174.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">头</text>
+<text x="309.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">15</text>
+<rect x="358" y="154" width="140" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="428.0" y="174.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据</text>
+<text x="428.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">1 字节</text>
+<rect x="502" y="154" width="406" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="705.0" y="174.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据 + 状态</text>
+<text x="705.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">数据的最后一段和状态字节共用一个描述符</text>
+<text x="28" y="262" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">设备只按字节数切</text>
+<text x="28" y="290" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">可读部分共 out 字节：前 16 字节是请求头，其余是写盘的数据。</text>
+<text x="28" y="314" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">可写部分共 in 字节：最后 1 字节是状态，其余是读盘的数据。</text>
+<text x="28" y="338" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">out &lt; 16 或 in &lt; 1 时，连报告错误的地方都没有，只能让队列进入 broken。</text>
+<rect x="28" y="356" width="880" height="40" rx="7" fill="#f4f7fa" stroke="#607187" stroke-width="1.3"/>
+<text x="44" y="381" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">used 条目的 len 是「从头起连续写过的字节数」，所以没写的数据部分要补 0，再写状态字节。</text>
+</g></svg>
