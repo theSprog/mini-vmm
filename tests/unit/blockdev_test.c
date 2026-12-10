@@ -237,7 +237,7 @@ static void case_parse(void)
     expect_parse_err("id=d0", "missing property 'file'");
     expect_parse_err("id=d0,file=", "file must not be empty");
     expect_parse_err("id=0d,file=a", "invalid id '0d'");
-    /* 31 个字符是上限（BLOCKDEV_ID_MAX 含结尾的 0），32 个被拒绝 */
+    /* 31 个字符是上限（BACKEND_ID_MAX 含结尾的 0），32 个被拒绝 */
     snprintf(longid, sizeof(longid), "id=%.31s,file=a", "abcdefghijklmnopqrstuvwxyz0123456789");
     parse_ok(arg_of("%s", longid));
     snprintf(longid, sizeof(longid), "id=%.32s,file=a", "abcdefghijklmnopqrstuvwxyz0123456789");

@@ -43,10 +43,9 @@
 #include <stdio.h>
 #include <sys/uio.h>
 
-struct vmm_device;
+#include "backend.h"
 
-/* id 的长度上限，理由同 NETDEV_ID_MAX */
-#define BLOCKDEV_ID_MAX   32
+struct vmm_device;
 
 /* 一次 blk_preadv/blk_pwritev 最多的 iovec 段数，等于 Linux 的 IOV_MAX
  * （preadv 本身的上限）。guest 的 scatter-gather 表可以更长（AHCI 的 PRDT
@@ -65,11 +64,9 @@ struct blockdev_stats {
 };
 
 struct blockdev {
-    char        id[BLOCKDEV_ID_MAX];
+    BACKEND_HDR;                  /* id、arg、user，见 backend.h */
     char       *filename;
     bool        read_only;
-    const char *arg;              /* 原始参数，报错用；指向 argv，进程内有效 */
-    const char *user;             /* 引用它的 --device 参数，blockdev_link 填 */
 
     int         fd;               /* 未打开时为 -1 */
     uint64_t    size;             /* 镜像字节数，blockdev_open 填 */

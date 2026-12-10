@@ -56,6 +56,7 @@ SRCS := \
 	src/devices/pci_test.c \
 	src/devices/edu.c \
 	src/devices/device.c \
+	src/backend.c \
 	src/net/netdev.c \
 	src/net/tap.c \
 	src/block/blockdev.c \
@@ -328,12 +329,12 @@ $(BUILD)/tests/opts_test: tests/unit/opts_test.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
-$(BUILD)/tests/netdev_test: tests/unit/netdev_test.c src/net/netdev.c \
+$(BUILD)/tests/netdev_test: tests/unit/netdev_test.c src/net/netdev.c src/backend.c \
                             src/net/tap.c src/opts.c src/io/event_loop.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
-$(BUILD)/tests/blockdev_test: tests/unit/blockdev_test.c src/block/blockdev.c \
+$(BUILD)/tests/blockdev_test: tests/unit/blockdev_test.c src/block/blockdev.c src/backend.c \
                               src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
@@ -342,7 +343,7 @@ $(BUILD)/tests/e1000_test: tests/unit/e1000_test.c src/devices/e1000.c src/opts.
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
-$(BUILD)/tests/ahci_test: tests/unit/ahci_test.c src/devices/ahci.c src/block/blockdev.c src/opts.c
+$(BUILD)/tests/ahci_test: tests/unit/ahci_test.c src/devices/ahci.c src/block/blockdev.c src/backend.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
@@ -399,7 +400,7 @@ $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/i
 
 $(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
                                 src/virtio/virtio.c src/virtio/virtqueue.c \
-                                src/block/blockdev.c src/io_lock.c src/opts.c
+                                src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

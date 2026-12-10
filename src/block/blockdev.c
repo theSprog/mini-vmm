@@ -42,12 +42,8 @@ int blockdev_parse(const char *arg, struct blockdev **out)
     file = opts_require(&o, "file");
     if (!id || !file)
         goto out;
-    if (!opts_id_wellformed(id) || strlen(id) >= BLOCKDEV_ID_MAX) {
-        vmm_err("--drive %s: invalid id '%s' (a letter followed by letters, "
-                "digits, '-', '.' or '_', at most %d characters)",
-                arg, id, BLOCKDEV_ID_MAX - 1);
+    if (backend_check_id("--drive", arg, id) != VMM_OK)
         goto out;
-    }
     if (!file[0]) {
         vmm_err("--drive %s: file must not be empty", arg);
         goto out;
@@ -80,57 +76,30 @@ out:
     return r;
 }
 
+static const char *blockdev_ref(const struct vmm_device *d)
+{
+    return d->drive_id;
+}
+
+static void blockdev_bind(struct vmm_device *d, struct backend_hdr *be)
+{
+    d->blk = (struct blockdev *)be;
+}
+
+static const struct backend_kind blockdev_kind = {
+    .opt = "--drive", .prop = "drive", .frontend = "a disk controller",
+    .ref = blockdev_ref, .bind = blockdev_bind,
+};
+
 int blockdev_link(struct vmm_device *devs, int nr_devs,
                   struct blockdev *const *drives, int nr_drives)
 {
-    int r = VMM_OK;
-    int i, j;
+    struct backend_hdr *bes[nr_drives > 0 ? nr_drives : 1];
+    int i;
 
     for (i = 0; i < nr_drives; i++)
-        for (j = 0; j < i; j++)
-            if (!strcmp(drives[i]->id, drives[j]->id)) {
-                vmm_err("--drive %s: duplicate id '%s' (also used by --drive %s)",
-                        drives[i]->arg, drives[i]->id, drives[j]->arg);
-                r = VMM_ERR_INVAL;
-            }
-    if (r != VMM_OK)
-        return r;
-
-    for (i = 0; i < nr_devs; i++) {
-        struct vmm_device *d = &devs[i];
-        struct blockdev *bd = NULL;
-
-        if (!d->drive_id)
-            continue;
-        for (j = 0; j < nr_drives; j++)
-            if (!strcmp(drives[j]->id, d->drive_id))
-                bd = drives[j];
-        if (!bd) {
-            vmm_err("--device %s: no --drive with id '%s'", d->arg, d->drive_id);
-            r = VMM_ERR_INVAL;
-            continue;
-        }
-        /* 一个镜像只接一个控制器：两个控制器各自缓存、各自写，guest 里
-         * 会出现两块内容互相覆盖的“不同”磁盘 */
-        if (bd->user) {
-            vmm_err("--device %s: drive '%s' is already used by --device %s",
-                    d->arg, bd->id, bd->user);
-            r = VMM_ERR_INVAL;
-            continue;
-        }
-        bd->user = d->arg;
-        d->blk = bd;
-    }
-
-    /* 没有前端的 --drive 是写漏了 --device：镜像照样会被打开、加锁，
-     * guest 里却没有这块盘 */
-    for (i = 0; i < nr_drives; i++)
-        if (!drives[i]->user) {
-            vmm_err("--drive %s: not used by any --device (a disk controller "
-                    "needs drive=%s)", drives[i]->arg, drives[i]->id);
-            r = VMM_ERR_INVAL;
-        }
-    return r;
+        bes[i] = &drives[i]->hdr;
+    return backend_link(&blockdev_kind, devs, nr_devs, bes, nr_drives);
 }
 
 /* st_blksize 是文件系统建议的 I/O 大小，在常见文件系统上就是分配单位。有的文件

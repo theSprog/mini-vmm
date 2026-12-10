@@ -40,11 +40,10 @@
 #include <net/if.h>
 #include <sys/uio.h>
 
+#include "backend.h"
+
 struct event_loop;
 struct vmm_device;
-
-/* id 的长度上限。QEMU 对 id 没有长度限制，这里只是为了定长存储 */
-#define NETDEV_ID_MAX     32
 
 /* virtio 网络头的长度：VIRTIO_F_VERSION_1 之后 num_buffers 总是存在 */
 #define NETDEV_VNET_HDR_LEN  12
@@ -96,10 +95,8 @@ struct netdev_stats {
 };
 
 struct netdev {
-    char        id[NETDEV_ID_MAX];
+    BACKEND_HDR;                    /* id、arg、user，见 backend.h */
     char        ifname[IFNAMSIZ];
-    const char *arg;                /* 原始参数，报错用；指向 argv，进程内有效 */
-    const char *user;               /* 引用它的 --device 参数，netdev_link 填 */
 
     int         fd;                 /* TAP，O_NONBLOCK；未打开时为 -1 */
     int         wake_fd;            /* eventfd，netdev_rx_resume 用它唤醒 I/O 线程 */

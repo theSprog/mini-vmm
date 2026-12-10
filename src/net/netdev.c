@@ -55,12 +55,8 @@ int netdev_parse(const char *arg, struct netdev **out)
     ifname = opts_require(&o, "ifname");
     if (!id || !ifname)
         goto out;
-    if (!opts_id_wellformed(id) || strlen(id) >= NETDEV_ID_MAX) {
-        vmm_err("--netdev %s: invalid id '%s' (a letter followed by letters, "
-                "digits, '-', '.' or '_', at most %d characters)",
-                arg, id, NETDEV_ID_MAX - 1);
+    if (backend_check_id("--netdev", arg, id) != VMM_OK)
         goto out;
-    }
     /* 其余字符规则（不能含 '/'、':'、空白等）由内核在 TUNSETIFF 时检查，
      * 这里只管长度，因为它决定能不能放进 ifreq.ifr_name */
     if (!ifname[0] || strlen(ifname) >= IFNAMSIZ) {
@@ -86,57 +82,30 @@ out:
     return r;
 }
 
+static const char *netdev_ref(const struct vmm_device *d)
+{
+    return d->netdev_id;
+}
+
+static void netdev_bind(struct vmm_device *d, struct backend_hdr *be)
+{
+    d->net = (struct netdev *)be;
+}
+
+static const struct backend_kind netdev_kind = {
+    .opt = "--netdev", .prop = "netdev", .frontend = "a NIC",
+    .ref = netdev_ref, .bind = netdev_bind,
+};
+
 int netdev_link(struct vmm_device *devs, int nr_devs,
                 struct netdev *const *nets, int nr_nets)
 {
-    int r = VMM_OK;
-    int i, j;
+    struct backend_hdr *bes[nr_nets > 0 ? nr_nets : 1];
+    int i;
 
     for (i = 0; i < nr_nets; i++)
-        for (j = 0; j < i; j++)
-            if (!strcmp(nets[i]->id, nets[j]->id)) {
-                vmm_err("--netdev %s: duplicate id '%s' (also used by --netdev %s)",
-                        nets[i]->arg, nets[i]->id, nets[j]->arg);
-                r = VMM_ERR_INVAL;
-            }
-    if (r != VMM_OK)
-        return r;
-
-    for (i = 0; i < nr_devs; i++) {
-        struct vmm_device *d = &devs[i];
-        struct netdev *nd = NULL;
-
-        if (!d->netdev_id)
-            continue;
-        for (j = 0; j < nr_nets; j++)
-            if (!strcmp(nets[j]->id, d->netdev_id))
-                nd = nets[j];
-        if (!nd) {
-            vmm_err("--device %s: no --netdev with id '%s'", d->arg, d->netdev_id);
-            r = VMM_ERR_INVAL;
-            continue;
-        }
-        /* 一个后端只接一个前端：两张网卡共用一个 TAP 时，收到的帧该给谁
-         * 没有定义 */
-        if (nd->user) {
-            vmm_err("--device %s: netdev '%s' is already used by --device %s",
-                    d->arg, nd->id, nd->user);
-            r = VMM_ERR_INVAL;
-            continue;
-        }
-        nd->user = d->arg;
-        d->net = nd;
-    }
-
-    /* 没有前端的后端是写漏了 --device：TAP 照样会被打开，看起来一切正常，
-     * guest 里却没有网卡 */
-    for (i = 0; i < nr_nets; i++)
-        if (!nets[i]->user) {
-            vmm_err("--netdev %s: not used by any --device (a NIC needs netdev=%s)",
-                    nets[i]->arg, nets[i]->id);
-            r = VMM_ERR_INVAL;
-        }
-    return r;
+        bes[i] = &nets[i]->hdr;
+    return backend_link(&netdev_kind, devs, nr_devs, bes, nr_nets);
 }
 
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
