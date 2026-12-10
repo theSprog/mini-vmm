@@ -24,27 +24,23 @@
 /* 芯片回调（都在持 lock 时被调用）                                     */
 /* ------------------------------------------------------------------ */
 
-/* KVM_SIGNAL_MSI 的返回值含义见 irqchip.c irqchip_signal_msi */
+/* IOAPIC 发出的消息和设备的 MSI 走同一个入口，KVM_SIGNAL_MSI 的返回值
+ * 只在 irqchip_signal_msi 里解释一次。没有 LAPIC 收下是 guest 自己的
+ * 配置（目标不存在、LAPIC 被软件禁用），只记调试日志；ioctl 本身失败
+ * 时 irqchip_signal_msi 已经记了错误 */
 static int ioapic_deliver(void *opaque, uint64_t addr, uint32_t data)
 {
     struct split_irqchip *s = opaque;
-    struct kvm_msi msi;
-    int r;
+    const char *why;
+    int r = irqchip_signal_msi(s->vm, addr, data, &why);
 
-    memset(&msi, 0, sizeof(msi));
-    msi.address_lo = (uint32_t)addr;
-    msi.address_hi = (uint32_t)(addr >> 32);
-    msi.data       = data;
-    r = ioctl(s->vm->vm_fd, KVM_SIGNAL_MSI, &msi);
-    if (r > 0)
-        return r;
-    if (r == 0 || errno == EPERM) {
+    if (r == VMM_OK)
+        return 1;
+    if (r == VMM_ERR_GUEST) {
         vmm_dbg("split-irqchip: IOAPIC message addr=0x%llx data=0x%x "
-                "accepted by no LAPIC", (unsigned long long)addr, data);
+                "not delivered: %s", (unsigned long long)addr, data, why);
         return 0;
     }
-    vmm_err("split-irqchip: ioctl(KVM_SIGNAL_MSI addr=0x%llx data=0x%x) "
-            "failed: %s", (unsigned long long)addr, data, strerror(errno));
     return -1;
 }
 

@@ -51,8 +51,8 @@
 #define IOAPIC_DELMOD_LOWEST     1
 
 struct ioapic_ops {
-    /* 发出一条中断消息（x86 MSI 格式，见 ioapic_rte_msi）。返回收下它的
-     * LAPIC 个数，0 表示没人收；负值表示投递本身失败。原因由回调记日志，
+    /* 发出一条中断消息（x86 MSI 格式，见 ioapic_rte_msi）。返回正数表示
+     * 有 LAPIC 收下，0 表示没人收；负值表示投递本身失败。原因由回调记日志，
      * 它知道失败来自哪个 ioctl。 */
     int  (*deliver)(void *opaque, uint64_t addr, uint32_t data);
     /* guest 改写了 pin 的 RTE（值确实变了）之后调用；可以为 NULL。

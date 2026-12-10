@@ -109,9 +109,13 @@ static inline const char *irqchip_msi_invalid(uint64_t addr, uint32_t data)
     return NULL;
 }
 
-/* 投递一条已经通过格式检查的消息。投递成功返回 VMM_OK；没有 vCPU 收下时
- * 返回 VMM_ERR_GUEST，失败返回 VMM_ERR_SYS，两种情况 *why 都指向原因。
- * 这里不打日志：原因要和设备的 BDF 一起记，由调用方（PCI 层）来记。 */
+/* 投递一条 MSI 格式的消息。投递成功返回 VMM_OK；没有 vCPU 收下时返回
+ * VMM_ERR_GUEST，失败返回 VMM_ERR_SYS，两种情况 *why 都指向原因。
+ *
+ * MSI 格式的消息只经这里交给 LAPIC，要拦在投递之前的机制（中断重映射、
+ * 用户态 LAPIC）只需要改这一处。没人收下不打日志：原因要和消息的来源
+ * （设备的 BDF、IOAPIC 引脚）一起记，由调用方来记；ioctl 本身失败时这里
+ * 记错误，因为只有这里知道 errno。 */
 int  irqchip_signal_msi(struct vmm_vm *vm, uint64_t addr, uint32_t data,
                         const char **why);
 
