@@ -51,6 +51,7 @@ SRCS := \
 	src/devices/acpi_pm.c \
 	src/boot/aml.c \
 	src/pci/pci.c \
+	src/pci/msi.c \
 	src/pci/pci_monitor.c \
 	src/devices/e1000.c \
 	src/devices/ahci.c \
@@ -322,7 +323,7 @@ $(BUILD)/tests/event_loop_test: tests/unit/event_loop_test.c \
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
-$(BUILD)/tests/pci_bus_test: tests/unit/pci_bus_test.c src/pci/pci.c \
+$(BUILD)/tests/pci_bus_test: tests/unit/pci_bus_test.c src/pci/pci.c src/pci/msi.c \
                              src/devices/pci_test.c src/io_bus.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
@@ -398,7 +399,7 @@ $(BUILD)/tests/gsi_route_test: tests/unit/gsi_route_test.c src/devices/gsi_route
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
-$(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/io_bus.c \
+$(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/pci/msi.c src/io_bus.c \
                                 src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
                                 src/virtio/pci_transport.c src/virtio/rng.c src/opts.c
 	@mkdir -p $(dir $@)

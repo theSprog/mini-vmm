@@ -93,7 +93,7 @@ MUTANTS = [
     dict(
         name="pci-send-without-bus-master",
         breaks="PCI 3.0 6.2.2: an MSI is a memory write and needs Bus Master",
-        file="src/pci/pci.c",
+        file="src/pci/msi.c",
         old="if (!pci_bus_master_enabled(d))\n        why",
         new="if (0)\n        why",
         tests=["pci_bus_test"],
@@ -109,7 +109,7 @@ MUTANTS = [
     dict(
         name="pci-enable-read-only",
         breaks="PCI 3.0 6.8.1.3: MSI Enable is read/write",
-        file="src/pci/pci.c",
+        file="src/pci/msi.c",
         old="wmask_set16(d, MSI_CTRL(d), PCI_MSI_FLAGS_ENABLE | PCI_MSI_FLAGS_QSIZE);",
         new="wmask_set16(d, MSI_CTRL(d), PCI_MSI_FLAGS_QSIZE);",
         tests=["pci_bus_test"],
@@ -117,7 +117,7 @@ MUTANTS = [
     dict(
         name="pci-drop-log-every",
         breaks="repeated drops of the same address/data are logged at runs 1, 2, 4, 8...",
-        file="src/pci/pci.c",
+        file="src/pci/msi.c",
         old="if ((d->msi_drop_run & (d->msi_drop_run - 1)) == 0)",
         new="if (1)",
         tests=["pci_bus_test"],
@@ -125,7 +125,7 @@ MUTANTS = [
     dict(
         name="pci-drop-log-once",
         breaks="a new address/data pair and later powers of two are logged again",
-        file="src/pci/pci.c",
+        file="src/pci/msi.c",
         old="if ((d->msi_drop_run & (d->msi_drop_run - 1)) == 0)",
         new="if (d->msi_drop_run == 1 && d->msi_dropped == 1)",
         tests=["pci_bus_test"],

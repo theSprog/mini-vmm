@@ -9,6 +9,7 @@
 # 判据见 tests/TEST_DESIGN.md 的 E39。
 
 PCI = "src/pci/pci.c"
+MSI = "src/pci/msi.c"
 DEV = "src/devices/edu.c"
 
 MUTANTS = [
@@ -16,7 +17,7 @@ MUTANTS = [
     dict(
         name="entry-mask-ignored",
         breaks="6.8.3.5: a masked entry must not send, it sets its pending bit",
-        file=PCI,
+        file=MSI,
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return msix_func_masked(d);\n",
         tests=["pci_bus_test"],
@@ -24,7 +25,7 @@ MUTANTS = [
     dict(
         name="function-mask-ignored",
         breaks="6.8.3.5: Function Mask masks every entry regardless of its own Mask bit",
-        file=PCI,
+        file=MSI,
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         tests=["pci_bus_test"],
@@ -32,7 +33,7 @@ MUTANTS = [
     dict(
         name="no-replay-on-entry-unmask",
         breaks="6.8.3.5: unmasking an entry with its pending bit set sends the message",
-        file=PCI,
+        file=MSI,
         old="        msix_irqfd_sync(d, (unsigned)n);\n        msix_flush(d);\n",
         new="        msix_irqfd_sync(d, (unsigned)n);\n",
         tests=["pci_bus_test"],
@@ -48,7 +49,7 @@ MUTANTS = [
     dict(
         name="pending-kept-after-replay",
         breaks="6.8.3.5: the pending bit clears once the message has been sent",
-        file=PCI,
+        file=MSI,
         old="            msix_send(d, n);\n            d->msix_pba &= ~bit;\n",
         new="            msix_send(d, n);\n",
         tests=["pci_bus_test"],
@@ -56,7 +57,7 @@ MUTANTS = [
     dict(
         name="clear-pending-ignored",
         breaks="6.8.3.5: the function clears a pending bit once the interrupt event is satisfied",
-        file=PCI,
+        file=MSI,
         old="    d->msix_pba &= ~(1ULL << n);\n}\n",
         new="    (void)n;\n}\n",
         tests=["pci_bus_test"],
@@ -72,7 +73,7 @@ MUTANTS = [
     dict(
         name="data-truncated",
         breaks="6.8.2.8: MSI-X message data is a full 32 bits, sent unmodified",
-        file=PCI,
+        file=MSI,
         old="    msi_deliver(d, what, msix_addr(e), e->data);\n",
         new="    msi_deliver(d, what, msix_addr(e), e->data & 0xFFFF);\n",
         tests=["pci_bus_test"],
@@ -80,7 +81,7 @@ MUTANTS = [
     dict(
         name="ctrl-reserved-writable",
         breaks="6.8.2.9: only the Mask bit of Vector Control is implemented",
-        file=PCI,
+        file=MSI,
         old="        e->ctrl = v & PCI_MSIX_ENTRY_CTRL_MASKBIT;\n",
         new="        e->ctrl = v;\n",
         tests=["pci_bus_test"],
@@ -96,7 +97,7 @@ MUTANTS = [
     dict(
         name="qword-high-first",
         breaks="6.8.2 note: in a QWORD write of Data + Vector Control the data takes effect first",
-        file=PCI,
+        file=MSI,
         old="    for (i = 0; i < size; i += 4) {\n"
             "        memcpy(&v, (const uint8_t *)data + i, 4);\n"
             "        msix_dword_write(d, (uint32_t)off + i, v);\n",
@@ -127,7 +128,7 @@ MUTANTS = [
     dict(
         name="guest-entry-mask-ignored",
         breaks="6.8.3.5: Linux disable_irq writes the Mask bit; the device must stop sending",
-        file=PCI,
+        file=MSI,
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return msix_func_masked(d);\n",
         suite="pci-msix",
@@ -135,7 +136,7 @@ MUTANTS = [
     dict(
         name="guest-no-replay",
         breaks="6.8.3.5: enable_irq clears the Mask bit and the pending message must follow",
-        file=PCI,
+        file=MSI,
         old="        msix_irqfd_sync(d, (unsigned)n);\n        msix_flush(d);\n",
         new="        msix_irqfd_sync(d, (unsigned)n);\n",
         suite="pci-msix",
@@ -143,7 +144,7 @@ MUTANTS = [
     dict(
         name="guest-function-mask-ignored",
         breaks="6.8.3.5: Function Mask written through config space masks every entry",
-        file=PCI,
+        file=MSI,
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         suite="pci-msix",

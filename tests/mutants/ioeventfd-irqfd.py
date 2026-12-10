@@ -13,6 +13,7 @@
 
 ROUTE = "src/devices/gsi_route.c"
 PCI = "src/pci/pci.c"
+MSI = "src/pci/msi.c"
 VPCI = "src/virtio/pci_transport.c"
 
 MUTANTS = [
@@ -52,7 +53,7 @@ MUTANTS = [
     dict(
         name="irqfd-mask-not-detached",
         breaks="6.8.2.9: a masked entry sends no message, it sets its pending bit",
-        file=PCI,
+        file=MSI,
         old="    if (!pci_msix_enabled(d) || msix_masked(d, n) || irqchip_msi_invalid(addr, e->data)) {\n",
         new="    if (!pci_msix_enabled(d) || irqchip_msi_invalid(addr, e->data)) {\n",
         tests=["pci_bus_test"],
@@ -60,7 +61,7 @@ MUTANTS = [
     dict(
         name="irqfd-route-not-updated",
         breaks="the route of an attached entry is its current address and data",
-        file=PCI,
+        file=MSI,
         old="    if (f->fd < 0 && msix_irqfd_prepare(d, n) != VMM_OK)\n        return;\n"
             "    if (gsi_route_msi_set(vm,",
         new="    bool fresh = f->fd < 0;\n    if (fresh && msix_irqfd_prepare(d, n) != VMM_OK)\n        return;\n"
@@ -70,7 +71,7 @@ MUTANTS = [
     dict(
         name="irqfd-ignores-bus-master",
         breaks="PCI 3.0 6.8.1: without Bus Master the function sends no MSI",
-        file=PCI,
+        file=MSI,
         old="    if (d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {\n",
         new="    if (d->msix_irqfds[n].attached) {\n",
         tests=["pci_bus_test"],
@@ -78,7 +79,7 @@ MUTANTS = [
     dict(
         name="irqfd-reset-not-detached",
         breaks="6.8.2.6: after reset every entry is masked",
-        file=PCI,
+        file=MSI,
         old="    d->msix_bad_access_logged = false;\n    for (n = 0; n < d->msix_vectors; n++)\n"
             "        msix_irqfd_detach(d, n);\n",
         new="    d->msix_bad_access_logged = false;\n",
@@ -119,7 +120,7 @@ MUTANTS = [
     dict(
         name="e2e-no-irqfd",
         breaks="messages of attached entries go through the irqfd",
-        file=PCI,
+        file=MSI,
         old="    if (d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {\n",
         new="    if (0 && d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {\n",
         suite="ioeventfd-irqfd",
@@ -127,7 +128,7 @@ MUTANTS = [
     dict(
         name="e2e-stale-route",
         breaks="re-targeting a vector updates its route",
-        file=PCI,
+        file=MSI,
         old="    if (f->fd < 0 && msix_irqfd_prepare(d, n) != VMM_OK)\n        return;\n"
             "    if (gsi_route_msi_set(vm,",
         new="    bool fresh = f->fd < 0;\n    if (fresh && msix_irqfd_prepare(d, n) != VMM_OK)\n        return;\n"
