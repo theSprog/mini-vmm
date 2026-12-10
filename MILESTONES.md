@@ -29,12 +29,14 @@
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
-| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
-| 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · sev-csv |
-| 11 | ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
-| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
-| 13 | virtio-gpu-venus · virtio-fs · sriov-pf-driver · guest-vfio · live-migration |
-| 14 | vfio-pci · postcopy |
+| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
+| 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd · viommu · snapshot · sev-snp |
+| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-vdpa · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 14 | vfio-pci · postcopy · vfio-migration |
+| 15 | iommufd-nesting |
+| 16 | vf-migration |
 
 层级表由 `tools/check_milestones.py --write` 生成，增删里程碑或改依赖后重新生成；`make test milestones` 会检查依赖有没有写错、表有没有过时。层级只说明“能不能开始”，不是推荐顺序。推荐顺序是文档顺序：先打通到 arch-distro，然后按章节往下走。
 
@@ -253,6 +255,16 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 - [ ] monitor 命令请求拔出设备，guest 停用驱动并确认后 VMM 才释放设备
 - [ ] 插拔 50 个来回后 guest 和 VMM 都没有资源泄漏
 
+### pcie-aer — PCIe 错误上报与恢复
+
+依赖: pci-bridge, monitor, edu-dev · 参考: PCIe Base Spec（Advanced Error Reporting、Downstream Port Containment）、Linux `Documentation/PCI/pcieaer-howto.rst`、`Documentation/PCI/pci-error-recovery.rst`
+
+真实设备会出错：链路训练失败、TLP 校验错、设备自己报不可纠正错误。PCIe 用 AER 把错误报告给 root port，再由 root port 中断通知系统软件；DPC 在下游端口直接切断链路，防止坏数据继续扩散。直通设备出错时，VMM 要把这套报告转交给 guest，guest 的驱动才有机会恢复。
+
+- [ ] root port 和 edu-dev 带 AER extended capability，monitor 命令能给指定设备注入可纠正和不可纠正错误，guest 的 AER 驱动按错误源寄存器找到设备并打印错误类型
+- [ ] edu-dev 的 guest 驱动实现 `pci_error_handlers`，不可纠正错误之后走完 error_detected、slot_reset、resume，设备恢复工作
+- [ ] root port 带 DPC capability，触发 containment 后链路断开、驱动收到通知，解除后设备重新枚举并工作
+
 ### watchdog — i6300esb 看门狗
 
 依赖: pci-bus · 参考: Intel 6300ESB I/O Controller Hub datasheet（watchdog 章节）、Linux `drivers/watchdog/i6300esb.c`
@@ -278,6 +290,16 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 - [ ] kvmclock、steal time、PV EOI、PV TLB flush、PV sched yield 都可以单独开关，开启 `KVM_CAP_ENFORCE_PV_FEATURE_CPUID` 后，没有声明的特性 guest 用不了
 - [ ] 每项开关前后，用 exit-stats 或 guest 统计（`/proc/stat` 的 steal 等）对比出可观察的差异，结论写进笔记
 
+### hyperv-enlight — Hyper-V 半虚拟化接口
+
+依赖: pv-features · 参考: Microsoft Hypervisor Top Level Functional Specification、Linux `Documentation/virt/kvm/api.rst`（`KVM_GET_SUPPORTED_HV_CPUID`、`KVM_CAP_HYPERV_SYNIC2`）、Linux `arch/x86/kvm/hyperv.c`、`arch/x86/hyperv/`
+
+KVM 除了自己的 PV 接口，还实现了一套 Hyper-V 的接口：Windows guest 只认它，Linux guest 检测到它也会使用。它和 KVM PV 解决的是同一批问题（时钟、定时器、IPI、TLB flush），设计却不同，对照着看能看清每一项到底省掉了什么。
+
+- [ ] 按 `KVM_GET_SUPPORTED_HV_CPUID` 暴露 Hyper-V 的 CPUID 叶子，Linux guest 报告检测到 Hyper-V，并使用 reference TSC page 作 clocksource、SynIC timer 作 clockevent
+- [ ] PV IPI、PV TLB flush 两项可以单独开关，开关前后用 exit-stats 对比出差异，结论写进笔记
+- [ ] 同一项功能和 KVM PV 接口（kvmclock、PV TLB flush）各开一次，对比 guest 选择了哪一个、为什么，写进笔记
+
 ### guest-pv-probe — guest 模块验证 PV 接口
 
 依赖: pv-features, edu-dev
@@ -291,6 +313,7 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 
 - [ ] guest `perf stat` 能统计 cycles 和 instructions，数值量级合理
 - [ ] 关闭 vPMU 时 guest 的 perf 报告硬件事件不可用，而不是给出错误数值
+- [ ] host 加载 kvm_amd（或 kvm_intel）时打开 `enable_mediated_pmu`，对比 mediated vPMU（计数器在 guest 运行时直接交给它）和基于 host perf event 的模拟在 PMI、计数器读写上的 exit 和数值精度，结论写进笔记
 
 ### split-irqchip — 中断控制器搬到用户态
 
@@ -345,6 +368,16 @@ exit-stats 回答“exit 了多少次”，这个里程碑回答“每次 exit �
 
 - [ ] guest 模块关中断循环执行 `cpuid`、内核态处理的 PIO、用户态处理的 PIO、MMIO、MSR、hypercall，用 TSC 算出每类操作的平均周期数
 - [ ] 结果表区分“在 KVM 内核态处理”和“返回 VMM 用户态处理”两条路径，写进笔记
+
+### rt-latency — vCPU 的实时延迟
+
+依赖: exit-cost, smp · 参考: rt-tests（cyclictest）、Linux `Documentation/virt/kvm/halt-polling.rst`、`Documentation/virt/guest-halt-polling.rst`、`Documentation/virt/kvm/api.rst`（`KVM_CAP_X86_DISABLE_EXITS`）
+
+吞吐看平均值，实时负载看最坏的那一次。vCPU 线程被 host 调度走、HLT 之后唤醒太慢、一次长 exit，都会变成 guest 里一个延迟尖刺。这个里程碑把这些来源一项项拿掉，看尾延迟怎么变。
+
+- [ ] vCPU 线程可以绑到指定的 host CPU，guest 里 cyclictest 的最大延迟在绑核前后可以对比
+- [ ] 分别调整 host 的 halt-polling（`halt_poll_ns`）和 guest 的 cpuidle-haltpoll，对比延迟和 host CPU 占用
+- [ ] 独占核场景下用 `KVM_CAP_X86_DISABLE_EXITS` 关掉 HLT、PAUSE 的 exit，对比延迟；结论写进笔记
 
 ---
 
@@ -436,6 +469,18 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 - [ ] 提供 SRAT 和 SLIT，guest `numactl -H` 显示的节点、CPU 归属和距离与配置一致
 - [ ] 每个 guest 节点的内存可以绑定到指定的 host 节点，vCPU 线程可以绑定到指定的 host CPU
+
+### cxl-mem — CXL 内存扩展
+
+依赖: numa, pci-bridge, mem-backend · 参考: CXL Specification（Type 3 设备、HDM decoder、mailbox、CDAT）、ACPI CEDT、Linux `Documentation/driver-api/cxl/`、`drivers/cxl/`、ndctl 的 `cxl` 工具
+
+前提: guest 内核开启 `CONFIG_CXL_ACPI`、`CONFIG_CXL_PCI`、`CONFIG_CXL_MEM`、`CONFIG_DEV_DAX_KMEM`。
+
+CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以被 CPU 直接 load/store 的内存，只是更远、更慢，是内存分层（tiering）和内存池化的基础。软件看到的是 PCIe 设备加一套 ACPI 描述：CEDT 告诉 OS 哪段物理地址窗口归 CXL 管，HDM decoder 决定窗口里的地址落到哪块设备的哪个偏移。
+
+- [ ] 提供 CXL host bridge（ACPI0016）和 CEDT（CHBS、CFMWS），root port 下挂一块 Type 3 设备，component 寄存器、mailbox、DOE 上的 CDAT 都能被 guest 驱动读到，`cxl list` 列出 memdev
+- [ ] guest 用 `cxl create-region` 建 region，HDM decoder 按编程的结果把窗口里的访问落到设备内存，内存经 dax kmem 上线为一个新的 NUMA 节点
+- [ ] guest 写进 CXL 内存的数据出现在 host 的后端文件里，越出 decoder 编程范围的访问不落到设备内存
 
 ### dimm-hotplug — ACPI 内存热插拔
 
@@ -612,6 +657,16 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] monitor 命令调整设备的请求大小，guest 按块 plug 或 unplug 内存，`free` 显示的总内存随之变化
 - [ ] unplug 的块在 host 侧被释放
 
+### virtio-pmem — 持久内存与 DAX
+
+依赖: virtio-pci, mem-backend · 参考: OASIS VirtIO Spec（PMEM Device）、Linux `drivers/nvdimm/virtio_pmem.c`、`Documentation/filesystems/dax.rst`
+
+块设备的每次读写都经过 guest 页缓存和一次 virtqueue 往返；virtio-pmem 把 host 文件直接映射成 guest 的一段物理内存，guest 的文件系统用 DAX 直接 load/store，没有页缓存，也没有请求。数据什么时候算持久，靠一个 flush 请求让 host `fsync`。
+
+- [ ] guest 出现 `/dev/pmem0`，`mount -o dax` 之后 mmap 写入的数据直接出现在 host 文件里
+- [ ] guest 发出的 flush 请求让 host 对后端文件 `fsync`，完成之前不报告
+- [ ] 同一负载下和 virtio-blk 对比 exit 次数、吞吐和 guest 页缓存占用，结论写进笔记
+
 ### custom-virtio — 自定义 virtio 设备与 guest 驱动
 
 依赖: virtio-pci, edu-dev · 参考: OASIS VirtIO Spec、Linux `include/linux/virtio.h`、`Documentation/driver-api/virtio/writing_virtio_drivers.rst`
@@ -632,6 +687,31 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] MSI-X 中断经 GSI routing 加 irqfd 注入，vector mask 变化时 routing 同步更新
 - [ ] virtio-blk 和 virtio-net 在同一负载下对比开启前后的用户态 exit 次数和吞吐，同一个二进制用参数切换，结论写进笔记
 
+### vhost-vdpa — 数据面交给 vDPA 设备
+
+依赖: ioeventfd-irqfd, virtio-net, virtio-blk · 参考: `linux/vhost.h`（vhost-vdpa 的 ioctl、`VHOST_IOTLB_MSG_V2`）、`drivers/vhost/vdpa.c`、`drivers/vdpa/vdpa_sim/`
+
+前提: host 内核开启 `CONFIG_VHOST_VDPA`、`CONFIG_VDPA_SIM_NET`、`CONFIG_VDPA_SIM_BLOCK`，用 `vdpa dev add` 建出模拟设备。
+
+vDPA 设备的数据面直接说 virtio 的环格式，控制面由厂商自己定义，内核用 vDPA 总线把它们统一成 vhost 接口。对 VMM 来说它就是一个 vhost 后端：guest 看到的仍是标准的 virtio-net、virtio-blk，环由“硬件”直接处理，VMM 只做配置。vdpa_sim 在内核里模拟这样一块硬件，不需要真实网卡。vhost 协议的前端（内存表、vring 地址、kick/call fd）和 vhost-net 共用一份实现，两者先做哪个，就在哪个里面写出这份实现。
+
+- [ ] `--device virtio-net-pci,vdpa=/dev/vhost-vdpa-N` 和 virtio-blk 的同样形式可用，feature、配置空间从 vDPA 设备读取，guest 侧和用户态后端完全一样
+- [ ] guest RAM 经 `VHOST_IOTLB_UPDATE` 交给 vDPA 设备，guest 内存布局变化时同步更新；vring 地址、kick fd（交给 ioeventfd）、call fd（交给 irqfd）都直接连到 KVM，数据面上没有用户态 exit
+- [ ] 设备状态（`VHOST_VDPA_GET_STATUS`/`SET_STATUS`）和 guest 的复位、feature 协商一致，guest 复位后能重新协商
+- [ ] 同一负载下对比用户态后端和 vhost-vdpa 的 exit 和吞吐，结论写进笔记
+
+### vduse — 用户态进程扮演 vDPA 设备
+
+依赖: vhost-vdpa · 参考: Linux `Documentation/userspace-api/vduse.rst`、`linux/vduse.h`、`drivers/vdpa/vdpa_user/`
+
+前提: host 内核开启 `CONFIG_VDPA_USER`、`CONFIG_VIRTIO_VDPA`。
+
+VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面，内核把它注册成 vDPA 设备。同一个设备既可以被 host 内核自己用（经 virtio-vdpa 变成 host 上的 `/dev/vdX`），也可以经 vhost-vdpa 交给某个 VMM。容器存储用的就是这条路。
+
+- [ ] minivmm 的块后端可以单独以 VDUSE 设备运行，host 绑定 virtio-vdpa 后出现 `/dev/vdX`，读写落到镜像文件
+- [ ] 同一个 VDUSE 设备改绑 vhost-vdpa，被另一个 minivmm 实例当作 vhost-vdpa 后端，guest 读写正确
+- [ ] VDUSE 进程退出时内核侧设备报错而不是挂住，重启进程后能重新注册
+
 ### vhost-net — 网络数据面进内核
 
 依赖: ioeventfd-irqfd, virtio-net · 参考: `linux/vhost.h`、Linux `drivers/vhost/net.c`
@@ -640,6 +720,16 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] virtio-net 支持多队列（`VIRTIO_NET_F_MQ`），TAP 以多队列模式打开，每对队列一个 vhost 线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
 - [ ] 内存表、vring 地址、kick/call fd 正确交给 vhost，guest 内存布局变化时同步更新
 - [ ] 同一负载下对比用户态后端和 vhost-net 的吞吐，结论写进笔记
+
+### virtio-net-rss — 接收侧扩展与 eBPF 分流
+
+依赖: vhost-net · 参考: OASIS VirtIO Spec（`VIRTIO_NET_F_RSS`、`VIRTIO_NET_F_HASH_REPORT`、Microsoft RSS 的 Toeplitz 哈希定义）、`linux/if_tun.h`（`TUNSETSTEERINGEBPF`）、Linux `drivers/net/tun.c`（`tun_ebpf_select_queue`）
+
+多队列只解决“有几条路”，RSS 决定“一个包走哪条路”：按五元组算哈希、查间接表选队列，同一条流总在同一个 CPU 上处理。数据面在 vhost 里时，VMM 看不到每个包，分流只能交给 TAP：把 guest 配置的 RSS 规则编译进一个 eBPF 程序挂到 TAP 上。
+
+- [ ] 协商 `VIRTIO_NET_F_RSS`，guest 经控制队列设置的哈希 key 和间接表被转换成 TAP 的 eBPF steering 程序，同一条流的包总落在同一对队列上
+- [ ] 协商 `VIRTIO_NET_F_HASH_REPORT` 时网络头里带上哈希值和类型，guest 的 skb hash 与它一致
+- [ ] guest 用 `ethtool -X` 改间接表后分流随之改变，多流负载下各队列的中断分布和吞吐写进笔记
 
 ### vhost-vsock — vsock 数据面进内核
 
@@ -720,6 +810,48 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] edu-dev 的 DMA 按 guest 建立的映射翻译，驱动拿到的是 IOVA 而不是 GPA
 - [ ] 访问未映射的 IOVA 时 DMA 被拒绝，fault 事件报告给 guest
 
+### vtd-emu — 模拟 Intel VT-d
+
+依赖: pcie-ecam, edu-dev · 参考: Intel Virtualization Technology for Directed I/O Architecture Specification（DMAR 表、root/context table、第二级翻译、invalidation queue、fault reporting）、Linux `drivers/iommu/intel/`
+
+virtio-iommu 是为虚拟机设计的 IOMMU，guest 和 VMM 之间说的是请求和回复；真实服务器上的 IOMMU 是 VT-d 或 AMD-Vi，驱动直接写页表、写命令队列。模拟 VT-d 要按硬件的方式工作：设备每次 DMA，VMM 自己按 guest 写在内存里的页表走一遍。中断重映射、PASID、嵌套翻译、IOMMU 脏页跟踪都建在它上面。guest 的 VT-d 驱动不检查 CPU 厂商，AMD host 上也能用。
+
+- [ ] 提供 DMAR 表和 VT-d 寄存器，guest 加 `intel_iommu=on` 后原厂驱动初始化成功，设备分进 IOMMU group
+- [ ] edu-dev 的 DMA 按 root table、context table、第二级页表翻译，guest 解除映射并完成 IOTLB invalidation 之后，旧 IOVA 不再可用
+- [ ] invalidation queue 的 wait descriptor 按规范完成，未映射或无权限的 DMA 被拒绝，fault 记录和中断交给 guest，guest 打印出设备、地址和原因
+- [ ] 第二级页表的 Access/Dirty 位按规范置位，guest 的 `intel_iommu_set_dirty_tracking` 能开启脏页跟踪
+
+### irq-remap — 中断重映射
+
+依赖: vtd-emu, smp · 参考: VT-d 规范（Interrupt Remapping 章节）、Linux `drivers/iommu/intel/irq_remapping.c`、`Documentation/virt/kvm/x86/cpuid.rst`（`KVM_FEATURE_MSI_EXT_DEST_ID`）
+
+没有中断重映射时，设备写的 MSI 地址里直接编着目的 APIC ID，只有 8 位，超过 255 个 CPU 就寻址不到；设备也能伪造任意中断。重映射之后，MSI 只携带一个下标，真正的目的地和向量查的是 IOMMU 里由 OS 控制的中断重映射表（IRTE）。
+
+- [ ] guest 开启中断重映射，MSI/MSI-X 经 IRTE 翻译后送达，IRTE 没有允许的中断被拦下并报 fault
+- [ ] guest 以 x2APIC 模式运行超过 255 个 vCPU，APIC ID 大于 255 的 CPU 能收到设备中断
+- [ ] 和 KVM 的扩展目的 ID（`KVM_FEATURE_MSI_EXT_DEST_ID`，不需要 IOMMU）对比两条路径的设计和 exit，结论写进笔记
+
+### pasid-sva — PASID 与共享虚拟地址
+
+依赖: vtd-emu · 参考: VT-d 规范（Scalable Mode、第一级翻译、Page Request）、PCIe Base Spec（PASID、ATS、PRI 三个 capability）、Linux `drivers/iommu/iommu-sva.c`、`drivers/dma/idxd/`（使用 SVA 的真实驱动）
+
+传统 DMA 映射是“设备一套地址空间”；PASID 让一个设备同时拥有多套，每个 DMA 请求带一个 PASID 选择用哪一套。配上第一级翻译，设备可以直接用某个进程的虚拟地址做 DMA，缺页时经 PRI 请 OS 补页。Intel DSA、GPU、SmartNIC 的共享虚拟内存都是这个模型。
+
+- [ ] vtd-emu 支持 scalable mode 和第一级翻译，edu-dev 增加 PASID、ATS、PRI capability，DMA 请求可以带 PASID
+- [ ] guest 驱动用 `iommu_sva_bind_device` 把一个用户进程绑到设备上，设备直接用这个进程的虚拟地址读写它的内存
+- [ ] 设备访问到没有分配物理页的虚拟地址时发出 page request，guest 补页后回复，DMA 继续完成；进程退出后它的 PASID 失效
+- [ ] ATS 翻译请求和 invalidation 按规范往返，guest 解除映射后设备缓存的翻译失效
+
+### amd-vi-emu — 模拟 AMD-Vi（可选）
+
+依赖: pcie-ecam, edu-dev · 参考: AMD I/O Virtualization Technology (IOMMU) Specification、ACPI IVRS、Linux `drivers/iommu/amd/`
+
+给 guest 一个 AMD 设计的硬件 IOMMU：IVRS 表、device table、command buffer、event log。它和 Intel VT-d 解决同一个问题，取舍不同，两者对照着学。
+
+- [ ] 提供 IVRS 表和 AMD-Vi 寄存器，guest 的 amd_iommu 驱动初始化成功，edu-dev 的 DMA 按 device table 和页表翻译
+- [ ] command buffer 的 INVALIDATE、COMPLETION_WAIT 按规范完成，非法 DMA 写入 event log 并通知 guest
+- [ ] 与 vtd-emu 对比页表格式、失效机制、错误上报的差异，结论写进笔记
+
 ### sriov-emu — 模拟带 SR-IOV 的 PF
 
 依赖: pcie-ecam, virtio-net, pci-msix · 参考: PCIe Base Spec（SR-IOV 章节）、OASIS VirtIO Spec（`VIRTIO_F_SR_IOV`）、Linux `drivers/pci/iov.c`；实现参考 QEMU 的 virtio-net-pci SR-IOV 组合
@@ -735,6 +867,26 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] edu-dev 增加 SR-IOV capability，guest 驱动模块实现 `sriov_configure`，调用 `pci_enable_sriov` 创建 VF
 - [ ] VF 由同一个模块以 VF 身份驱动，PF 能给每个 VF 分配资源（例如 DMA 缓冲区配额），VF 之间互不越界
 
+### virtio-admin-vq — PF 管理 VF 的 admin virtqueue
+
+依赖: sriov-emu · 参考: OASIS VirtIO 1.3（Admin Virtqueues、Device groups、SR-IOV group type）、`linux/virtio_pci.h`（`VIRTIO_ADMIN_CMD_*`）、Linux `drivers/vfio/pci/virtio/`、`drivers/virtio/virtio_pci_modern.c`
+
+SR-IOV 之后，PF 的驱动要能管它的 VF：查询能力、代 VF 访问 legacy 寄存器、把 VF 停下来、取出和写回 VF 的内部状态。VirtIO 1.3 把这些命令定义成 PF 上一条专门的 admin virtqueue。Linux 的 `virtio_vfio_pci` 驱动用它把 virtio-net VF 交给 VFIO，并支持 VF 的热迁移。
+
+- [ ] PF 提供 admin virtqueue，`LIST_QUERY`/`LIST_USE` 协商命令集，命令出错时返回规范定义的状态码
+- [ ] legacy 访问命令（`LEGACY_COMMON_CFG_*`、`LEGACY_DEV_CFG_*`、`LEGACY_NOTIFY_INFO`）可用，guest 把 VF 绑到 `virtio_vfio_pci` 后，VF 能以 legacy virtio 设备的身份交给下一层
+- [ ] `DEV_MODE_SET` 能停住 VF，`DEV_PARTS_METADATA_GET`、`DEV_PARTS_GET`、`DEV_PARTS_SET` 取出和写回 VF 的状态，写回到另一个 VF 之后它从停下的位置继续收发
+
+### igb-sriov — 带 SR-IOV 的真实网卡模型（可选）
+
+依赖: sriov-emu, emu-net · 参考: Intel 82576 Gigabit Ethernet Controller Datasheet、Linux `drivers/net/ethernet/intel/igb/`、`igbvf/`、`tools/testing/selftests/vfio/lib/drivers/igb`
+
+sriov-emu 的 VF 是 virtio 设备，PF 和 VF 之间的资源划分由 virtio 规范定义；真实网卡的 SR-IOV 由硬件自己划分队列、mailbox 和交换。模拟 82576 可以让原厂 igb/igbvf 驱动和内核 VFIO selftests 里的 igb 驱动直接运行。
+
+- [ ] igb 驱动加载并创建 VF，igbvf 驱动在 VF 上收发，PF 和 VF 之间的 mailbox 消息按 datasheet 往返
+- [ ] VF 之间、VF 与 PF 之间按内部交换转发，MAC/VLAN 过滤生效
+- [ ] guest 把 VF 绑到 vfio-pci，内核 VFIO selftests 的 igb 驱动用例通过
+
 ### guest-vfio — guest 内的 VFIO
 
 依赖: viommu, sriov-emu
@@ -748,10 +900,23 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 前提: 一个有 IOMMU 并能把 PCI 设备交给 `vfio-pci` 的环境。在家没有合适硬件时，用 minivmm 自己搭：外层 minivmm 提供 viommu 和 sriov-emu 的 VF，guest 里开 nested-virt，再运行一个 minivmm 把 VF 直通给最内层 guest。
 
-- [ ] 打开 VFIO group（或 iommufd），把 guest RAM 全部 DMA map 进 IOMMU 地址空间，内存布局变化时同步更新
+- [ ] 经传统的 VFIO group 和 container 打开设备，把 guest RAM 全部 DMA map 进 IOMMU 地址空间，内存布局变化时同步更新
+- [ ] 同样的事经 iommufd 完成：打开 `/dev/vfio/devices/vfioN`，绑定 iommufd，在 IOAS 里映射 guest RAM 并把设备 attach 上去；启动参数可以在两条路径之间切换
 - [ ] 配置空间转发，BAR 直接 mmap 进 guest，MSI/MSI-X 经 irqfd 送达
 - [ ] 最内层 guest 用原厂驱动正常使用直通进来的设备
 - [ ] 失败时输出 region/IRQ 元数据和 ioctl 的 errno
+- [ ] （前提: 有硬件 IOMMU 和 APICv/AVIC 的 host）直通设备的 MSI 经 KVM 的 irqbypass 走 posted interrupt 直接送达运行中的 vCPU，对比关闭时的 exit，结论写进笔记
+
+### iommufd-nesting — 嵌套 IOMMU 翻译
+
+依赖: vfio-pci, pasid-sva · 参考: Linux `Documentation/userspace-api/iommufd.rst`、`linux/iommufd.h`（`IOMMU_HWPT_ALLOC_NEST_PARENT`、`IOMMU_HWPT_DATA_VTD_S1`、`IOMMU_HWPT_INVALIDATE`、`IOMMU_FAULT_QUEUE_ALLOC`）、Linux `drivers/iommu/intel/nested.c`
+
+vfio-pci 让 VMM 用 IOMMU 的一套页表把 GPA 翻译成 HPA，guest 想要自己的 IOMMU 时，VMM 只能把 guest 的每次映射转成一次 host 映射，guest 改页表就要 exit。嵌套翻译把两级都交给硬件：guest 的第一级页表（IOVA → GPA）原样交给 IOMMU，VMM 只管第二级（GPA → HPA）。环境同样用 minivmm 自己搭：外层 minivmm 提供 vtd-emu（带 scalable mode 和嵌套翻译）和 sriov-emu 的 VF，guest 里开 nested-virt，再运行一个 minivmm 把 VF 直通给 L2。
+
+- [ ] L1 的 minivmm 用 `IOMMU_HWPT_ALLOC_NEST_PARENT` 建第二级 HWPT，再按 L2 guest 的 VT-d 上下文建 `IOMMU_HWPT_DATA_VTD_S1` 的嵌套 HWPT，L2 的第一级页表不经 VMM 翻译直接生效
+- [ ] L2 guest 的 IOTLB invalidation 经 `IOMMU_HWPT_INVALIDATE` 交给 L1 内核，解除映射之后旧 IOVA 不可用
+- [ ] L2 设备的 DMA 缺页或越权经 `IOMMU_FAULT_QUEUE_ALLOC` 建的 fault 队列回到 L1 的 minivmm，再作为 VT-d fault 注入 L2
+- [ ] 同一负载下对比 L2 guest 频繁映射和解除映射时，嵌套翻译与“guest 每次映射都 exit”两种做法的 exit 次数，结论写进笔记
 
 ---
 
@@ -800,6 +965,26 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] 目标端先运行 guest，缺页经 userfaultfd 按需向源端拉取，后台同时推送剩余页
 - [ ] 高写入负载下预拷贝无法收敛时，切换到后拷贝能完成迁移
 
+### vfio-migration — 带直通设备热迁移
+
+依赖: vfio-mdev, live-migration · 参考: `linux/vfio.h`（`VFIO_DEVICE_FEATURE_MIG_DEVICE_STATE`、`VFIO_DEVICE_FEATURE_MIG_DATA_SIZE`、`vfio_precopy_info`）、Linux `samples/vfio-mdev/mtty.c` 的迁移实现、`Documentation/driver-api/vfio.rst`
+
+直通设备的状态在硬件里，VMM 看不到也拷不走。VFIO 迁移 v2 给设备定义了一个状态机（RUNNING、PRE_COPY、STOP、STOP_COPY、RESUMING……），每次状态转换可能返回一个 fd，从里面读出或写进设备状态的字节流，格式由设备驱动自己决定。mtty 实现了这个接口，不需要硬件。
+
+- [ ] 迁移时 minivmm 按 v2 状态机驱动 mtty：源端经 PRE_COPY、STOP_COPY 读出设备状态，目的端经 RESUMING 写回，guest 的串口会话迁移后继续，迁移过程中收发的字符不丢不重
+- [ ] 状态转换的弧按 `vfio.h` 里的规则走，不支持的转换按规则拆成多步；设备状态大小经 `MIG_DATA_SIZE` 报告进迁移进度
+- [ ] 迁移失败（目的端写回出错、中途取消）时源端设备回到 RUNNING，guest 继续运行
+
+### vf-migration — 热迁移直通的 virtio-net VF
+
+依赖: vfio-migration, virtio-admin-vq, iommufd-nesting · 参考: Linux `drivers/vfio/pci/virtio/migrate.c`、`linux/iommufd.h`（`IOMMU_HWPT_SET_DIRTY_TRACKING`、`IOMMU_HWPT_GET_DIRTY_BITMAP`）
+
+SR-IOV、VFIO 迁移、admin virtqueue 三条线在这里汇合。环境用 minivmm 自己搭：外层 minivmm 提供 vtd-emu（带嵌套翻译和 Dirty 位）和带 admin virtqueue 的 sriov-emu，guest 里开 nested-virt，L1 把 VF 绑到 `virtio_vfio_pci` 并直通给 L2，再把 L2 迁移到另一个 L1 实例。VF 自己不记录 DMA 写过哪些页，所以脏页来自 IOMMU：第二级页表的 Dirty 位。
+
+- [ ] L1 的 minivmm 经 iommufd 打开 VF 的脏页跟踪，迁移期间设备 DMA 写过的页由 `IOMMU_HWPT_GET_DIRTY_BITMAP` 取回并补进脏页集合
+- [ ] L2 guest 在 iperf3 收发过程中被迁移到另一个 L1 实例，迁移后网络继续工作，TCP 连接不断，传输的数据校验一致
+- [ ] 关掉 IOMMU 脏页跟踪重做一次，看到迁移后的 guest 内存与源端不一致（DMA 写入的页没有被重传），说明这一项是必要的
+
 ---
 
 ## 固件与机密计算
@@ -832,6 +1017,40 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 - [ ] 按 SEV launch 流程启动 guest，guest dmesg 报告内存加密已启用
 - [ ] host 直接读取 guest 私有内存只能看到密文
 - [ ] launch measurement 能在 host 侧独立算出并校验
+
+### sev-snp — 带完整性保护的机密虚拟机
+
+依赖: sev-csv, guest-memfd · 参考: AMD SEV Secure Nested Paging Firmware ABI Specification、AMD APM Vol. 2（RMP）、Linux `Documentation/virt/kvm/x86/amd-memory-encryption.rst`（`KVM_SEV_SNP_LAUNCH_*`）
+
+前提: CPU 支持 SEV-SNP，host 内核和固件开启 SNP。
+
+SEV 只加密内存，hypervisor 仍能把一页换成另一页、把旧密文重放回去。SNP 加上反向映射表（RMP）记录每一页属于谁，guest 私有内存放在 guest_memfd 里，共享和私有的转换要 guest 自己确认（PVALIDATE）。
+
+- [ ] 用 guest_memfd 作私有内存，按 `KVM_SEV_SNP_LAUNCH_START`/`UPDATE`/`FINISH` 启动 guest，guest dmesg 报告 SNP 已启用
+- [ ] guest 请求的共享/私有转换经 `KVM_HC_MAP_GPA_RANGE` 完成，VMM 改写私有页的尝试被 RMP 拦下
+- [ ] guest 取得的 attestation report 里的 measurement 与 host 侧独立算出的一致
+
+### tdx — Intel TDX 机密虚拟机
+
+依赖: ovmf-uefi, guest-memfd · 参考: Intel TDX Module 规范、Linux `Documentation/virt/kvm/x86/intel-tdx.rst`、`Documentation/arch/x86/tdx.rst`
+
+前提: CPU 支持 TDX，host BIOS、内核开启 TDX，装有 TDX module。
+
+TDX 用一个 CPU 里的受保护模块（TDX module）管理 guest 的状态和页表，KVM 只能经 SEAMCALL 请它办事，guest 寄存器、私有内存 VMM 都碰不到。VMM 能看到的 exit 也换成了 guest 主动发出的 TDVMCALL。
+
+- [ ] 用 `KVM_TDX_INIT_VM`、`KVM_TDX_INIT_MEM_REGION`、`KVM_TDX_FINALIZE_VM` 启动 TD，guest dmesg 报告 TDX 已启用
+- [ ] guest 的 MMIO、PIO、CPUID 经 TDVMCALL 退出到 VMM 并正确处理，私有内存 VMM 读不到
+- [ ] guest 取得的 TD quote 里的 MRTD 与 host 侧独立算出的一致
+
+### tee-io — 机密设备直通
+
+依赖: cxl-mem, sev-snp · 参考: PCIe Base Spec（DOE、IDE、TDISP）、DMTF SPDM（DSP0274）、Linux `Documentation/driver-api/pci/tsm.rst`、`drivers/pci/tsm.c`、`drivers/pci/ide.c`
+
+机密虚拟机信不过 hypervisor，也就信不过 hypervisor 模拟或转交的设备。TEE-IO 让设备自己证明身份（SPDM 经 DOE 邮箱交换证书和测量值），链路上的 TLP 用 IDE 加密，设备接口按 TDISP 的状态机锁定后才交给机密 guest。这个里程碑先在模拟设备上把 DOE、SPDM、IDE 的设备侧做出来，再在有硬件的 host 上走完 TDISP。
+
+- [ ] 设备带 DOE extended capability，SPDM responder 经 DOE 响应 GET_VERSION、GET_CAPABILITIES、NEGOTIATE_ALGORITHMS、GET_CERTIFICATE、CHALLENGE，guest 里的 SPDM requester 用测试证书链验证通过
+- [ ] 设备和 root port 带 IDE extended capability，guest 的 PCI IDE 代码枚举出 stream 和 key 资源
+- [ ] （前提: 有 SEV-TIO 或 TDX Connect 的 host）设备经 PCI TSM 完成 TDISP 的 LOCK 和 RUN，被分配给机密 guest，guest 验证设备报告后接受它
 
 ---
 
