@@ -57,6 +57,7 @@ tests/
 │   ├── aml_test.c          AML 编码：PkgLength 各长度的切换点、整数前缀、EisaId
 │   ├── pci_bus_test.c      配置空间 conf1 访问、BAR 探测与路由、COMMAND decode、INTx 线电平、Bus Master 与 DMA、MSI capability 与 INTx 互斥、非法 MSI 的诊断；MSI-X capability 与 table/PBA 的读写属性和访问宽度、单项屏蔽与 Function Mask 下的 pending 与补发、补发用最新表项、8 字节写先低后高、MSI-X 打开后 INTx 不拉、复位；irqfd 在解除屏蔽时设路由再挂上、屏蔽和关 Enable 时摘下、改地址数据时路由跟着改、挂不上时退回 KVM_SIGNAL_MSI
 │   ├── gsi_route_test.c    KVM GSI 路由表（ioctl 是桩）：每次提交都带上基础段和 MSI 段的整张表、消息没变不提交、提交失败时表退回 KVM 手上的那张、MSI 段的分配与上限、KVM_IRQFD 的挂摘
+│   ├── cpuid_test.c        交给 guest 的 CPUID（KVM 封装是桩）：拓扑改写和 hypervisor 位，取不到或设不进 CPUID 时 vCPU 创建失败
 │   ├── opts_test.c         --device/--netdev/--drive 参数值的 QEMU 风格解析与报错、布尔值和 id 规则
 │   ├── netdev_test.c       --netdev 解析与引用规则；在自建的 user + net namespace 里经真实 TAP 收发帧、RX 流控
 │   ├── ahci_test.c         AHCI 控制器：HBA/端口复位、COMRESET 与签名、PxIS 到 IS 再到 INTx 的三级中断、MSI 模式下何时发消息、命令出错停端口与恢复、寄存器位与访问宽度；IDENTIFY 数据、DMA 读写与 PRDT 的逐段检查、FLUSH 与写缓存、SET FEATURES；NCQ 的接收与 SDB 完成、出错后经日志 10h 恢复，READ/WRITE LOG EXT

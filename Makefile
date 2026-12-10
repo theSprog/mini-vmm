@@ -248,6 +248,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/event_loop_test \
              $(BUILD)/tests/kvm_stats_test \
              $(BUILD)/tests/kvm_msr_test \
+             $(BUILD)/tests/cpuid_test \
              $(BUILD)/tests/gsi_route_test \
              $(BUILD)/tests/pci_bus_test \
              $(BUILD)/tests/opts_test \
@@ -386,6 +387,10 @@ $(BUILD)/tests/kvm_stats_test: tests/unit/kvm_stats_test.c src/kvm_stats.c
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/cpuid_test: tests/unit/cpuid_test.c src/cpuid.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 

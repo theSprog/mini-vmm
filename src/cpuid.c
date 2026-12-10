@@ -51,10 +51,12 @@ int cpuid_init_vcpu(struct vmm_vcpu *vcpu)
     struct kvm_cpuid2 *cpuid = NULL;
     int r;
 
+    /* 两个 ioctl 任何一个失败都让 vCPU 创建失败：没有 CPUID 的 Linux guest
+     * 会判定 CPU 不支持长模式后停住，症状离原因很远 */
     r = kvm_get_supported_cpuid(vcpu->vm->kvm_fd, &cpuid);
     if (r != VMM_OK) {
-        vmm_warn("KVM_GET_SUPPORTED_CPUID failed, skipping SET_CPUID2");
-        return VMM_OK;
+        vmm_err("vCPU %d: cannot get the CPUID table KVM supports", vcpu->id);
+        return r;
     }
 
     smp_fixup_cpuid(vcpu, cpuid);
@@ -62,8 +64,8 @@ int cpuid_init_vcpu(struct vmm_vcpu *vcpu)
     r = kvm_set_cpuid2(vcpu->fd, cpuid);
     free(cpuid);
     if (r != VMM_OK) {
-        vmm_warn("KVM_SET_CPUID2 failed (harmless for bare payloads)");
-        return VMM_OK;
+        vmm_err("vCPU %d: KVM_SET_CPUID2 failed", vcpu->id);
+        return r;
     }
 
     vmm_dbg("vCPU %d: host CPUID passed through, topology rewritten",
