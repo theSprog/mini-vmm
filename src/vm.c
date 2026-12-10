@@ -7,6 +7,7 @@
 #include <sys/mman.h>
 
 #include "vmm.h"
+#include "cpuid.h"
 #include "memory.h"
 #include "io_lock.h"
 #include "kvm_wrappers.h"
@@ -53,6 +54,9 @@ int vm_create_vcpu(struct vmm_vm *vm, int id)
         return VMM_ERR_SYS;
     }
 
+    r = cpuid_init_vcpu(v);
+    if (r != VMM_OK)
+        return r;
     if (vm->arch->init_vcpu) {
         r = vm->arch->init_vcpu(v);
         if (r != VMM_OK)

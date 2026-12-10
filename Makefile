@@ -20,6 +20,7 @@ SRCS := \
 	src/mem.c \
 	src/vm.c \
 	src/vcpu.c \
+	src/cpuid.c \
 	src/io_bus.c \
 	src/io_lock.c \
 	src/main.c \

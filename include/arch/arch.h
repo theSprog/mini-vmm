@@ -43,7 +43,8 @@ struct arch_cpu_ops {
      * AMD/Hygon 上是 no-op；Intel 上做 TSS_ADDR / IDENTITY_MAP_ADDR。 */
     int  (*prepare_vm)(struct vmm_vm *vm);
 
-    /* 每个 vCPU 创建后的厂商相关初始化（目前主要是 CPUID 整形） */
+    /* 每个 vCPU 设好 CPUID 之后的厂商专有初始化（例如厂商专有的 MSR）。
+     * 和厂商无关的 CPUID 规则见 cpuid.h */
     int  (*init_vcpu)(struct vmm_vcpu *vcpu);
 };
 
