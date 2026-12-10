@@ -7,11 +7,11 @@
 <rect x="200" y="62" width="150" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
 <text x="275.0" y="82.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">请求头</text>
 <text x="275.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">可读，16 字节</text>
-<rect x="354" y="62" width="400" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
-<text x="554.0" y="82.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据</text>
+<rect x="354" y="62" width="400" height="50" rx="7" fill="#f3effa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="554.0" y="82.04" font-size="14" text-anchor="middle" fill="#7154aa" font-weight="600">数据</text>
 <text x="554.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写盘时可读，读盘时可写</text>
-<rect x="758" y="62" width="150" height="50" rx="7" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
-<text x="833.0" y="82.04" font-size="14" text-anchor="middle" fill="#a85a13" font-weight="600">状态</text>
+<rect x="758" y="62" width="150" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="833.0" y="82.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">状态</text>
 <text x="833.0" y="102.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">可写，1 字节</text>
 <text x="28" y="178" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">同样合法的切法</text>
 <rect x="200" y="154" width="60" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
@@ -20,11 +20,11 @@
 <rect x="264" y="154" width="90" height="50" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
 <text x="309.0" y="174.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">头</text>
 <text x="309.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">15</text>
-<rect x="358" y="154" width="140" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
-<text x="428.0" y="174.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据</text>
+<rect x="358" y="154" width="140" height="50" rx="7" fill="#f3effa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="428.0" y="174.04" font-size="14" text-anchor="middle" fill="#7154aa" font-weight="600">数据</text>
 <text x="428.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">1 字节</text>
-<rect x="502" y="154" width="406" height="50" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
-<text x="705.0" y="174.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">数据 + 状态</text>
+<rect x="502" y="154" width="406" height="50" rx="7" fill="#f3effa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="705.0" y="174.04" font-size="14" text-anchor="middle" fill="#7154aa" font-weight="600">数据 + 状态</text>
 <text x="705.0" y="194.04" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">数据的最后一段和状态字节共用一个描述符</text>
 <text x="28" y="262" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">设备只按字节数切</text>
 <text x="28" y="290" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">可读部分共 out 字节：前 16 字节是请求头，其余是写盘的数据。</text>
