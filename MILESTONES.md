@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · ovmf-uefi |
 | 10 | pci-hotplug · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · sev-csv |
-| 11 | ptp-kvm · virtio-blk ✓ · virtio-net · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
+| 11 | ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · custom-virtio · ioeventfd-irqfd · viommu · snapshot |
 | 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log |
 | 13 | virtio-gpu-venus · virtio-fs · sriov-pf-driver · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy |
@@ -501,9 +501,9 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: virtio-pci, emu-net · 参考: OASIS VirtIO Spec（Network Device）、`linux/virtio_net.h`
 
-- [ ] 复用 emu-net 的 TAP 后端，一对 RX/TX 队列和控制队列工作正常，guest 与 host 互通
-- [ ] 支持 checksum offload 和 TSO，guest 和 TAP 两侧的 offload 设置一致
-- [ ] 同一负载下和 emu-net 对比每包的 exit 次数和吞吐，结论写进笔记
+- [x] 复用 emu-net 的 TAP 后端，一对 RX/TX 队列和控制队列工作正常，guest 与 host 互通
+- [x] 支持 checksum offload 和 TSO，guest 和 TAP 两侧的 offload 设置一致
+- [x] 同一负载下和 emu-net 对比每包的 exit 次数和吞吐，结论写进笔记
 
 ### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
 
