@@ -33,6 +33,7 @@ tests/
 ├── vmm_irqchip.sh  IRQCHIP=on|split 时代替 build/vmm 被调用：给 --mode linux 的启动补上 --kernel-irqchip，命令行里已经写了就不动
 ├── monitor_client.py  monitor e2e 的客户端：连 socket 发命令、按协议切出回复，@ 开头的步骤做核对（线程号对 /proc、rip 在内核代码段、exit 计数增长、连接数上限），打 CHECK ok/FAIL
 ├── blk_fio.py      磁盘控制器的 fio 对比（手动运行，不是测试）：同一数据盘、同一 fio 负载，前后各取一次 monitor 的 exit 统计，打印每次 I/O 的 exit、中断和吞吐，用法见 --help；--dev-props 给被测设备加属性，重复几次就在一次运行里对比几组
+├── mem_peer.py     mem-backend e2e 的 host 侧共享者：经 /proc/PID/fd 映射运行中 VMM 的 guest RAM memfd，找到 guest 写的标记页并改写它
 ├── net_iperf.py    网卡的 iperf3 对比（手动运行，不是测试）：在 unshare -rn 里建 TAP 和 iperf3 服务端，每个负载前后各取一次 exit 统计，打印每 MiB 或每个报文的 exit、中断和吞吐，--dev-props 的用法同 blk_fio.py
 ├── TEST_DESIGN.md  验证设计与批准记录
 ├── offline/        不需要 /dev/kvm，可以在任何 Linux 上跑
@@ -45,12 +46,13 @@ tests/
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
 ├── e2e/            需要 /dev/kvm，多数还需要 guest 内核；一个里程碑一个 suite，以里程碑 ID 命名
-│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  ioeventfd-irqfd.sh  arch-distro.sh
+│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  ioeventfd-irqfd.sh  mem-backend.sh  arch-distro.sh
 ├── unit/           C 单元测试源码
 │   ├── harness.h           最小断言框架
 │   ├── mutants.h           negative control 的接口定义
-│   ├── mem_test.c          内存 slot 与 GPA→HVA 边界契约
+│   ├── mem_test.c          内存 slot 与 GPA→HVA 边界契约、memfd 后端的文件偏移与关闭
 │   ├── mem_mutants.c       故意写错的 gpa_to_hva，共 9 份
+│   ├── mem_backend_test.c  --mem-backend 的属性与组合、memfd 与另一个映射双向可见且长度封死、hugetlb 的大小对齐和映射时预留、池不够时分配失败且不留残余、prealloc 后全部驻留
 │   ├── io_bus_test.c       PIO/MMIO 注册、查找、分发
 │   ├── io_bus_mutants.c    故意写错的 dispatch，共 8 份
 │   ├── boot_tables_test.c  MP/ACPI/boot_params 字段检查，MP table 与 _PRT 的 PCI 中断路由一致
@@ -119,6 +121,7 @@ tests/
 | `virtio-blk` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；host 要有 `mke2fs`、`debugfs`、`e2fsck`） | `--smp 4` 有 4 个硬件队列，各有自己的 PCI-MSIX 向量，在某个 CPU 上直读时它的队列向量涨够次数；只读盘整盘直读与 host 镜像一致，guest mkfs 写入的文件由 host `debugfs` 取出核对、`e2fsck -fn` 无错；`fstrim` 之后镜像在 host 上的占用变小且没有丢掉在用的数据；`blkzero`（`tools/guest/`）清零的两段读出全 0，zero 保留分配、punch 释放；host 截短镜像后读返回 I/O error、设备继续可用；`root=/dev/vda` 启动；`reboot -f` 后重新探测、读回写过的数据；`pci=nomsi` 时走 INTx |
 | `virtio-net` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；需要非特权 user namespace，host 要有 `ip`、`tc`） | 每次启动都在 `unshare -rn` 里建 TAP 和对端 `tests/net_peer.py`。驱动协商到设备提供的全部 feature，MAC 来自 `mac=`；双向 ping；TCP 两个方向哈希一致，netdev 的 rx、tx GSO 帧数都大于 0，两端 TCP 校验和错误为 0；发往别人 MAC 的帧被设备丢掉、`promisc on` 之后全部收到；运行中改 MAC 后按新 MAC 的 ping 有应答；guest 网卡 down 时洪泛让后端因环满暂停，up 之后除 host 内核丢的包外一个不少；`ethfeat`（`tools/guest/`）关掉 rx-gro-hw 后整次启动 rx GSO 帧数为 0；`--kernel-irqchip split` 下 `reboot -f` 之后 MAC 恢复、收发照常 |
 | `ioeventfd-irqfd` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP） | `ioeventfd=`、`irqfd=` 只认 on 和 off。两种 irqchip 模式下各启动两次，一次两条快路都开、一次都关，guest 都是 `--smp 2`、一块 virtio-blk 加一个 virtio-rng：virtio-blk 写 1 MiB 再直读回来内容一致，再直读 500 次；virtio-rng 的 input 向量改到 CPU1 后读 200 次。快路打开时 VMM 报两个设备的通知走 ioeventfd、MSI-X 走 irqfd，exit-stats 里 virtio-blk 的 bar0 写 exit 少于 guest 数到的完成中断的十分之一，`info pci` 里每个设备发出的消息全部经 irqfd，`info irqchip` 有 4 条 MSI 路由，改目标 CPU 后路由表多提交了至少一次，rng 中断几乎全部落在 CPU1；快路关掉时 bar0 写 exit 不少于完成中断，消息全部走 KVM_SIGNAL_MSI，没有 MSI 路由，改目标 CPU 不提交路由表，中断照样落到 CPU1 |
+| `mem-backend` | 是 | 部分（裸 payload 用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；hugetlb 的 Linux 用例要求大页池有足够空闲页，不够时 SKIP 并给出 `sysctl vm.nr_hugepages` 的值） | lock：`prlimit` 把 RLIMIT_MEMLOCK 软限制设成正好等于 RAM 时 anon 和 memfd 都能启动，少一页时启动失败并报出限制值；hugetlb：`--mem` 不是大页整数倍、要的大页比池里可用的多一页时启动报错；memfd：guest 往 tmpfs 写一页标记，`tests/mem_peer.py` 经 `/proc/PID/fd` 映射 guest RAM 找到唯一一页并改写，guest 读回改写后的内容，不预分配时 VMM 的 RssShmem 小于 guest RAM，`prealloc=on` 时不小于；hugetlb memfd：`Total - Free + Rsvd` 的增量正好是 guest RAM 的大页数，共享同样成立 |
 | `arch-distro` | 是 | 否，用 `tools/build_arch_image.sh` 生成的 Arch 镜像 | 官方 linux 包的内核和 initramfs 直启，systemd 自己报告 `running`、`systemctl --failed` 为空，dmesg 没有超时、err/warn 只有已查明与 VMM 无关的几条；e1000 经 DHCP 上网，pacman 从本地仓库装包并校验签名；`systemctl reboot` 后 boot_id 变了、再次 `running`、systemd-fsck 报 clean；`systemctl poweroff` 经 ACPI S5 退出，host 上 `e2fsck -fn` 无错；两次关机各在 30 秒内完成 |
 
 `linux-boot` / `smp` / `legacy-devices` / `guest-memory` / `event-loop` / `exit-stats` / `pci-bus` / `emu-net` / `emu-blk` / `pci-msi` / `gdbstub` / `system-reset` / `monitor` / `split-irqchip` / `acpi-events` / `pvpanic` 需要 guest 内核。没设 `VMLINUX=`、`BZIMAGE=` 时用 `tools/build_guest_kernel.sh` 构建在 `guest-kernel/` 里的 vmlinux 和 bzImage，那里也没有时相关用例 SKIP。Linux 模式必须带 `--initrd`，各 suite 经 `lib.sh` 的 `initrd_ready` 使用 `build/initramfs.cpio.gz`：它不存在，或者比 `tools/build_initramfs.sh`、`tools/guest/*.c` 里任何一个旧时，先调 `tools/build_initramfs.sh` 重新生成；打包失败（例如没有静态 busybox）时相关用例 SKIP。

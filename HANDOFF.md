@@ -55,7 +55,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | 区域 | 代码 | 笔记 |
 |---|---|---|
 | vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `blog/01`、`blog/02` |
-| guest 内存、memslot、MMIO hole | `src/mem.c` | `blog/13` |
+| guest 内存、memslot、MMIO hole、承载内存 | `src/mem.c`、`src/mem_backend.c` | `blog/13`、`blog/49` |
 | 中断控制器、中断注入 | `src/devices/irqchip.c`；split 模式另有 `src/devices/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/03`、`blog/04`、`blog/35`–`38` |
 | 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `blog/08`、`blog/09`、`blog/12` |
 | boot_params、E820、MP/ACPI 表 | `src/boot/` | `blog/08`、`blog/09` |

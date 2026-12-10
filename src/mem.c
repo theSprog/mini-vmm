@@ -11,6 +11,7 @@
 
 #include "vmm.h"
 #include "memory.h"
+#include "mem_backend.h"
 #include "kvm_wrappers.h"
 
 #define PAGE_SIZE 4096ULL
@@ -99,35 +100,25 @@ int mem_init(struct vmm_vm *vm, uint64_t ram_size)
     uint8_t *p;
     int r;
 
+    vm->mem.ram_fd = -1;
     ram_size = ALIGN_UP(ram_size, PAGE_SIZE);
     low  = ram_size < VMM_MEM_HOLE_START ? ram_size : VMM_MEM_HOLE_START;
     high = ram_size - low;
 
-    /* MAP_NORESERVE：guest 大部分页在启动后很久都不会被碰到，
-     * 不预留 swap 让 128MiB 甚至几 GiB 的 VM 启动瞬间完成。
-     * 真正的物理页在 guest 第一次访问触发 EPT/NPT violation 时，
-     * 由 host 的缺页路径按需分配。
-     * 低段和高段共用一次 mmap：HVA 偏移 low 处正好是 GPA 4GiB，
-     * 两个起点都是 1GiB 对齐，透明大页在两段上都能用。 */
-    p = mmap(NULL, ram_size, PROT_READ | PROT_WRITE,
-             MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (p == MAP_FAILED) {
-        vmm_err("mmap guest RAM (%llu MiB): %s",
-                (unsigned long long)(ram_size >> 20), strerror(errno));
-        return VMM_ERR_NOMEM;
-    }
-
-    /* 尽量让 host 用 2MiB 透明大页承载 guest RAM，减少 NPT 的层级和
-     * TLB miss。失败不致命（比如 THP 被关掉了）。 */
-    if (madvise(p, ram_size, MADV_HUGEPAGE) < 0)
-        vmm_dbg("madvise(MADV_HUGEPAGE) failed: %s (harmless)",
-                strerror(errno));
+    /* 低段和高段共用一次分配：HVA 偏移 low 处正好是 GPA 4GiB，也是承载
+     * 文件的偏移 low 处。两个起点都是 1GiB 对齐，透明大页和 1GiB 以内的
+     * hugetlb 页在两段上都能用。 */
+    r = mem_backend_alloc(&vm->cfg.mem_backend, ram_size, (void **)&p,
+                          &vm->mem.ram_fd);
+    if (r != VMM_OK)
+        return r;
 
     /* 每个 slot 只 munmap 自己那一段，所以注册成功的部分交给
      * mem_destroy()，还没注册的部分在这里释放。 */
     r = add_ram(vm, 0, low, p);
     if (r != VMM_OK) {
         munmap(p, ram_size);
+        mem_destroy(vm);
         return r;
     }
     if (high) {
@@ -162,6 +153,9 @@ void mem_destroy(struct vmm_vm *vm)
         s->used = false;
     }
     m->nr_slots = 0;
+    if (m->ram_fd >= 0)
+        close(m->ram_fd);
+    m->ram_fd = -1;
 }
 
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)

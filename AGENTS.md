@@ -110,7 +110,7 @@ src/
   machine.c             板级装配：裸机或 PC 平台挂哪些设备、用哪个装载器
   vm.c  vcpu.c  smp.c   VM 创建与销毁；vCPU 运行循环与 exit 分发；vCPU 线程、停机协调、工作队列
   reset.c  power.c      整机复位与上电状态；ACPI 关机与复位请求
-  mem.c                 guest 内存区域与 GPA → HVA
+  mem.c  mem_backend.c  guest 内存区域与 GPA → HVA；承载 guest RAM 的 host 内存（--mem-backend）
   io_bus.c  io_lock.c   PIO/MMIO 地址表与分发；设备大锁及 I/O 线程对 vCPU 的让出
   kvm_wrappers.c        KVM ioctl 封装
   console.c  log.c      host stdin → 串口；日志

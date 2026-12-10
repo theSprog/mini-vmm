@@ -1,0 +1,61 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">5GiB guest 的 GPA、VMM 映射与 memfd 文件偏移</title><defs><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f3f5f8"/><path d="M0 0 L0 8" stroke="#c9d2dd" stroke-width="3"/></pattern></defs>
+<rect width="960" height="470" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" fill="#16263a" font-weight="600">5GiB guest：GPA、VMM 映射与 memfd 文件偏移</text>
+<path d="M28 50 L932 50" fill="none" stroke="#dbe3ec"/>
+
+<!-- 行 1：GPA -->
+<text x="28" y="100" font-size="15" fill="#16263a" font-weight="600">guest 物理地址</text>
+<text x="28" y="120" font-size="13" fill="#607187">KVM memslot 0 和 1</text>
+<rect x="210" y="84" width="300" height="44" rx="6" fill="#eaf3fc" stroke="#2563a6"/>
+<text x="360" y="111" font-size="14" fill="#2563a6" text-anchor="middle">低段 RAM [0, 3G)</text>
+<rect x="510" y="84" width="100" height="44" fill="url(#hatch)" stroke="#c9d2dd"/>
+<text x="560" y="111" font-size="13" fill="#42536a" text-anchor="middle">MMIO hole</text>
+<rect x="610" y="84" width="200" height="44" rx="6" fill="#eaf7ef" stroke="#16794a"/>
+<text x="710" y="111" font-size="14" fill="#16794a" text-anchor="middle">高段 RAM [4G, 6G)</text>
+<text x="210" y="146" font-size="12" fill="#607187" text-anchor="middle">0</text>
+<text x="510" y="146" font-size="12" fill="#607187" text-anchor="middle">3G</text>
+<text x="610" y="146" font-size="12" fill="#bd3540" text-anchor="middle" font-weight="600">4G</text>
+<text x="810" y="146" font-size="12" fill="#607187" text-anchor="middle">6G</text>
+
+<!-- 行 2：VMM HVA -->
+<text x="28" y="200" font-size="15" fill="#16263a" font-weight="600">VMM 进程</text>
+<text x="28" y="220" font-size="13" fill="#607187">一次 mmap，MAP_SHARED</text>
+<rect x="210" y="184" width="300" height="44" rx="6" fill="#eaf3fc" stroke="#2563a6"/>
+<text x="360" y="211" font-size="14" fill="#2563a6" text-anchor="middle">p + [0, 3G)</text>
+<rect x="510" y="184" width="200" height="44" rx="6" fill="#eaf7ef" stroke="#16794a"/>
+<text x="610" y="211" font-size="14" fill="#16794a" text-anchor="middle">p + [3G, 5G)</text>
+
+<!-- 行 3：memfd 文件 -->
+<text x="28" y="300" font-size="15" fill="#16263a" font-weight="600">memfd 文件</text>
+<text x="28" y="320" font-size="13" fill="#607187">/memfd:guest-ram</text>
+<rect x="210" y="284" width="300" height="44" rx="6" fill="#eaf3fc" stroke="#2563a6"/>
+<text x="360" y="311" font-size="14" fill="#2563a6" text-anchor="middle">偏移 [0, 3G)</text>
+<rect x="510" y="284" width="200" height="44" rx="6" fill="#eaf7ef" stroke="#16794a"/>
+<text x="610" y="311" font-size="14" fill="#16794a" text-anchor="middle">偏移 [3G, 5G)</text>
+<text x="210" y="346" font-size="12" fill="#607187" text-anchor="middle">0</text>
+<text x="510" y="346" font-size="12" fill="#bd3540" text-anchor="middle" font-weight="600">3G</text>
+<text x="710" y="346" font-size="12" fill="#607187" text-anchor="middle">5G</text>
+
+<!-- 行 4：另一个进程 -->
+<text x="28" y="400" font-size="15" fill="#16263a" font-weight="600">另一个进程</text>
+<text x="28" y="420" font-size="13" fill="#607187">打开同一个文件再 mmap</text>
+<rect x="210" y="384" width="500" height="44" rx="6" fill="#f6f1fc" stroke="#7154aa"/>
+<text x="460" y="411" font-size="14" fill="#7154aa" text-anchor="middle">同一批物理页，双向可见</text>
+
+<!-- 连线 -->
+<path d="M606 152 L514 182" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
+<path d="M226 152 L226 182" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
+<path d="M512 230 L512 282" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
+<path d="M226 230 L226 282" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
+<path d="M460 330 L460 382" fill="none" stroke="#7154aa" stroke-width="1.5" stroke-dasharray="5 4"/>
+
+<!-- 说明 -->
+<text x="740" y="196" font-size="13" fill="#bd3540" font-weight="600">GPA 4G = 文件偏移 3G</text>
+<text x="740" y="216" font-size="13" fill="#42536a">hole 不占文件空间，</text>
+<text x="740" y="236" font-size="13" fill="#42536a">文件偏移跟 HVA 走，</text>
+<text x="740" y="256" font-size="13" fill="#42536a">不跟 GPA 走</text>
+<text x="740" y="296" font-size="13" fill="#42536a">seal：不能缩短、</text>
+<text x="740" y="316" font-size="13" fill="#42536a">不能加长、不能再加 seal</text>
+</g>
+</svg>

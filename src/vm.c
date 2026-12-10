@@ -166,6 +166,7 @@ int vm_create(struct vmm_vm *vm, const struct vmm_config *cfg)
 
     memset(vm, 0, sizeof(*vm));
     vm->kvm_fd = vm->vm_fd = vm->stats_fd = -1;
+    vm->mem.ram_fd = -1;
     vm->cfg = *cfg;
     io_lock_init(vm);
     io_trace_open(vm);

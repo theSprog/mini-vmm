@@ -14,6 +14,7 @@
 
 #include "boot/gdt_pgtable.h"
 #include "devices/device.h"
+#include "mem_backend.h"
 
 #define VMM_MAX_VCPUS        32
 /* --device 的上限：PCI 总线 32 个 slot 去掉 host bridge（pci/pci.h） */
@@ -40,6 +41,7 @@ enum vmm_irqchip_mode {
 struct vmm_config {
     enum vmm_boot_mode mode;
     uint64_t    ram_size;      /* 字节 */
+    struct mem_backend mem_backend;  /* --mem-backend，零值是 anon */
     int         nr_vcpus;
     const char *payload_path;  /* 裸机器码 .bin，或 vmlinux/bzImage */
     uint64_t    payload_gpa;   /* 载入地址；实模式 payload 为 0x0 */

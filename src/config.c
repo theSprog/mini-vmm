@@ -65,6 +65,12 @@ void vmm_usage(const char *prog)
 "  --cmdline STR          linux: replace the default kernel command line\n"
 "  --append STR           linux: append to the kernel command line\n"
 "  --mem SIZE             Guest RAM size, K/M/G suffix allowed (default: 128M)\n"
+"  --mem-backend TYPE[,prop=val...]  Host memory behind guest RAM (default: anon)\n"
+"                           anon               private anonymous memory\n"
+"                           memfd              shareable memfd (/proc/PID/fd)\n"
+"                           memfd,hugetlb=on   memfd on the default huge page size\n"
+"                           prealloc=on        allocate all RAM at startup\n"
+"                           lock=on            mlock RAM (RLIMIT_MEMLOCK applies)\n"
 "  --smp N                Number of vCPUs, 1..%d (default: 1, N > 1 needs linux)\n"
 "  --load GPA             Payload load address in hex (overrides mode default)\n"
 "  --entry GPA            First instruction address in hex (default: --load)\n"
@@ -230,6 +236,11 @@ static int opt_mem(struct parse_state *st, char *arg)
         return VMM_ERR_INVAL;
     }
     return VMM_OK;
+}
+
+static int opt_mem_backend(struct parse_state *st, char *arg)
+{
+    return mem_backend_parse(arg, &st->cfg->mem_backend);
 }
 
 static int opt_smp(struct parse_state *st, char *arg)
@@ -479,6 +490,7 @@ static const struct cli_option options[] = {
     { "-q",               false, opt_quiet },
     { "--mode",           true,  opt_mode },
     { "--mem",            true,  opt_mem },
+    { "--mem-backend",    true,  opt_mem_backend },
     { "--smp",            true,  opt_smp },
     { "--initrd",         true,  opt_initrd },
     { "--cmdline",        true,  opt_cmdline },

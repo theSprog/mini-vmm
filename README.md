@@ -15,6 +15,7 @@
 - 整机复位：guest 重启（`reboot`、sysrq-b、panic 后按 `panic=-1` 重启，都经 i8042 reset 到达 VMM）时，VMM 在原进程里把 vCPU、irqchip 和设备恢复到上电状态并重新装载内核，磁盘镜像和 TAP 保持打开，gdb 连接也保留；`--no-reboot` 把重启改成退出，测试里靠重启结束 guest 的用例都带着它
 - 退出方式：`poweroff -f`（ACPI S5）、`Ctrl-A x`、`--no-reboot` 下的重启
 - guest RAM 可以超过 3 GiB：低段 `[0, 3 GiB)` 加 4 GiB 以上的高段，中间 1 GiB 留给 MMIO
+- `--mem-backend` 选 guest RAM 的承载内存：默认 `anon`（私有匿名内存，按需分配）；`memfd` 的 fd 可以经 `/proc/PID/fd` 交给别的进程映射同一份 guest RAM，文件长度封死；`memfd,hugetlb=on` 用系统默认大小的大页，启动时就从大页池预留全部页，不够时报错；`prealloc=on` 启动时分配全部 RAM，`lock=on` 用 mlock 锁住它（受 RLIMIT_MEMLOCK 限制）
 - PCI 总线：0xCF8/0xCFC 配置访问、host bridge、BAR 预分配与按 COMMAND/BAR 改写实时路由，DSDT 里的 PCI0 给出地址窗口和 `_PRT`，MP table 带同样的 INTx 路由；`--device pci-test` 挂一个演示用的测试设备
 - 全模拟网卡 e1000（82540EM）：`--netdev tap,id=n0,ifname=tap0 --device e1000,netdev=n0`，Linux 自带的 e1000 驱动直接可用，支持校验和 offload 与 TSO
 - 全模拟 AHCI 磁盘控制器：`--drive id=d0,file=disk.img --device ahci,drive=d0`，后端是 raw 镜像，Linux 自带的 ahci 驱动直接可用，支持 NCQ（深度 32），能读写、能 `root=/dev/sda` 从盘启动

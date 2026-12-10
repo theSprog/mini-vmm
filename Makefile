@@ -18,6 +18,7 @@ SRCS := \
 	src/log.c \
 	src/kvm_wrappers.c \
 	src/mem.c \
+	src/mem_backend.c \
 	src/vm.c \
 	src/vcpu.c \
 	src/cpuid.c \
@@ -244,6 +245,7 @@ FUZZ_CFLAGS := -Wall -Wextra -Wno-unused-parameter -O1 -g -std=gnu11 \
 UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/boot_tables_test_noalign \
              $(BUILD)/tests/mem_test \
+             $(BUILD)/tests/mem_backend_test \
              $(BUILD)/tests/io_bus_test \
              $(BUILD)/tests/serial8250_test \
              $(BUILD)/tests/event_loop_test \
@@ -292,18 +294,24 @@ FUZZ_CFLAGS_NOALIGN := $(FUZZ_CFLAGS) -fno-sanitize=alignment
 
 $(BUILD)/tests/boot_tables_test: tests/unit/boot_tables_test.c \
                                  src/boot/mptable.c src/boot/acpi.c \
-                                 src/boot/zeropage.c src/boot/aml.c src/mem.c
+                                 src/boot/zeropage.c src/boot/aml.c src/mem.c \
+                                 src/mem_backend.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
                                          src/boot/mptable.c src/boot/acpi.c \
-                                         src/boot/zeropage.c src/boot/aml.c src/mem.c
+                                         src/boot/zeropage.c src/boot/aml.c src/mem.c \
+                                         src/mem_backend.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST_NOALIGN) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/mem_test: tests/unit/mem_test.c tests/unit/mem_mutants.c \
-                         src/mem.c
+                         src/mem.c src/mem_backend.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/mem_backend_test: tests/unit/mem_backend_test.c src/mem_backend.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 

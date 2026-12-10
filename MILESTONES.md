@@ -28,7 +28,7 @@
 | 5 | pci-msi ✓ |
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
-| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
+| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
@@ -447,9 +447,9 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: guest-memory · 参考: `memfd_create(2)`、`Documentation/admin-guide/mm/hugetlbpage.rst`、`mbind(2)`
 
-- [ ] guest RAM 可以选择匿名内存、memfd 或 hugetlbfs 作为后端，memfd 和 hugetlbfs 后端可以把 fd 交给其他进程共享
-- [ ] 使用大页后端时 host `/proc/meminfo` 的大页用量与 guest RAM 对得上
-- [ ] 支持启动时预分配并锁定内存
+- [x] guest RAM 可以选择匿名内存、memfd 或 hugetlb memfd 作为后端，两种 memfd 后端都可以把 fd 交给其他进程共享
+- [x] 使用大页后端时 host `/proc/meminfo` 的大页用量与 guest RAM 对得上
+- [x] 支持启动时预分配并锁定内存
 
 ### guest-memfd — 私有内存与共享/私有转换
 

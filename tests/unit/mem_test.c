@@ -23,6 +23,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <sys/mman.h>
 
 #include "vmm.h"
@@ -524,6 +527,42 @@ static void case_split_init(void)
     CHECK_PTR(mem_find_slot(&vm, 0), NULL, "low slot rolled back");
 }
 
+/* memory.h 的约定：承载文件的偏移等于 HVA 上相对低段起点的偏移。交给
+ * 别的进程的是文件，对方只能按这个对应关系找到高段 RAM 在文件里的位置 */
+static void case_memfd_layout(void)
+{
+    static struct vmm_vm vm;
+    const uint64_t ram = 6ULL << 30;
+    char buf[8] = { 0 };
+    int fd;
+
+    T_CASE("memfd 后端：高段 RAM 在文件偏移 3GiB 处，mem_destroy 关闭文件");
+
+    memset(&vm, 0, sizeof(vm));
+    vm.vm_fd = -1;
+    vm.cfg.mem_backend.type = MEM_BACKEND_MEMFD;
+    CHECK_U64(mem_init(&vm, ram), VMM_OK, "mem_init(6GiB, memfd)");
+    fd = vm.mem.ram_fd;
+    CHECK(fd >= 0, "memfd backend keeps its file");
+    CHECK_U64(mem_write(&vm, VMM_MEM_HIGH_START, "high", 5), VMM_OK,
+              "write at GPA 4GiB");
+    CHECK_U64(mem_write(&vm, 0x1000, "low", 4), VMM_OK, "write at GPA 0x1000");
+    CHECK(pread(fd, buf, 5, VMM_MEM_HOLE_START) == 5 && !strcmp(buf, "high"),
+          "GPA 4GiB is at file offset 3GiB: '%s'", buf);
+    CHECK(pread(fd, buf, 4, 0x1000) == 4 && !strcmp(buf, "low"),
+          "low RAM is at file offset GPA: '%s'", buf);
+    mem_destroy(&vm);
+    CHECK_U64(vm.mem.ram_fd, (uint64_t)-1, "ram_fd reset");
+    CHECK(fcntl(fd, F_GETFD) < 0 && errno == EBADF, "file closed");
+
+    /* anon 没有文件 */
+    memset(&vm, 0, sizeof(vm));
+    vm.vm_fd = -1;
+    CHECK_U64(mem_init(&vm, 16ULL << 20), VMM_OK, "mem_init(16MiB, anon)");
+    CHECK_U64(vm.mem.ram_fd, (uint64_t)-1, "anon has no file");
+    mem_destroy(&vm);
+}
+
 /* 注册路径的参数校验，用一个干净的 vm，避免污染上面的布局 */
 static void case_add_region_validation(void)
 {
@@ -652,6 +691,7 @@ int main(int argc, char **argv)
     case_add_region_validation();
     case_kvm_failure_rollback();
     case_split_init();
+    case_memfd_layout();
 
     (void)g_kvm_calls; (void)g_kvm_last_slot;
     (void)g_kvm_last_gpa; (void)g_kvm_last_size;

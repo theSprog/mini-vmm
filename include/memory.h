@@ -47,10 +47,13 @@ struct vmm_mem {
     struct vmm_mem_slot slots[VMM_MEM_MAX_SLOTS];
     uint32_t            nr_slots;
     uint64_t            ram_size;   /* 所有 RAM slot 之和 */
+    /* 承载全部 guest RAM 的文件，-1 表示匿名内存。文件偏移等于 RAM 在
+     * HVA 上相对低段起点的偏移，把它交给别的进程时按这个对应关系映射 */
+    int                 ram_fd;
 };
 
-/* 分配 ram_size 字节匿名内存，按上面的布局注册成一个或两个 RAM slot。
- * 两个 slot 共用同一次 mmap，HVA 上连续，GPA 上被 hole 隔开。 */
+/* 按 vm->cfg.mem_backend 分配 ram_size 字节，按上面的布局注册成一个或两个
+ * RAM slot。两个 slot 共用同一次 mmap，HVA 上连续，GPA 上被 hole 隔开。 */
 int  mem_init(struct vmm_vm *vm, uint64_t ram_size);
 void mem_destroy(struct vmm_vm *vm);
 
