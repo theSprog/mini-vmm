@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="600" viewBox="0 0 960 600" role="img" aria-labelledby="title"><title id="title">一次通知、一次中断各走哪条路</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="600" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">一次通知、一次中断各走哪条路</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="82" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">队列通知：guest 告诉设备「环里有新请求」</text>
+<text x="28" y="108" font-size="14" text-anchor="start" fill="#bd3540" font-weight="600">ioeventfd=off：每次通知都从 KVM_RUN 返回用户态</text>
+<rect x="28.0" y="118" width="160.0" height="62" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="108.0" y="144.18" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="108.0" y="163.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 notify 地址</text>
+<rect x="214.0" y="118" width="160.0" height="62" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="294.0" y="144.18" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="294.0" y="163.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">VM exit，地址没人认领</text>
+<path d="M188.0 149.0 H212.0" fill="none" stroke="#bd3540" stroke-width="1.8" marker-end="url(#arr-r)"/>
+<rect x="400.0" y="118" width="160.0" height="62" rx="7" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<text x="480.0" y="134.68" font-size="13" text-anchor="middle" fill="#bd3540" font-weight="600">VMM 的 vCPU 线程</text>
+<text x="480.0" y="153.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">KVM_RUN 返回</text>
+<text x="480.0" y="172.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">MMIO 分发到设备</text>
+<path d="M374.0 149.0 H398.0" fill="none" stroke="#bd3540" stroke-width="1.8" marker-end="url(#arr-r)"/>
+<rect x="586.0" y="118" width="160.0" height="62" rx="7" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<text x="666.0" y="144.18" font-size="13" text-anchor="middle" fill="#bd3540" font-weight="600">virtio_kick</text>
+<text x="666.0" y="163.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">write(kick_fd)</text>
+<path d="M560.0 149.0 H584.0" fill="none" stroke="#bd3540" stroke-width="1.8" marker-end="url(#arr-r)"/>
+<rect x="772.0" y="118" width="160.0" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="852.0" y="144.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程</text>
+<text x="852.0" y="163.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">epoll 醒来处理队列</text>
+<path d="M746.0 149.0 H770.0" fill="none" stroke="#bd3540" stroke-width="1.8" marker-end="url(#arr-r)"/>
+<text x="28" y="212" font-size="14" text-anchor="start" fill="#16794a" font-weight="600">ioeventfd=on：KVM 认出这个地址，直接写同一个 kick_fd</text>
+<rect x="28.0" y="222" width="206.5" height="62" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="131.25" y="248.18" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="131.25" y="267.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 notify 地址</text>
+<rect x="260.5" y="222" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="363.75" y="238.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM</text>
+<text x="363.75" y="257.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">VM exit，地址匹配</text>
+<text x="363.75" y="276.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">已注册的 ioeventfd</text>
+<path d="M234.5 253.0 H258.5" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<rect x="493.0" y="222" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="596.25" y="238.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM</text>
+<text x="596.25" y="257.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 kick_fd，vCPU</text>
+<text x="596.25" y="276.68" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">立刻回到 guest</text>
+<path d="M467.0 253.0 H491.0" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<rect x="725.5" y="222" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="828.75" y="248.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程</text>
+<text x="828.75" y="267.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">epoll 醒来处理队列</text>
+<path d="M699.5 253.0 H723.5" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="28" y="330" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">完成中断：设备告诉 guest「请求做完了」</text>
+<text x="28" y="356" font-size="14" text-anchor="start" fill="#a85a13" font-weight="600">irqfd=off：每条消息带着地址和数据进一次 ioctl</text>
+<rect x="28.0" y="366" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="131.25" y="392.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程</text>
+<text x="131.25" y="411.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">请求完成</text>
+<rect x="260.5" y="366" width="206.5" height="62" rx="7" fill="#fdf3e7" stroke="#a85a13" stroke-width="1.3"/>
+<text x="363.75" y="392.18" font-size="13" text-anchor="middle" fill="#a85a13" font-weight="600">ioctl KVM_SIGNAL_MSI</text>
+<text x="363.75" y="411.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">地址 + 数据</text>
+<path d="M234.5 397.0 H258.5" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<rect x="493.0" y="366" width="206.5" height="62" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="596.25" y="392.18" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="596.25" y="411.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">按地址找目标 LAPIC</text>
+<path d="M467.0 397.0 H491.0" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<rect x="725.5" y="366" width="206.5" height="62" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="828.75" y="392.18" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="828.75" y="411.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">收到中断</text>
+<path d="M699.5 397.0 H723.5" fill="none" stroke="#a85a13" stroke-width="1.8" marker-end="url(#arr-a)"/>
+<text x="28" y="460" font-size="14" text-anchor="start" fill="#16794a" font-weight="600">irqfd=on：地址和数据事先写进 GSI 路由，发消息只是写一次 eventfd</text>
+<rect x="28.0" y="470" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="131.25" y="496.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程</text>
+<text x="131.25" y="515.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">请求完成</text>
+<rect x="260.5" y="470" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="363.75" y="496.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">write(eventfd)</text>
+<text x="363.75" y="515.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">不带任何参数</text>
+<path d="M234.5 501.0 H258.5" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<rect x="493.0" y="470" width="206.5" height="62" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="596.25" y="496.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM irqfd_wakeup</text>
+<text x="596.25" y="515.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">按 GSI 路由注入</text>
+<path d="M467.0 501.0 H491.0" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<rect x="725.5" y="470" width="206.5" height="62" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="828.75" y="496.18" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="828.75" y="515.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">收到中断</text>
+<path d="M699.5 501.0 H723.5" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="28" y="560" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">两种通知都要 VM exit，ioeventfd 省的是回到用户态这一程；两种中断都是 I/O 线程的一次系统调用，</text>
+<text x="28" y="582" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">irqfd 换来的是「谁都可以写这个 eventfd」，内核里的后端（vhost、VFIO）以后不经过 VMM 就能发中断。</text>
+</g>
+</svg>

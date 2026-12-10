@@ -1,0 +1,35 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="title"><title id="title">Guest 把中断改到 CPU1：路由在解除屏蔽时更新</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="560" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">Guest 把中断改到 CPU1：路由在解除屏蔽时更新</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="60" y="70" width="180" height="44" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="150.0" y="97.04" font-size="14" text-anchor="middle" fill="#2563a6" font-weight="600">Guest（Linux）</text>
+<rect x="380" y="70" width="200" height="44" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="480.0" y="97.04" font-size="14" text-anchor="middle" fill="#16794a" font-weight="600">VMM（PCI 核心）</text>
+<rect x="720" y="70" width="180" height="44" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="810.0" y="97.04" font-size="14" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<path d="M150 114 V128 M150 154 V500" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
+<path d="M480 114 V500" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
+<path d="M810 114 V500" fill="none" stroke="#cbd5e1" stroke-width="1.2"/>
+<text x="150" y="146" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">echo 2 &gt; smp_affinity</text>
+<path d="M154 184 H474" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<text x="315.0" y="176" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Vector Control：Mask = 1</text>
+<path d="M484 222 H804" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="645.0" y="214" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM_IRQFD 摘下</text>
+<path d="M154 270 H474" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<text x="315.0" y="262" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Message Address / Data = CPU1</text>
+<text x="490" y="296" font-size="12" text-anchor="start" fill="#42536a" font-weight="400">已屏蔽：只记进 table，不动路由</text>
+<path d="M154 340 H474" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<text x="315.0" y="332" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Vector Control：Mask = 0</text>
+<path d="M484 378 H804" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="645.0" y="370" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM_SET_GSI_ROUTING（整表，commits + 1）</text>
+<path d="M484 416 H804" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="645.0" y="408" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">KVM_IRQFD 挂上</text>
+<path d="M484 458 H804" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<text x="645.0" y="450" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">I/O 线程 write(eventfd)</text>
+<path d="M804 492 H156" fill="none" stroke="#a85a13" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-a)"/>
+<text x="315.0" y="484" font-size="13" text-anchor="middle" fill="#a85a13" font-weight="600">KVM 按新路由注入，中断落在 CPU1</text>
+<text x="28" y="532" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">屏蔽期间 irqfd 一定是摘下的：设备这时要发的消息记进 PBA，解除屏蔽时补发；以后内核里的后端写 eventfd 也注入不了被屏蔽的消息。</text>
+</g>
+</svg>
