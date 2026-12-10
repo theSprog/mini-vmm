@@ -251,6 +251,8 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 
 依赖: pci-bridge, pci-msix, monitor · 参考: PCIe Base Spec（Slot Capabilities、Hot-Plug）、Linux `drivers/pci/hotplug/pciehp*`
 
+拔出要求设备挂上去的东西都能撤下来，而 VMM 的各类登记目前只有登记没有注销：I/O 总线的地址区间、整机复位回调、PCI 总线上的设备槽、GSI 路由表里的 MSI 路由、交给 KVM 的 ioeventfd 和 irqfd，设备对象本身也按进程生命周期分配、从不释放。这些注销接口跟着本里程碑一起设计，因为难点只有热拔出才有：撤下时 vCPU 线程可能正在这个区间里分发 exit，I/O 线程可能正在处理这个设备的 fd，KVM 可能正在用它的 eventfd 投递，注销必须等这些引用都放下之后才能释放对象。只在进程退出时调用的拆除路径碰不到这种并发，验证不了注销的正确性。
+
 - [ ] monitor 命令在 root port 上插入设备，guest pciehp 识别、分配资源并加载驱动，设备可用
 - [ ] monitor 命令请求拔出设备，guest 停用驱动并确认后 VMM 才释放设备
 - [ ] 插拔 50 个来回后 guest 和 VMM 都没有资源泄漏
