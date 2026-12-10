@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-vdpa · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy · vfio-migration |
@@ -683,9 +683,9 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 依赖: virtio-pci, event-loop · 参考: `linux/kvm.h`（`KVM_IOEVENTFD`、`KVM_IRQFD`、`KVM_SET_GSI_ROUTING`）
 
-- [ ] virtqueue notify 走 ioeventfd，不再产生 MMIO exit 到用户态
-- [ ] MSI-X 中断经 GSI routing 加 irqfd 注入，vector mask 变化时 routing 同步更新
-- [ ] virtio-blk 和 virtio-net 在同一负载下对比开启前后的用户态 exit 次数和吞吐，同一个二进制用参数切换，结论写进笔记
+- [x] virtqueue notify 走 ioeventfd，不再产生 MMIO exit 到用户态
+- [x] MSI-X 中断经 GSI routing 加 irqfd 注入，vector mask 变化时 routing 同步更新
+- [x] virtio-blk 和 virtio-net 在同一负载下对比开启前后的用户态 exit 次数和吞吐，同一个二进制用参数切换，结论写进笔记
 
 ### vhost-vdpa — 数据面交给 vDPA 设备
 
