@@ -67,7 +67,7 @@ int  vm_power_on_save(struct vmm_vm *vm);
 
 /* 设备在 exit 分发路径上（持 io_lock）报告 guest 请求复位。返回
  * VMM_ERR_EXIT，让 vCPU 按停机路径退出。--no-reboot 时整机停下、VMM 退出；
- * 否则置 vm->reset_requested，vm_run 返回后由 main 调 vm_reset 再重新运行。
+ * 否则把 VM 转到 VM_RESETTING，vm_run 返回后由 main 调 vm_reset 再重新运行。
  * source 进日志，例如 "i8042"。 */
 int  vm_request_reset(struct vmm_vm *vm, const char *source);
 

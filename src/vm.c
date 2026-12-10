@@ -187,7 +187,7 @@ int vm_create(struct vmm_vm *vm, const struct vmm_config *cfg)
             goto fail;
     }
 
-    vm->running = true;
+    vm_run_state_move(vm, VM_STOPPED, VM_RUNNING);
     return VMM_OK;
 
 fail:
@@ -228,6 +228,6 @@ void vm_destroy(struct vmm_vm *vm)
     if (vm->kvm_fd >= 0)
         close(vm->kvm_fd);
     vm->vm_fd = vm->kvm_fd = -1;
-    vm->running = false;
+    vm_run_state_move(vm, VM_RUNNING, VM_STOPPED);
     io_trace_close();
 }

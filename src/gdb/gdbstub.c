@@ -573,6 +573,7 @@ static void conn_input(struct gdbstub *g)
 static bool handle_wake(struct gdbstub *g)
 {
     struct rsp_stop st;
+    enum vm_run_state rs;
     bool report, ending;
 
     pthread_mutex_lock(&g->lock);
@@ -580,14 +581,14 @@ static bool handle_wake(struct gdbstub *g)
         pthread_mutex_unlock(&g->lock);
         return true;
     }
-    /* 复位中的 VM 也是 running == false，靠 reset_requested 区分；复位期间
-     * 的停止事件留到 gdbstub_reset_after() 再唤醒时报告，那时 vCPU 线程已经
-     * 重新起来，gdb 读到的是复位后的状态 */
-    if (__atomic_load_n(&g->vm->reset_requested, __ATOMIC_SEQ_CST)) {
+    /* 复位期间的停止事件留到 gdbstub_reset_after() 再唤醒时报告，那时 vCPU
+     * 线程已经重新起来，gdb 读到的是复位后的状态 */
+    rs = vm_run_state(g->vm);
+    if (rs == VM_RESETTING) {
         pthread_mutex_unlock(&g->lock);
         return false;
     }
-    ending = !__atomic_load_n(&g->vm->running, __ATOMIC_SEQ_CST);
+    ending = rs != VM_RUNNING;
     report = g->stopping && !ending;
     if (report) {
         wait_all_stopped_locked(g);

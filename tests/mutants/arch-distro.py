@@ -25,7 +25,7 @@ MUTANTS = [
         old="    if (vm->cfg.no_reboot)\n"
             "        vmm_info(\"--no-reboot: stopping instead of resetting\");\n"
             "    else\n"
-            "        __atomic_store_n(&vm->reset_requested, true, __ATOMIC_SEQ_CST);\n",
+            "        vm_run_state_move(vm, VM_RUNNING, VM_RESETTING);\n",
         new="    vmm_info(\"--no-reboot: stopping instead of resetting\");\n",
         suite="arch-distro",
     ),

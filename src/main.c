@@ -38,20 +38,14 @@ static int run_guest(struct vmm_vm *vm, struct machine *m)
 
     for (;;) {
         r = vm_run(vm);
-        if (r != VMM_OK || !vm->reset_requested)
+        if (r != VMM_OK || vm_run_state(vm) != VM_RESETTING)
             break;
-        /* quit 可能和 guest 的复位请求同时发生，也可能落在 vm_reset 的
-         * 过程中；vm_reset 会清掉 should_stop，所以复位前后都要看一次 */
-        if (__atomic_load_n(&vm->quit_requested, __ATOMIC_SEQ_CST))
-            break;
+        /* quit 落在 vm_reset 的过程中时，vm_reset 清掉的 should_stop 里
+         * 有 quit 置的那份，只能靠 QUITTING 这个终态在复位之后拦下 */
         r = vm_reset(vm, machine_reload, m);
-        if (r != VMM_OK || __atomic_load_n(&vm->quit_requested, __ATOMIC_SEQ_CST))
+        if (r != VMM_OK || vm_run_state(vm) == VM_QUITTING)
             break;
     }
-    /* 因 quit 放弃复位时，gdbstub 要看到 running 和 reset_requested 都为
-     * false 才认为 VM 结束了 */
-    if (vm->reset_requested && __atomic_load_n(&vm->quit_requested, __ATOMIC_SEQ_CST))
-        __atomic_store_n(&vm->reset_requested, false, __ATOMIC_SEQ_CST);
     return r;
 }
 

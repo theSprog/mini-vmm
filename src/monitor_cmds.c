@@ -37,14 +37,11 @@ static int info_status(struct mon_req *req, int argc, char **argv)
     struct vmm_vm *vm = mon_req_opaque(req);
     const char *st;
 
-    if (__atomic_load_n(&vm->quit_requested, __ATOMIC_SEQ_CST))
-        st = "shutting down";
-    else if (__atomic_load_n(&vm->reset_requested, __ATOMIC_SEQ_CST))
-        st = "resetting";
-    else if (__atomic_load_n(&vm->running, __ATOMIC_SEQ_CST))
-        st = "running";
-    else
-        st = "shutting down";
+    switch (vm_run_state(vm)) {
+    case VM_RUNNING:   st = "running"; break;
+    case VM_RESETTING: st = "resetting"; break;
+    default:           st = "shutting down"; break;
+    }
     fprintf(mon_out(req), "VM status: %s\n", st);
     fprintf(mon_out(req), "vcpus: %d, memory: %llu MiB, uptime: %.3f s, resets: %u\n",
             vm->nr_vcpus, (unsigned long long)(vm->cfg.ram_size >> 20),
@@ -244,9 +241,9 @@ static int cmd_quit(struct mon_req *req, int argc, char **argv)
 
     vmm_info("monitor: quit requested");
     vm->exit_code = 0;
-    /* 先置 quit_requested 再停机：main 的复位循环据此不再复位，理由见
-     * struct vmm_vm.quit_requested */
-    __atomic_store_n(&vm->quit_requested, true, __ATOMIC_SEQ_CST);
+    /* 先进 QUITTING 再停机：落在复位过程中的停机请求会被复位抹掉，main 的
+     * 复位循环靠这个终态不再复位，见 enum vm_run_state */
+    __atomic_store_n(&vm->run_state, VM_QUITTING, __ATOMIC_SEQ_CST);
     vm_request_stop(vm);
     return MON_OK;
 }

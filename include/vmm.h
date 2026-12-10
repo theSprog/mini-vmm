@@ -153,6 +153,24 @@ uint64_t vcpu_exit_total(const struct vmm_vcpu *vcpu);
 /* VM                                                                  */
 /* ------------------------------------------------------------------ */
 
+/* VM 的运行状态。只有这一个变量，转移都是 vm_run_state_move() 的 CAS 或
+ * 一次原子写，观察方（monitor 的 info status、gdbstub）读一次就得到一致的
+ * 结论，不必依赖几个标志之间的写入顺序。转移：
+ *   STOPPED  -> RUNNING    vm_create
+ *   RUNNING  -> STOPPED    vm_request_stop，以及 vm_destroy
+ *   RUNNING  -> RESETTING  vm_request_reset（--no-reboot 时不转移，guest 随后停机）
+ *   RESETTING-> RUNNING    vm_reset 成功；失败时留在 RESETTING，main 随后退出
+ *   任意     -> QUITTING   monitor quit；终态，复位和停机都不再离开它
+ * 两个请求同时到达时先转移的那个生效：停机之后的复位请求不再让 VM 复位，
+ * 复位过程中的停机请求随复位一起被丢掉（vm_reset 会清掉每个 vCPU 的
+ * should_stop）。quit 必须在复位前后都生效，所以它是终态而不是 STOPPED */
+enum vm_run_state {
+    VM_STOPPED = 0,     /* 未启动或已停机：vm_run 返回后进程退出 */
+    VM_RUNNING,
+    VM_RESETTING,       /* guest 请求了复位：vm_run 返回后 main 复位再运行 */
+    VM_QUITTING,        /* monitor quit：vm_run 返回后进程退出，复位也不例外 */
+};
+
 struct vmm_vm {
     int             kvm_fd;
     int             vm_fd;
@@ -206,24 +224,34 @@ struct vmm_vm {
      * 据此进入 gdbstub 的暂停逻辑 */
     struct gdbstub *gdb;
 
-    volatile bool   running;
+    int             run_state;         /* enum vm_run_state，用 vm_run_state() 读 */
     volatile bool   user_stop;         /* Ctrl-A x 触发的停机 */
-    /* monitor quit 置位，之后不再清零。vm_reset 会清掉每个 vCPU 的
-     * should_stop，quit 恰好落在复位过程中时，停机请求会被这次清零抹掉，
-     * main.c 的 run_guest 在复位前后都检查这个标志 */
-    bool            quit_requested;
     int             exit_code;         /* 取值约定见 VMM_EXIT_* */
     struct timespec started;           /* 第一次进入 guest 的时刻（CLOCK_MONOTONIC） */
     int             stats_fd;          /* VM 级 KVM_GET_STATS_FD，打不开时为 -1 */
 
-    /* 整机复位，见 reset.h。reset_requested 由请求复位的 vCPU 置位，
-     * vm_reset 完成时清零；gdbstub 据此区分"VM 在复位"和"VM 结束了" */
+    /* 整机复位，见 reset.h */
     struct vmm_reset_handler reset_handlers[VMM_MAX_RESET_HANDLERS];
     int             nr_reset_handlers;
     struct vm_power_on *power_on;      /* vm_power_on_save 存下的 KVM 状态 */
-    volatile bool   reset_requested;
     unsigned int    reset_count;       /* relaxed 原子：monitor 在别的线程读 */
 };
+
+static inline enum vm_run_state vm_run_state(struct vmm_vm *vm)
+{
+    return (enum vm_run_state)__atomic_load_n(&vm->run_state, __ATOMIC_SEQ_CST);
+}
+
+/* 状态是 from 时改成 to，返回是否改了 */
+static inline bool vm_run_state_move(struct vmm_vm *vm, enum vm_run_state from,
+                                     enum vm_run_state to)
+{
+    int expected = from;
+
+    return __atomic_compare_exchange_n(&vm->run_state, &expected, (int)to,
+                                       false, __ATOMIC_SEQ_CST,
+                                       __ATOMIC_SEQ_CST);
+}
 
 /* 生命周期 */
 int  vm_create(struct vmm_vm *vm, const struct vmm_config *cfg);

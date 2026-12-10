@@ -288,7 +288,8 @@ void vm_request_stop(struct vmm_vm *vm)
 {
     int i;
 
-    vm->running = false;
+    /* 复位中和 quit 之后的停机请求不改状态，见 enum vm_run_state */
+    vm_run_state_move(vm, VM_RUNNING, VM_STOPPED);
     for (i = 0; i < vm->nr_vcpus; i++) {
         struct vmm_vcpu *v = &vm->vcpus[i];
 

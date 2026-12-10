@@ -244,7 +244,7 @@ int vm_request_reset(struct vmm_vm *vm, const char *source)
     if (vm->cfg.no_reboot)
         vmm_info("--no-reboot: stopping instead of resetting");
     else
-        __atomic_store_n(&vm->reset_requested, true, __ATOMIC_SEQ_CST);
+        vm_run_state_move(vm, VM_RUNNING, VM_RESETTING);
     return VMM_ERR_EXIT;
 }
 
@@ -324,11 +324,8 @@ int vm_reset(struct vmm_vm *vm, vmm_reload_fn reload, void *opaque)
         }
         __atomic_store_n(&vm->reset_count, vm->reset_count + 1,
                          __ATOMIC_RELAXED);
-        /* running 先于 reset_requested 改变：gdbstub 线程看到两者同时为
-         * false 才认为 VM 结束了，这个顺序保证它在复位过程中的任何时刻
-         * 都不会误判 */
-        __atomic_store_n(&vm->running, true, __ATOMIC_SEQ_CST);
-        __atomic_store_n(&vm->reset_requested, false, __ATOMIC_SEQ_CST);
+        /* 复位过程中来了 quit 时状态已是 QUITTING，留着它，main 不再运行 */
+        vm_run_state_move(vm, VM_RESETTING, VM_RUNNING);
         if (vm->gdb)
             gdbstub_reset_after(vm->gdb);
     }
