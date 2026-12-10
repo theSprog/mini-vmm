@@ -12,6 +12,7 @@
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
 #include "devices/irqchip.h"
+#include "devices/gsi_route.h"
 
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */
@@ -215,6 +216,7 @@ void vm_destroy(struct vmm_vm *vm)
     if (vm->irqchip && vm->irqchip->destroy)
         vm->irqchip->destroy(vm);
     vm->irqchip = NULL;
+    gsi_route_destroy(vm);
     mem_destroy(vm);
 
     if (vm->vm_fd >= 0)

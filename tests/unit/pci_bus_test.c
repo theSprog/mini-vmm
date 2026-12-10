@@ -32,6 +32,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 #include <linux/pci_regs.h>
 
 #include "vmm.h"
@@ -39,6 +40,7 @@
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
 #include "devices/irqchip.h"
+#include "devices/gsi_route.h"
 #include "devices/pci_test.h"
 #include "pci/pci.h"
 #include "harness.h"
@@ -98,6 +100,57 @@ int irqchip_signal_msi(struct vmm_vm *vm, uint64_t addr, uint32_t data,
     if (g_msi_ret != VMM_OK)
         *why = g_msi_why;
     return g_msi_ret;
+}
+
+/* GSI 路由和 irqfd 的记录：路由内容真的变了时追加 "rGSI=地址:数据"（真实
+ * 的 gsi_route_msi_set 同样只在变化时提交），挂上追加 "+GSI"，摘下追加
+ * "-GSI"。GSI 从 24 起按分配次序编号。g_irqfd_ret 模拟 KVM_IRQFD 失败 */
+static char     g_route_log[512];
+static int      g_next_gsi = 24;
+static uint64_t g_route_addr[64];
+static uint32_t g_route_data[64];
+static int      g_irqfd_ret = VMM_OK;
+
+static void route_log(const char *fmt, int gsi, uint64_t addr, uint32_t data)
+{
+    size_t n = strlen(g_route_log);
+
+    if (n)
+        n += (size_t)snprintf(g_route_log + n, sizeof(g_route_log) - n, " ");
+    snprintf(g_route_log + n, sizeof(g_route_log) - n, fmt, gsi,
+             (unsigned long long)addr, data);
+}
+
+int gsi_route_msi_alloc(struct vmm_vm *vm)
+{
+    int gsi = g_next_gsi++;
+
+    (void)vm;
+    g_route_addr[gsi - 24] = 0;
+    g_route_data[gsi - 24] = 0;
+    return gsi;
+}
+
+int gsi_route_msi_set(struct vmm_vm *vm, int gsi, uint64_t addr, uint32_t data)
+{
+    (void)vm;
+    if (g_route_addr[gsi - 24] != addr || g_route_data[gsi - 24] != data) {
+        g_route_addr[gsi - 24] = addr;
+        g_route_data[gsi - 24] = data;
+        route_log("r%d=%llx:%x", gsi, addr, data);
+    }
+    return VMM_OK;
+}
+
+int gsi_route_irqfd(struct vmm_vm *vm, int gsi, int fd, bool assign)
+{
+    (void)vm;
+    if (fd < 0)
+        route_log("bad-fd%d", gsi, 0, 0);
+    if (assign && g_irqfd_ret != VMM_OK)
+        return g_irqfd_ret;
+    route_log(assign ? "+%d" : "-%d", gsi, 0, 0);
+    return VMM_OK;
 }
 
 /* guest RAM 只要能区分“读写发生了”和“被拦下了”：[0, sizeof(g_ram)) */
@@ -900,10 +953,19 @@ static struct pci_device g_mx;
 
 /* 一个带 MSI、MSI-X（4 项，放在 BAR2）和 INTA 的设备，slot 2（INTA -> GSI 18）。
  * BAR0 是一个普通的 MMIO BAR，证明核心只拿走声明的那一个。 */
-static void setup_msix(void)
+/* irqfd 为真时设备声明 msix_irqfd，并假装 VM 有内核 irqchip（vm->gsi 非空） */
+static void setup_msix_dev(bool irqfd)
 {
+    static struct gsi_router fake_router;   /* 只当“有 irqchip”的标记，桩不读它 */
+
     setup();
     memset(&g_mx, 0, sizeof(g_mx));
+    if (irqfd)
+        g_vm.gsi = &fake_router;
+    g_mx.msix_irqfd   = irqfd;
+    g_route_log[0] = 0;
+    g_next_gsi = 24;
+    g_irqfd_ret = VMM_OK;
     g_mx.name         = "mx";
     g_mx.intx_pin     = 1;
     g_mx.msi          = true;
@@ -917,6 +979,11 @@ static void setup_msix(void)
     g_msi_ret = VMM_OK;
     g_drop_logs = 0;
     g_last_log[0] = 0;
+}
+
+static void setup_msix(void)
+{
+    setup_msix_dev(false);
 }
 
 static uint64_t mx_bar(void)
@@ -1233,6 +1300,151 @@ static void case_msix_intx(void)
     CHECK_U64(pba(), 0, "and pending bits");
 }
 
+/* ---- MSI-X 经 irqfd ----
+ *
+ * 判据来自 include/pci/pci.h 文件头的规则：一项“该挂上”是 MSI-X 打开、
+ * 这一项没被屏蔽、消息合法；挂上之前路由先改成这一项此刻的地址和数据；
+ * 屏蔽期间一定摘下。投递是否真的走了 irqfd，看两处：KVM_SIGNAL_MSI 的记录
+ * 里没有这条消息，这一项的 eventfd 计数器多了 1。 */
+
+#define ROUTE_LOG(want, msg)  CHECK(!strcmp(g_route_log, (want)), \
+                                    "%s: route/irqfd log \"%s\", want \"%s\"", \
+                                    (msg), g_route_log, (want))
+
+/* 读空第 n 项的 eventfd，返回写入的次数；还没建 eventfd 时返回 0 */
+static uint64_t irqfd_count(unsigned n)
+{
+    uint64_t v = 0;
+
+    if (g_mx.msix_irqfds[n].fd < 0 ||
+        read(g_mx.msix_irqfds[n].fd, &v, sizeof(v)) != sizeof(v))
+        return 0;
+    return v;
+}
+
+static void case_msix_irqfd_mask(void)
+{
+    T_CASE("MSI-X 经 irqfd：解除屏蔽时设路由再挂上，屏蔽时摘下，pending 补发走 irqfd");
+    setup_msix_dev(true);
+    msix_program();
+    ROUTE_LOG("", "every entry still masked: no GSI, no irqfd");
+    CHECK_U64(g_mx.msix_irqfds[1].fd, (uint64_t)-1, "eventfd not created before first use");
+
+    unmask(1);
+    ROUTE_LOG("r24=fee01004:41 +24", "unmask: route = entry 1's message, then attach");
+    pci_msix_notify(&g_mx, 1);
+    MSI_LOG("", "not sent through KVM_SIGNAL_MSI");
+    CHECK_U64(irqfd_count(1), 1, "one write to entry 1's eventfd");
+    CHECK_U64(g_mx.msi_sent, 1, "counted as sent");
+    CHECK_U64(g_mx.msi_irqfd_sent, 1, "and as sent through irqfd");
+
+    g_route_log[0] = 0;
+    mask(1);
+    ROUTE_LOG("-24", "mask detaches");
+    pci_msix_notify(&g_mx, 1);
+    CHECK_U64(irqfd_count(1), 0, "masked: eventfd not written");
+    CHECK_U64(pba(), 1u << 1, "pending bit set instead");
+    unmask(1);
+    ROUTE_LOG("-24 +24", "unmask with an unchanged message re-attaches without a route commit");
+    CHECK_U64(irqfd_count(1), 1, "the pending message goes out through irqfd");
+    CHECK_U64(pba(), 0, "pending cleared");
+    MSI_LOG("", "still nothing through KVM_SIGNAL_MSI");
+
+    unmask(3);
+    ROUTE_LOG("-24 +24 r25=fee0100c:43 +25", "each entry gets its own GSI on first use");
+}
+
+static void case_msix_irqfd_reroute(void)
+{
+    T_CASE("MSI-X 经 irqfd：改地址数据时路由跟着改（Linux 改 affinity 的 mask-写-unmask）");
+    setup_msix_dev(true);
+    msix_program();
+    unmask(0);
+    g_route_log[0] = 0;
+
+    /* Linux __pci_write_msi_msg：没屏蔽的项先屏蔽，写新消息，再解除屏蔽 */
+    mask(0);
+    tbl_w(0, PCI_MSIX_ENTRY_LOWER_ADDR, 0xFEE02000u);
+    tbl_w(0, PCI_MSIX_ENTRY_DATA, 0x51);
+    unmask(0);
+    ROUTE_LOG("-24 r24=fee02000:51 +24", "masked writes change nothing, unmask commits the new route");
+
+    g_route_log[0] = 0;
+    tbl_w(0, PCI_MSIX_ENTRY_DATA, 0x52);
+    ROUTE_LOG("r24=fee02000:52", "write while unmasked: route follows at once, irqfd stays");
+
+    g_route_log[0] = 0;
+    tbl_w(0, PCI_MSIX_ENTRY_LOWER_ADDR, 0x12345000u);
+    ROUTE_LOG("-24", "an address outside the interrupt window detaches");
+    pci_msix_notify(&g_mx, 0);
+    CHECK_U64(irqfd_count(0), 0, "invalid message: eventfd not written");
+    CHECK(strstr(g_last_log, "outside the interrupt window") != NULL,
+          "the drop is logged by the KVM_SIGNAL_MSI path: %s", g_last_log);
+    tbl_w(0, PCI_MSIX_ENTRY_LOWER_ADDR, 0xFEE02000u);
+    ROUTE_LOG("-24 +24", "a valid message re-attaches; the route never held the bad address");
+}
+
+static void case_msix_irqfd_control(void)
+{
+    T_CASE("MSI-X 经 irqfd：Function Mask、Enable、Bus Master、复位");
+    setup_msix_dev(true);
+    msix_program();
+    unmask(0);
+    unmask(2);
+    g_route_log[0] = 0;
+
+    mx_ctrl(PCI_MSIX_FLAGS_ENABLE | PCI_MSIX_FLAGS_MASKALL);
+    ROUTE_LOG("-24 -25", "function mask detaches every entry");
+    mx_ctrl(PCI_MSIX_FLAGS_ENABLE);
+    ROUTE_LOG("-24 -25 +24 +25", "clearing it re-attaches the unmasked ones");
+
+    g_route_log[0] = 0;
+    mx_ctrl(0);
+    ROUTE_LOG("-24 -25", "disabling MSI-X detaches");
+    mx_ctrl(PCI_MSIX_FLAGS_ENABLE);
+    ROUTE_LOG("-24 -25 +24 +25", "enabling re-attaches");
+
+    cfg_w(MX_SLOT, PCI_COMMAND, 2, PCI_COMMAND_MEMORY);
+    pci_msix_notify(&g_mx, 0);
+    CHECK_U64(irqfd_count(0), 0, "bus master off: eventfd not written");
+    CHECK(strstr(g_last_log, "bus master disabled") != NULL, "drop logged: %s", g_last_log);
+    cfg_w(MX_SLOT, PCI_COMMAND, 2, PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+
+    g_route_log[0] = 0;
+    pci_bus_reset(&g_bus);
+    ROUTE_LOG("-24 -25", "reset detaches every attached entry");
+}
+
+static void case_msix_irqfd_fallback(void)
+{
+    T_CASE("MSI-X 经 irqfd：挂不上或没有内核 irqchip 时回到 KVM_SIGNAL_MSI");
+    setup_msix_dev(true);
+    msix_program();
+    g_irqfd_ret = VMM_ERR_SYS;
+    unmask(1);
+    CHECK(!g_mx.msix_irqfds[1].attached, "KVM_IRQFD failed: entry not attached");
+    pci_msix_notify(&g_mx, 1);
+    MSI_LOG("fee01004:41", "the message still goes out, through KVM_SIGNAL_MSI");
+    CHECK_U64(irqfd_count(1), 0, "eventfd not written");
+
+    setup();                        /* 新的 VM，没有 irqchip：vm->gsi 为空 */
+    memset(&g_mx, 0, sizeof(g_mx));
+    g_mx.name = "mx";
+    g_mx.msix_vectors = MX_N;
+    g_mx.msix_bar = MX_BAR;
+    g_mx.msix_irqfd = true;
+    CHECK_U64(pci_register_device(&g_bus, &g_mx), VMM_OK, "register without an irqchip");
+    CHECK(!g_mx.msix_irqfd, "no in-kernel irqchip: irqfd turned off at registration");
+    CHECK(strstr(g_last_log, "KVM_SIGNAL_MSI") != NULL, "and logged: %s", g_last_log);
+    g_msi_log[0] = 0;
+    g_route_log[0] = 0;
+    msix_program();
+    unmask(1);
+    pci_msix_notify(&g_mx, 1);
+    ROUTE_LOG("", "no GSI, no irqfd");
+    MSI_LOG("fee01004:41", "sent through KVM_SIGNAL_MSI");
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -1266,5 +1478,9 @@ int main(int argc, char **argv)
     case_msix_send();
     case_msix_mask();
     case_msix_intx();
+    case_msix_irqfd_mask();
+    case_msix_irqfd_reroute();
+    case_msix_irqfd_control();
+    case_msix_irqfd_fallback();
     return T_SUMMARY();
 }

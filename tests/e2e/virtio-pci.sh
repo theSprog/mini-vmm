@@ -125,12 +125,14 @@ end_case
 }
 
 # 各用例的判断在 payload 里，这里核对每个用例都跑了，再核对 VMM 的诊断：
-# payload 看不见它们
+# payload 看不见它们。通知走 MMIO exit（ioeventfd=off）：ioeventfd 打开时
+# KVM 直接写 eventfd，VMM 看不到这次写，“DRIVER_OK 之前通知”这类诊断只有
+# 慢路径能给出
 bad_driver_tests() {
 head1 "犯错的驱动"
 
 run_case "每种错误之后设备都恢复可用" \
-    timeout 120 "$VMM" --mode linux --device virtio-rng-pci --initrd "$WORK/initrd" \
+    timeout 120 "$VMM" --mode linux --device virtio-rng-pci,ioeventfd=off --initrd "$WORK/initrd" \
     "$ROOT/build/virtio_bad_driver.elf"
 expect_rc 0
 expect_has "bad_driver: 24 cases, 0 failed"

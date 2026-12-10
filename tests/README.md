@@ -26,13 +26,14 @@ tests/
 ├── guest_shell.py  启动 VMM，等 guest shell 提示符逐条送命令（e2e 用）
 ├── net_peer.py     host 侧 TCP 对端：HTTP 提供随机数据、接收一次上传并算哈希，listen 好之后才报 ready
 ├── mutate.py       源码层 mutant 的运行器：在源码副本里替换一段文字，重新构建单元测试，看它红没红
-├── mutants/        源码层 mutant 清单，一个里程碑一个文件（pci-msi.py、gdbstub.py、system-reset.py、monitor.py、split-irqchip.py、acpi-events.py、pvpanic.py、smp.py、edu-dev.py、pci-msix.py、virtqueue.py、virtio-pci.py、virtio-blk.py、virtio-net.py）
+├── mutants/        源码层 mutant 清单，一个里程碑一个文件（pci-msi.py、gdbstub.py、system-reset.py、monitor.py、split-irqchip.py、acpi-events.py、pvpanic.py、smp.py、edu-dev.py、pci-msix.py、virtqueue.py、virtio-pci.py、virtio-blk.py、virtio-net.py、ioeventfd-irqfd.py）
 ├── gdb_session.py  gdbstub e2e 的协调者：起 VMM 和 gdb，从 host 侧探测 vCPU 线程停在哪，gdb 退出后经串口关机
 ├── gdb_checks.py   gdbstub e2e 里由 gdb -x 执行的检查脚本，每项打一行 GDBCHECK ok/FAIL
 ├── edu_guest.sh    edu-dev 和 pci-msix 共用：把 edu 驱动源码写进 Arch 镜像副本、带 --device edu 启动，缺镜像、linux-headers 或 debugfs 时 SKIP
 ├── vmm_irqchip.sh  IRQCHIP=on|split 时代替 build/vmm 被调用：给 --mode linux 的启动补上 --kernel-irqchip，命令行里已经写了就不动
 ├── monitor_client.py  monitor e2e 的客户端：连 socket 发命令、按协议切出回复，@ 开头的步骤做核对（线程号对 /proc、rip 在内核代码段、exit 计数增长、连接数上限），打 CHECK ok/FAIL
-├── blk_fio.py      磁盘控制器的 fio 对比（手动运行，不是测试）：同一数据盘、同一 fio 负载，前后各取一次 monitor 的 exit 统计，打印每次 I/O 的 exit、中断和吞吐，用法见 --help
+├── blk_fio.py      磁盘控制器的 fio 对比（手动运行，不是测试）：同一数据盘、同一 fio 负载，前后各取一次 monitor 的 exit 统计，打印每次 I/O 的 exit、中断和吞吐，用法见 --help；--dev-props 给被测设备加属性，重复几次就在一次运行里对比几组
+├── net_iperf.py    网卡的 iperf3 对比（手动运行，不是测试）：在 unshare -rn 里建 TAP 和 iperf3 服务端，每个负载前后各取一次 exit 统计，打印每 MiB 或每个报文的 exit、中断和吞吐，--dev-props 的用法同 blk_fio.py
 ├── TEST_DESIGN.md  验证设计与批准记录
 ├── offline/        不需要 /dev/kvm，可以在任何 Linux 上跑
 │   ├── unit.sh         跑 Makefile 的 UNIT_BINS 列出的单元测试（make print-unit-bins），外加回归输入重放
@@ -44,7 +45,7 @@ tests/
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
 ├── e2e/            需要 /dev/kvm，多数还需要 guest 内核；一个里程碑一个 suite，以里程碑 ID 命名
-│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  arch-distro.sh
+│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  ioeventfd-irqfd.sh  arch-distro.sh
 ├── unit/           C 单元测试源码
 │   ├── harness.h           最小断言框架
 │   ├── mutants.h           negative control 的接口定义
@@ -54,7 +55,8 @@ tests/
 │   ├── io_bus_mutants.c    故意写错的 dispatch，共 8 份
 │   ├── boot_tables_test.c  MP/ACPI/boot_params 字段检查，MP table 与 _PRT 的 PCI 中断路由一致
 │   ├── aml_test.c          AML 编码：PkgLength 各长度的切换点、整数前缀、EisaId
-│   ├── pci_bus_test.c      配置空间 conf1 访问、BAR 探测与路由、COMMAND decode、INTx 线电平、Bus Master 与 DMA、MSI capability 与 INTx 互斥、非法 MSI 的诊断；MSI-X capability 与 table/PBA 的读写属性和访问宽度、单项屏蔽与 Function Mask 下的 pending 与补发、补发用最新表项、8 字节写先低后高、MSI-X 打开后 INTx 不拉、复位
+│   ├── pci_bus_test.c      配置空间 conf1 访问、BAR 探测与路由、COMMAND decode、INTx 线电平、Bus Master 与 DMA、MSI capability 与 INTx 互斥、非法 MSI 的诊断；MSI-X capability 与 table/PBA 的读写属性和访问宽度、单项屏蔽与 Function Mask 下的 pending 与补发、补发用最新表项、8 字节写先低后高、MSI-X 打开后 INTx 不拉、复位；irqfd 在解除屏蔽时设路由再挂上、屏蔽和关 Enable 时摘下、改地址数据时路由跟着改、挂不上时退回 KVM_SIGNAL_MSI
+│   ├── gsi_route_test.c    KVM GSI 路由表（ioctl 是桩）：每次提交都带上基础段和 MSI 段的整张表、消息没变不提交、提交失败时表退回 KVM 手上的那张、MSI 段的分配与上限、KVM_IRQFD 的挂摘
 │   ├── opts_test.c         --device/--netdev/--drive 参数值的 QEMU 风格解析与报错、布尔值和 id 规则
 │   ├── netdev_test.c       --netdev 解析与引用规则；在自建的 user + net namespace 里经真实 TAP 收发帧、RX 流控
 │   ├── ahci_test.c         AHCI 控制器：HBA/端口复位、COMRESET 与签名、PxIS 到 IS 再到 INTx 的三级中断、MSI 模式下何时发消息、命令出错停端口与恢复、寄存器位与访问宽度；IDENTIFY 数据、DMA 读写与 PRDT 的逐段检查、FLUSH 与写缓存、SET FEATURES；NCQ 的接收与 SDB 完成、出错后经日志 10h 恢复，READ/WRITE LOG EXT
@@ -71,7 +73,7 @@ tests/
 │   ├── acpi_pm_test.c      ACPI PM1 寄存器（ACPI 6.5 4.8.3）：上电值、PWRBTN_STS 只由硬件置位且写 1 清、SCI = STS & EN 只在电平变化时通知、先按后使能也拉起 SCI、未实现位读 0、GBL_EN 能写进去且不发 SCI、高低字节单独访问、PM1_CNT 的 SCI_EN 恒 1 和只写位、三种写法的 S5 请求、复位落下 SCI
 │   ├── kvm_stats_test.c    KVM_GET_STATS_FD 文件解析：乱序布局、不对齐、损坏文件
 │   ├── virtqueue_test.c    split virtqueue 设备侧（合成的 guest 内存扮演驱动）：chain 展开成先读后写的段、indirect table、used 条目与发布时机、idx 越过 65535 回绕、EVENT_IDX 与 flags 两套通知抑制、关通知期间到达的 buffer 由复查拿到；每类违规让队列 broken、只留一条带 queue/desc/flags/len/GPA 的诊断
-│   ├── virtio_pci_test.c   virtio 设备层、PCI transport 和熵设备（真实的 pci.c 与 io_bus.c，事件循环由用例手动驱动）：五个 capability 的布局、每队列的 MSI-X 向量与 NO_VECTOR、ISR 与 INTx 电平、通知抑制、复位撤销中断和 pending、kick 与复位的确定次序、配置访问窗口没有目标时无副作用、一批处理不完时自己续上、io_lock 的让出
+│   ├── virtio_pci_test.c   virtio 设备层、PCI transport 和熵设备（真实的 pci.c 与 io_bus.c，事件循环由用例手动驱动）：五个 capability 的布局、每队列的 MSI-X 向量与 NO_VECTOR、ISR 与 INTx 电平、通知抑制、复位撤销中断和 pending、kick 与复位的确定次序、配置访问窗口没有目标时无副作用、一批处理不完时自己续上、io_lock 的让出、ioeventfd 每队列一个 2 字节注册并跟着 BAR0 的 decode 和基址走
 │   └── virtio_blk_test.c   virtio 磁盘（真实的 virtio.c、virtqueue.c、blockdev.c，transport 是桩，fdatasync 和 fallocate 是替身）：feature 与配置空间布局，请求头、数据、状态字节的任意切分，非法请求的状态字节和数据清零，FLUSH 协商与否的落盘时机，只读盘，discard 和 write zeroes 的检查与执行，分批与通知，多队列
 └── fuzz/           libFuzzer target
     ├── fuzz_common.h   两个加载器 target 的公共桩：guest RAM、memfd 输入
@@ -115,6 +117,7 @@ tests/
 | `virtio-pci` | 是 | 部分（Linux 用例用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；裸 payload 用例不需要） | `/dev/hwrng` 由 `virtio_rng.0` 提供，读 64 KiB 出现全部 256 种字节值，中断在涨；`/proc/interrupts` 有 config 和 input 两行 PCI-MSIX，`pci=nomsi` 时是 IO-APIC；解绑后 status 复位，重新绑定照常；`bad_driver` 的每个用例打印 ok，诊断逐条核对 queue、desc、flags、len、GPA；guest 侧 fuzz 在 ASan/UBSan 构建的 VMM（`build/vmm-asan`，由 suite 自己构建）上跑 `VIRTIO_FUZZ_TIME` 秒（默认 30）没有报告，`VIRTIO_FUZZ_SEED` 指定种子 |
 | `virtio-blk` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；host 要有 `mke2fs`、`debugfs`、`e2fsck`） | `--smp 4` 有 4 个硬件队列，各有自己的 PCI-MSIX 向量，在某个 CPU 上直读时它的队列向量涨够次数；只读盘整盘直读与 host 镜像一致，guest mkfs 写入的文件由 host `debugfs` 取出核对、`e2fsck -fn` 无错；`fstrim` 之后镜像在 host 上的占用变小且没有丢掉在用的数据；`blkzero`（`tools/guest/`）清零的两段读出全 0，zero 保留分配、punch 释放；host 截短镜像后读返回 I/O error、设备继续可用；`root=/dev/vda` 启动；`reboot -f` 后重新探测、读回写过的数据；`pci=nomsi` 时走 INTx |
 | `virtio-net` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；需要非特权 user namespace，host 要有 `ip`、`tc`） | 每次启动都在 `unshare -rn` 里建 TAP 和对端 `tests/net_peer.py`。驱动协商到设备提供的全部 feature，MAC 来自 `mac=`；双向 ping；TCP 两个方向哈希一致，netdev 的 rx、tx GSO 帧数都大于 0，两端 TCP 校验和错误为 0；发往别人 MAC 的帧被设备丢掉、`promisc on` 之后全部收到；运行中改 MAC 后按新 MAC 的 ping 有应答；guest 网卡 down 时洪泛让后端因环满暂停，up 之后除 host 内核丢的包外一个不少；`ethfeat`（`tools/guest/`）关掉 rx-gro-hw 后整次启动 rx GSO 帧数为 0；`--kernel-irqchip split` 下 `reboot -f` 之后 MAC 恢复、收发照常 |
+| `ioeventfd-irqfd` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP） | `ioeventfd=`、`irqfd=` 只认 on 和 off。两种 irqchip 模式下各启动两次，一次两条快路都开、一次都关，guest 都是 `--smp 2`、一块 virtio-blk 加一个 virtio-rng：virtio-blk 写 1 MiB 再直读回来内容一致，再直读 500 次；virtio-rng 的 input 向量改到 CPU1 后读 200 次。快路打开时 VMM 报两个设备的通知走 ioeventfd、MSI-X 走 irqfd，exit-stats 里 virtio-blk 的 bar0 写 exit 少于 guest 数到的完成中断的十分之一，`info pci` 里每个设备发出的消息全部经 irqfd，`info irqchip` 有 4 条 MSI 路由，改目标 CPU 后路由表多提交了至少一次，rng 中断几乎全部落在 CPU1；快路关掉时 bar0 写 exit 不少于完成中断，消息全部走 KVM_SIGNAL_MSI，没有 MSI 路由，改目标 CPU 不提交路由表，中断照样落到 CPU1 |
 | `arch-distro` | 是 | 否，用 `tools/build_arch_image.sh` 生成的 Arch 镜像 | 官方 linux 包的内核和 initramfs 直启，systemd 自己报告 `running`、`systemctl --failed` 为空，dmesg 没有超时、err/warn 只有已查明与 VMM 无关的几条；e1000 经 DHCP 上网，pacman 从本地仓库装包并校验签名；`systemctl reboot` 后 boot_id 变了、再次 `running`、systemd-fsck 报 clean；`systemctl poweroff` 经 ACPI S5 退出，host 上 `e2fsck -fn` 无错；两次关机各在 30 秒内完成 |
 
 `linux-boot` / `smp` / `legacy-devices` / `guest-memory` / `event-loop` / `exit-stats` / `pci-bus` / `emu-net` / `emu-blk` / `pci-msi` / `gdbstub` / `system-reset` / `monitor` / `split-irqchip` / `acpi-events` / `pvpanic` 需要 guest 内核。没设 `VMLINUX=`、`BZIMAGE=` 时用 `tools/build_guest_kernel.sh` 构建在 `guest-kernel/` 里的 vmlinux 和 bzImage，那里也没有时相关用例 SKIP。Linux 模式必须带 `--initrd`，各 suite 经 `lib.sh` 的 `initrd_ready` 使用 `build/initramfs.cpio.gz`：它不存在，或者比 `tools/build_initramfs.sh`、`tools/guest/*.c` 里任何一个旧时，先调 `tools/build_initramfs.sh` 重新生成；打包失败（例如没有静态 busybox）时相关用例 SKIP。

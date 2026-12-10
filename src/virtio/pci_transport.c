@@ -5,6 +5,8 @@
 #include <linux/virtio_pci.h>
 
 #include "vmm.h"
+#include "kvm_wrappers.h"
+#include "opts.h"
 #include "virtio/pci_transport.h"
 
 /* Red Hat 的 vendor ID，spec 规定所有 virtio PCI 设备都用它；modern 设备的
@@ -444,8 +446,70 @@ static void caps_setup(struct virtio_pci *vp)
 }
 
 /* ------------------------------------------------------------------ */
+/* ioeventfd                                                           */
+/* ------------------------------------------------------------------ */
+
+/* 通知是 16 位写（spec 4.1.4.4 节，没有 VIRTIO_F_NOTIFICATION_DATA） */
+#define NOTIFY_WRITE_LEN 2
+
+static uint64_t notify_gpa(uint64_t bar_base, unsigned qi)
+{
+    return bar_base + VIRTIO_PCI_NOTIFY_OFF + (uint64_t)qi * VIRTIO_PCI_NOTIFY_MULT;
+}
+
+static void ioeventfd_unregister(struct virtio_pci *vp)
+{
+    int vm_fd = vp->pci.bus->vm->vm_fd;
+    unsigned qi;
+
+    for (qi = 0; qi < vp->vd->nr_queues; qi++)
+        if (vp->ioeventfd_queues & (1ull << qi))
+            kvm_ioeventfd(vm_fd, notify_gpa(vp->ioeventfd_base, qi), NOTIFY_WRITE_LEN,
+                          vp->vd->queues[qi].kick_fd, 0);
+    vp->ioeventfd_queues = 0;
+}
+
+/* 注册失败的队列留在 MMIO exit 路径上，通知照样送达 */
+static void ioeventfd_register(struct virtio_pci *vp, uint64_t base)
+{
+    int vm_fd = vp->pci.bus->vm->vm_fd;
+    unsigned qi;
+
+    vp->ioeventfd_base = base;
+    for (qi = 0; qi < vp->vd->nr_queues; qi++)
+        if (kvm_ioeventfd(vm_fd, notify_gpa(base, qi), NOTIFY_WRITE_LEN,
+                          vp->vd->queues[qi].kick_fd, 1) == VMM_OK)
+            vp->ioeventfd_queues |= 1ull << qi;
+    vmm_dbg("%s: queue notifications 0x%llx-0x%llx via ioeventfd (queue mask 0x%llx)",
+            vp->vd->name, (unsigned long long)notify_gpa(base, 0),
+            (unsigned long long)notify_gpa(base, vp->vd->nr_queues) - 1,
+            (unsigned long long)vp->ioeventfd_queues);
+}
+
+/* BAR0 的 moved 回调：注册跟着 decode 和基址走 */
+static void bar_moved(void *opaque)
+{
+    struct virtio_pci *vp = opaque;
+    const struct pci_bar *b = &vp->pci.bars[VIRTIO_PCI_BAR];
+
+    if (!vp->ioeventfd)
+        return;
+    ioeventfd_unregister(vp);
+    if (b->mapped)
+        ioeventfd_register(vp, b->base);
+}
+
+/* ------------------------------------------------------------------ */
 /* 挂载                                                                */
 /* ------------------------------------------------------------------ */
+
+int virtio_pci_get_opts(struct virtio_pci *vp, const struct opts *o)
+{
+    if (opts_get_bool(o, "ioeventfd", true, &vp->ioeventfd) != VMM_OK ||
+        opts_get_bool(o, "irqfd", true, &vp->irqfd) != VMM_OK)
+        return VMM_ERR_INVAL;
+    return VMM_OK;
+}
 
 void virtio_pci_reset(struct virtio_pci *vp)
 {
@@ -476,15 +540,22 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     /* 每个队列一个，再加一个给配置变更 */
     d->msix_vectors     = (uint16_t)(vd->nr_queues + 1);
     d->msix_bar         = VIRTIO_PCI_MSIX_BAR;
+    d->msix_irqfd       = vp->irqfd;
     d->bars[VIRTIO_PCI_BAR].type   = PCI_BAR_MEM32;
     d->bars[VIRTIO_PCI_BAR].size   = VIRTIO_PCI_BAR_SIZE;
     d->bars[VIRTIO_PCI_BAR].opaque = vp;
     d->bars[VIRTIO_PCI_BAR].read   = bar_read;
     d->bars[VIRTIO_PCI_BAR].write  = bar_write;
+    d->bars[VIRTIO_PCI_BAR].moved  = bar_moved;
     caps_setup(vp);
 
+    /* kick eventfd 在这里创建，注册设备时 BAR0 打开 decode 就要把它们交给
+     * ioeventfd，所以 virtio_init 在前 */
     r = virtio_init(vd, ctx->vm, ctx->loop);
     if (r != VMM_OK)
         return r;
+    vmm_info("%s: queue notifications via %s, MSI-X via %s", vd->name,
+             vp->ioeventfd ? "ioeventfd" : "MMIO exits",
+             vp->irqfd ? "irqfd" : "KVM_SIGNAL_MSI");
     return pci_register_device(ctx->pci, d);
 }

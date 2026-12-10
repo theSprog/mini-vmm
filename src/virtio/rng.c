@@ -98,10 +98,13 @@ static int rng_pci_create(const struct opts *o, void **dev)
 {
     struct virtio_rng_pci *d;
 
-    (void)o;
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
+    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+        free(d);
+        return VMM_ERR_INVAL;
+    }
     virtio_rng_init(&d->rng, "virtio-rng-pci");
     *dev = d;
     return VMM_OK;
@@ -122,11 +125,11 @@ static void rng_pci_reset(void *dev)
     virtio_pci_reset(&d->vp);
 }
 
-static const char *const rng_pci_props[] = { "driver", NULL };
+static const char *const rng_pci_props[] = { "driver", VIRTIO_PCI_PROPS, NULL };
 
 const struct vmm_device_type virtio_rng_pci_device_type = {
     .name   = "virtio-rng-pci",
-    .desc   = "virtio entropy device (modern virtio-pci), fed by the host's getrandom",
+    .desc   = "virtio entropy device (modern virtio-pci), fed by the host's getrandom, ioeventfd=/irqfd= default on",
     .props  = rng_pci_props,
     .create = rng_pci_create,
     .attach = rng_pci_attach,

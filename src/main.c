@@ -73,13 +73,16 @@ static int open_exit_stats(const struct vmm_config *cfg, FILE **out)
 
 /* 已经 monitor_init 过的 monitor：登记命令，开始监听。socket 和完成通知
  * eventfd 要在 evl_start 之前注册（处理器表只在单线程阶段由主线程写） */
-static int monitor_setup(struct monitor *mon, struct vmm_vm *vm,
+static int monitor_setup(struct monitor *mon, struct machine *m,
                          const char *path, struct event_loop *loop)
 {
-    int r = monitor_cmds_register(mon, vm);
+    int r = monitor_cmds_register(mon, m->vm);
 
     if (r == VMM_OK)
         r = power_monitor_register(mon);
+    /* PCI 总线只在 PC 平台初始化 */
+    if (r == VMM_OK && m->pci.vm)
+        r = pci_monitor_register(mon, &m->pci);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;
@@ -164,7 +167,7 @@ int main(int argc, char **argv)
         r = monitor_init(&mon);
         mon_inited = r == VMM_OK;
         if (r == VMM_OK)
-            r = monitor_setup(&mon, &vm, cfg.monitor_path, &loop);
+            r = monitor_setup(&mon, &machine, cfg.monitor_path, &loop);
     }
     if (r != VMM_OK)
         goto out;

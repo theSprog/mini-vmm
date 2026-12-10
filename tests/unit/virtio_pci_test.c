@@ -80,6 +80,37 @@ int irqchip_signal_msi(struct vmm_vm *vm, uint64_t addr, uint32_t data, const ch
     return VMM_OK;
 }
 
+/* 这里的 VM 没有内核 irqchip（vm->gsi 为空），PCI 核心不会走到 irqfd；
+ * irqfd 本身由 pci_bus_test 覆盖 */
+int gsi_route_msi_alloc(struct vmm_vm *vm) { (void)vm; abort(); }
+int gsi_route_msi_set(struct vmm_vm *vm, int gsi, uint64_t addr, uint32_t data)
+{
+    (void)vm; (void)gsi; (void)addr; (void)data;
+    abort();
+}
+int gsi_route_irqfd(struct vmm_vm *vm, int gsi, int fd, bool assign)
+{
+    (void)vm; (void)gsi; (void)fd; (void)assign;
+    abort();
+}
+
+/* KVM_IOEVENTFD 的记录："+地址/长度/fd" 和 "-地址/长度/fd"。g_ioeventfd_fail
+ * 是让注册失败的地址 */
+static char     g_ioev_log[512];
+static uint64_t g_ioeventfd_fail;
+
+int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
+{
+    size_t n = strlen(g_ioev_log);
+
+    (void)vm_fd;
+    if (assign && addr == g_ioeventfd_fail)
+        return VMM_ERR_SYS;
+    snprintf(g_ioev_log + n, sizeof(g_ioev_log) - n, "%s%c%llx/%u/%d", n ? " " : "",
+             assign ? '+' : '-', (unsigned long long)addr, len, fd);
+    return VMM_OK;
+}
+
 #define RAM_SIZE 0x80000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 
@@ -328,6 +359,7 @@ static void fresh(int slot)
 static void world_init(void)
 {
     struct vmm_attach_ctx ctx = { .vm = &g_vm, .pci = &g_bus };
+    struct opts o;
     int s;
 
     g_vm.kvm_fd = g_vm.vm_fd = -1;
@@ -344,9 +376,14 @@ static void world_init(void)
     g_toy.queue_size = 64;
     g_toy.config = toy_config;
     g_toy.config_len = sizeof(toy_config);
+    /* 没有 KVM，注册只进记录；MMIO 上的通知照样从 io_bus 进来 */
+    g_vp.ioeventfd = true;
     CHECK_U64(virtio_pci_attach(&g_vp, &g_toy, &ctx), VMM_OK, "attach toy");
 
-    CHECK_U64(virtio_rng_pci_device_type.create(NULL, &g_rng.dev), VMM_OK, "create rng");
+    CHECK_U64(opts_parse(&o, "--device", "virtio-rng-pci,ioeventfd=off", "driver"), VMM_OK,
+              "parse rng options");
+    CHECK_U64(virtio_rng_pci_device_type.create(&o, &g_rng.dev), VMM_OK, "create rng");
+    opts_free(&o);
     CHECK_U64(virtio_rng_pci_device_type.attach(&g_rng, &ctx), VMM_OK, "attach rng");
     for (s = TOY_SLOT; s <= RNG_SLOT; s++) {
         g_slot = s;
@@ -418,6 +455,74 @@ static void case_features(void)
     CHECK_U64(r(STATUS, 1), 3, "NEEDS_RESET and reserved bits belong to the device");
     w(STATUS, 1, 0);
     CHECK_U64(r(STATUS, 1), 0, "writing 0 resets");
+}
+
+#define IOEV_LOG(want, msg)  CHECK(!strcmp(g_ioev_log, (want)), \
+                                   "%s: KVM_IOEVENTFD log \"%s\", want \"%s\"", \
+                                   (msg), g_ioev_log, (want))
+
+/* 判据：spec 4.1.4.4 节，队列 i 的通知地址是 notification 结构的起点加
+ * queue_notify_off * multiplier，这里 queue_notify_off 就是 i、multiplier 4；
+ * 通知是 16 位写。注册要跟着 BAR0 的 decode 和基址走（PCI 3.0 第 6.2.2、
+ * 6.2.5 节），否则 guest 写到新地址的通知 KVM 不认，写到旧地址的反倒被吞。 */
+static void case_ioeventfd(void)
+{
+    char want[256];
+    uint64_t b0, nb;
+    int fd0 = g_toy.queues[0].kick_fd, fd1 = g_toy.queues[1].kick_fd;
+
+    T_CASE("ioeventfd: one 2-byte registration per queue, following BAR0 decode and base");
+    g_slot = TOY_SLOT;
+    b0 = bar(0);
+    snprintf(want, sizeof(want), "+%llx/2/%d +%llx/2/%d",
+             (unsigned long long)b0 + 0x3000, fd0, (unsigned long long)b0 + 0x3004, fd1);
+    IOEV_LOG(want, "registered when the device came up with decode on, fd = kick eventfd");
+
+    g_ioev_log[0] = 0;
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MASTER);
+    snprintf(want, sizeof(want), "-%llx/2/%d -%llx/2/%d",
+             (unsigned long long)b0 + 0x3000, fd0, (unsigned long long)b0 + 0x3004, fd1);
+    IOEV_LOG(want, "memory decode off: both unregistered (Linux does this while sizing BARs)");
+
+    g_ioev_log[0] = 0;
+    nb = b0 + 0x100000;
+    cfg_w(PCI_BASE_ADDRESS_0, 4, (uint32_t)nb);
+    IOEV_LOG("", "moving the BAR with decode off registers nothing");
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+    snprintf(want, sizeof(want), "+%llx/2/%d +%llx/2/%d",
+             (unsigned long long)nb + 0x3000, fd0, (unsigned long long)nb + 0x3004, fd1);
+    IOEV_LOG(want, "decode on: registered at the new base");
+
+    g_ioev_log[0] = 0;
+    g_ioeventfd_fail = b0 + 0x3000;
+    cfg_w(PCI_BASE_ADDRESS_0, 4, (uint32_t)b0);
+    g_ioeventfd_fail = 0;
+    snprintf(want, sizeof(want), "-%llx/2/%d -%llx/2/%d +%llx/2/%d",
+             (unsigned long long)nb + 0x3000, fd0, (unsigned long long)nb + 0x3004, fd1,
+             (unsigned long long)b0 + 0x3004, fd1);
+    IOEV_LOG(want, "moved with decode on: old pair removed, new ones added, queue 0's failed");
+    g_ioev_log[0] = 0;
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MASTER);
+    snprintf(want, sizeof(want), "-%llx/2/%d", (unsigned long long)b0 + 0x3004, fd1);
+    IOEV_LOG(want, "a queue whose registration failed is not unregistered later");
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+
+    {
+        struct opts o;
+        void *dev = NULL;
+
+        opts_parse(&o, "--device", "virtio-rng-pci,irqfd=maybe", "driver");
+        CHECK_U64(virtio_rng_pci_device_type.create(&o, &dev), VMM_ERR_INVAL,
+                  "irqfd=maybe is refused");
+        opts_free(&o);
+        CHECK(dev == NULL, "and no device is created");
+    }
+
+    g_ioev_log[0] = 0;
+    g_slot = RNG_SLOT;
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MASTER);
+    cfg_w(PCI_COMMAND, 2, PCI_COMMAND_MEMORY | PCI_COMMAND_MASTER);
+    IOEV_LOG("", "ioeventfd=off: no registration at all");
 }
 
 static void case_vectors(void)
@@ -707,6 +812,7 @@ int main(int argc, char **argv)
 
     T_CASE("attach");
     world_init();
+    case_ioeventfd();
     case_identity();
     case_device_config();
     case_features();

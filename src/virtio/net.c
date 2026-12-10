@@ -704,6 +704,10 @@ static int net_pci_create(const struct opts *o, void **dev)
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
+    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+        free(d);
+        return VMM_ERR_INVAL;
+    }
     memcpy(d->mac, mac, ETH_ALEN);
     *dev = d;
     return VMM_OK;
@@ -727,11 +731,13 @@ static void net_pci_reset(void *dev)
     virtio_pci_reset(&d->vp);
 }
 
-static const char *const net_pci_props[] = { "driver", "netdev", "mac", NULL };
+static const char *const net_pci_props[] = {
+    "driver", "netdev", "mac", VIRTIO_PCI_PROPS, NULL
+};
 
 const struct vmm_device_type virtio_net_pci_device_type = {
     .name   = "virtio-net-pci",
-    .desc   = "virtio NIC (modern virtio-pci), needs netdev=, optional mac=",
+    .desc   = "virtio NIC (modern virtio-pci), needs netdev=, optional mac=, ioeventfd=/irqfd= default on",
     .props  = net_pci_props,
     .create = net_pci_create,
     .attach = net_pci_attach,

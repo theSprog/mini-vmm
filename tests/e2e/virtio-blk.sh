@@ -60,7 +60,7 @@ for spec in "virtio-blk-pci" "virtio-blk-pci,drive=d0,num-queues=0" \
     expect_rc 1
     case "$spec" in
     *num-queues=*) expect_has "property 'num-queues' must be an integer in 1..32" ;;
-    *queues=2)     expect_has "unknown property 'queues' (valid: driver, drive, num-queues)" ;;
+    *queues=2)     expect_has "unknown property 'queues' (valid: driver, drive, num-queues, ioeventfd, irqfd)" ;;
     *)             expect_has "drive" ;;
     esac
     expect_not "KVM API"

@@ -35,6 +35,7 @@ SRCS := \
 	src/devices/serial8250.c \
 	src/devices/irqchip.c \
 	src/devices/split_irqchip.c \
+	src/devices/gsi_route.c \
 	src/devices/ioapic.c \
 	src/devices/i8259.c \
 	src/devices/i8254.c \
@@ -50,6 +51,7 @@ SRCS := \
 	src/devices/acpi_pm.c \
 	src/boot/aml.c \
 	src/pci/pci.c \
+	src/pci/pci_monitor.c \
 	src/devices/e1000.c \
 	src/devices/ahci.c \
 	src/devices/pci_test.c \
@@ -213,7 +215,7 @@ TEST_SUITES := all offline e2e unit negctl tables gshell milestones kbump fuzz \
                event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub \
                system-reset arch-distro monitor split-irqchip \
                acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk \
-               virtio-net
+               virtio-net ioeventfd-irqfd
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话
 # 会报 "No rule to make target 'smp'"。all 例外——它是真实目标。
@@ -245,6 +247,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/event_loop_test \
              $(BUILD)/tests/kvm_stats_test \
              $(BUILD)/tests/kvm_msr_test \
+             $(BUILD)/tests/gsi_route_test \
              $(BUILD)/tests/pci_bus_test \
              $(BUILD)/tests/opts_test \
              $(BUILD)/tests/netdev_test \
@@ -385,9 +388,13 @@ $(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
+$(BUILD)/tests/gsi_route_test: tests/unit/gsi_route_test.c src/devices/gsi_route.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
 $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/io_bus.c \
                                 src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
-                                src/virtio/pci_transport.c src/virtio/rng.c
+                                src/virtio/pci_transport.c src/virtio/rng.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

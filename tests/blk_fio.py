@@ -52,6 +52,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
   $ tests/blk_fio.py
   # one controller, one load, four fio jobs
   $ tests/blk_fio.py --devices virtio-blk-pci --rw randread --depths 32 --jobs 4
+  # virtio-blk with and without the in-kernel fast paths, in one run
+  $ tests/blk_fio.py --devices virtio-blk-pci \\
+        --dev-props ioeventfd=on,irqfd=on --dev-props ioeventfd=off,irqfd=off
   # align the columns
   $ tests/blk_fio.py | column -t -s $'\\t'
 
@@ -63,7 +66,8 @@ NOTE
     user-space exits, kvm_exits every exit, irqs the interrupts KVM injected;
     all four are per I/O. iops and MiB/s come from fio.
   * Numbers depend on the host and its load; compare rows of one run only.
-  * One boot per controller, about 1 GiB of free space in $TMPDIR.""")
+  * The device column is the controller followed by its --dev-props, if any.
+  * One boot per controller and property set, about 1 GiB of free space in $TMPDIR.""")
     p.add_argument("--devices", default="ahci,virtio-blk-pci", metavar="LIST",
                    help="controllers to compare (default: %(default)s)")
     p.add_argument("--rw", default="randread,randwrite", metavar="LIST",
@@ -76,6 +80,9 @@ NOTE
     p.add_argument("--smp", type=int, default=4, help="guest vCPUs (default: %(default)s)")
     p.add_argument("--vmm", type=Path, default=ROOT / "build" / "vmm",
                    help="VMM binary (default: build/vmm)")
+    p.add_argument("--dev-props", action="append", default=[], metavar="PROPS",
+                   help="properties appended to the controller's --device option (e.g. "
+                        "ioeventfd=off,irqfd=off); repeat to compare several sets in one run")
     p.add_argument("--keep", metavar="DIR", type=Path, help="save the guest output to DIR")
     a = p.parse_args(argv)
     for d in a.devices.split(","):
@@ -106,7 +113,8 @@ def guest_steps(a: argparse.Namespace, sock: Path) -> tuple[list[str], list[str]
     return steps, names
 
 
-def boot(a: argparse.Namespace, image: Path, dev: str, work: Path) -> tuple[str, list[str]]:
+def boot(a: argparse.Namespace, image: Path, dev: str, props: str,
+         work: Path) -> tuple[str, list[str]]:
     root, data, sock = work / "root.img", work / "data.img", work / "mon.sock"
     subprocess.run(["cp", "--sparse=always", image / "disk.img", root], check=True)
     # 每个控制器都用重新写的数据盘，写负载不会影响下一个；内容非零，host 上有真实的
@@ -120,18 +128,27 @@ def boot(a: argparse.Namespace, image: Path, dev: str, work: Path) -> tuple[str,
            "--login", "root", *steps, "--stop", "exec systemctl poweroff", "--",
            str(a.vmm), "--mode", "linux", "--smp", str(a.smp), "--mem", "2G",
            "--drive", f"id=d0,file={root}", "--device", "ahci,drive=d0",
-           "--drive", f"id=d1,file={data}", "--device", f"{dev},drive=d1",
+           "--drive", f"id=d1,file={data}", "--device", device_opt(dev, "drive=d1", props),
            "--monitor", str(sock), "--initrd", str(image / "initramfs-linux.img"),
            "--append", f"root=UUID={uuid} rw", str(image / "vmlinuz-linux")]
     r = subprocess.run(cmd, text=True, errors="replace", stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if a.keep:
         a.keep.mkdir(parents=True, exist_ok=True)
-        (a.keep / f"{dev}.out").write_text(r.stdout)
+        (a.keep / f"{label(dev, props)}.out").write_text(r.stdout)
     if r.returncode != 0:
         print("\n".join(r.stdout.splitlines()[-30:]), file=sys.stderr)
-        die(f"{dev}: the guest run failed with exit code {r.returncode}")
+        die(f"{label(dev, props)}: the guest run failed with exit code {r.returncode}")
     return r.stdout.replace("\r", ""), names
+
+
+def device_opt(dev: str, backend: str, props: str) -> str:
+    return ",".join(x for x in (dev, backend, props) if x)
+
+
+def label(dev: str, props: str) -> str:
+    """The device column: the device type and the properties under test."""
+    return f"{dev},{props}" if props else dev
 
 
 def snapshots(out: str, prefix: str) -> list[dict[str, int]]:
@@ -152,8 +169,9 @@ def snapshots(out: str, prefix: str) -> list[dict[str, int]]:
     return res
 
 
-def report(a: argparse.Namespace, dev: str, out: str, names: list[str]) -> None:
+def report(a: argparse.Namespace, dev: str, props: str, out: str, names: list[str]) -> None:
     snaps = snapshots(out, DEVICE_PREFIX[dev])
+    dev = label(dev, props)
     fio = {m[0]: m[1:] for m in re.findall(r"^FIO;([^;\n]+);(\d+);(\d+);(\d+);(\d+);(\d+)$", out, re.M)}
     if len(snaps) != 2 * len(names) or set(fio) != set(names):
         die(f"{dev}: {len(snaps)} snapshots and {len(fio)} fio results for {len(names)} measurements")
@@ -180,9 +198,10 @@ def main(argv: list[str]) -> int:
             die(f"{tool} not found on this host")
     print("device\trw\tdepth\tjobs\tdev_exits\tuser_exits\tkvm_exits\tirqs\tiops\tMiB/s", flush=True)
     for dev in a.devices.split(","):
-        with tempfile.TemporaryDirectory(prefix="blk_fio.") as work:
-            out, names = boot(a, image, dev, Path(work))
-            report(a, dev, out, names)
+        for props in a.dev_props or [""]:
+            with tempfile.TemporaryDirectory(prefix="blk_fio.") as work:
+                out, names = boot(a, image, dev, props, Path(work))
+                report(a, dev, props, out, names)
     return Exit.OK
 
 

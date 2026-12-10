@@ -7,9 +7,40 @@
 #include "vmm.h"
 #include "kvm_wrappers.h"
 #include "devices/irqchip.h"
+#include "devices/gsi_route.h"
+
+/* KVM_CREATE_IRQCHIP 装上的默认路由（arch/x86/kvm/irq.c default_routing）：
+ * GSI 0-15 同时接 IOAPIC 和 PIC 的同号引脚（8-15 在从片），16-23 只接
+ * IOAPIC。KVM_SET_GSI_ROUTING 会整表替换，所以 VMM 要提交 MSI 路由时，
+ * 这一段必须原样带上，否则 KVM_IRQ_LINE 和内核 PIT 的中断都找不到去处 */
+#define NR_DEFAULT_ROUTES (24 + 16)
+
+static void default_routes(struct kvm_irq_routing_entry *e, unsigned *nr)
+{
+    unsigned n = 0;
+    uint32_t gsi;
+
+    memset(e, 0, sizeof(*e) * NR_DEFAULT_ROUTES);
+    for (gsi = 0; gsi < 24; gsi++) {
+        e[n].gsi = gsi;
+        e[n].type = KVM_IRQ_ROUTING_IRQCHIP;
+        e[n].u.irqchip.irqchip = KVM_IRQCHIP_IOAPIC;
+        e[n++].u.irqchip.pin = gsi;
+        if (gsi >= 16)
+            continue;
+        e[n].gsi = gsi;
+        e[n].type = KVM_IRQ_ROUTING_IRQCHIP;
+        e[n].u.irqchip.irqchip = gsi < 8 ? KVM_IRQCHIP_PIC_MASTER : KVM_IRQCHIP_PIC_SLAVE;
+        e[n++].u.irqchip.pin = gsi % 8;
+    }
+    *nr = n;
+}
 
 static int kernel_create(struct vmm_vm *vm)
 {
+    struct kvm_irq_routing_entry routes[NR_DEFAULT_ROUTES];
+    unsigned nr_routes;
+    int r;
     struct kvm_pit_config pit;
     struct kvm_reinject_control reinject;
 
@@ -17,8 +48,9 @@ static int kernel_create(struct vmm_vm *vm)
         vmm_err("kernel does not support KVM_CAP_IRQCHIP");
         return VMM_ERR_UNSUPPORTED;
     }
-    if (!kvm_check_extension(vm->kvm_fd, KVM_CAP_SIGNAL_MSI)) {
-        vmm_err("kernel does not support KVM_CAP_SIGNAL_MSI");
+    if (!kvm_check_extension(vm->kvm_fd, KVM_CAP_SIGNAL_MSI) ||
+        !kvm_check_extension(vm->kvm_fd, KVM_CAP_IRQ_ROUTING)) {
+        vmm_err("kernel does not support KVM_CAP_SIGNAL_MSI/KVM_CAP_IRQ_ROUTING");
         return VMM_ERR_UNSUPPORTED;
     }
 
@@ -61,6 +93,11 @@ static int kernel_create(struct vmm_vm *vm)
         return VMM_ERR_SYS;
     }
 
+    default_routes(routes, &nr_routes);
+    r = gsi_route_create(vm, routes, nr_routes);
+    if (r != VMM_OK)
+        return r;
+
     vmm_info("in-kernel irqchip: PIC + IOAPIC + LAPIC, PIT on GSI 0 "
              "(reinject %s)", vm->cfg.pit_reinject ? "on" : "off");
     return VMM_OK;
@@ -86,6 +123,7 @@ static void kernel_report(struct vmm_vm *vm, FILE *out)
 {
     fprintf(out, "kernel irqchip: PIC + IOAPIC + PIT + LAPIC in KVM\n");
     fprintf(out, "pit: reinject %s\n", vm->cfg.pit_reinject ? "on" : "off");
+    gsi_route_report(vm, out);
 }
 
 /* 中断注入、EOI 都在 KVM 里完成，芯片随 VM fd 一起释放，所以 pre_run、

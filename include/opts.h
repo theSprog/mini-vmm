@@ -27,7 +27,7 @@
 
 #include <stdbool.h>
 
-/* 一个参数值里最多的键值对数。目前最多的 e1000 只有 driver/netdev/mac 三个 */
+/* 一个参数值里最多的键值对数，留足了余量：设备的属性一般只有几个 */
 #define OPTS_MAX_PAIRS  16
 
 struct opts_pair {

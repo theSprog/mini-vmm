@@ -16,6 +16,7 @@
 #include "io/event_loop.h"
 #include "devices/irqchip.h"
 #include "devices/split_irqchip.h"
+#include "devices/gsi_route.h"
 
 #define ISA_IRQS 16
 
@@ -82,27 +83,14 @@ static void route_entry(const struct split_irqchip *s, int pin,
     e->u.msi.data       = data;
 }
 
-/* 整表提交：KVM_SET_GSI_ROUTING 总是替换全部路由 */
+/* 24 条 IOAPIC 路由是 GSI 路由表的基础段，MSI 段由 gsi_route 一起带上 */
 static int routes_commit(struct split_irqchip *s)
 {
-    struct kvm_irq_routing *t;
-    size_t sz = sizeof(*t) + sizeof(s->routes);
-    int r;
+    int r = gsi_route_set_base(s->vm, s->routes, IOAPIC_NUM_PINS);
 
-    t = calloc(1, sz);
-    if (!t)
-        return VMM_ERR_NOMEM;
-    t->nr = IOAPIC_NUM_PINS;
-    memcpy(t->entries, s->routes, sizeof(s->routes));
-    r = ioctl(s->vm->vm_fd, KVM_SET_GSI_ROUTING, t);
-    free(t);
-    if (r < 0) {
-        vmm_err("split-irqchip: ioctl(KVM_SET_GSI_ROUTING) failed: %s",
-                strerror(errno));
-        return VMM_ERR_SYS;
-    }
-    s->route_updates++;
-    return VMM_OK;
+    if (r == VMM_OK)
+        s->route_updates++;
+    return r;
 }
 
 static void ioapic_rte_changed(void *opaque, int pin)
@@ -427,7 +415,7 @@ static int split_create(struct vmm_vm *vm)
      * 24 条要自己提交 */
     for (pin = 0; pin < IOAPIC_NUM_PINS; pin++)
         route_entry(s, pin, &s->routes[pin]);
-    if (routes_commit(s) != VMM_OK) {
+    if (gsi_route_create(vm, s->routes, IOAPIC_NUM_PINS) != VMM_OK) {
         pthread_mutex_destroy(&s->lock);
         free(s);
         return VMM_ERR_SYS;
@@ -566,6 +554,7 @@ static void split_report(struct vmm_vm *vm, FILE *f)
             (unsigned long long)s->extint_injected,
             (unsigned long long)s->eoi_exits,
             (unsigned long long)s->route_updates);
+    gsi_route_report(s->vm, f);
     fprintf(f, "pic acked:");
     for (irq = 0; irq < 16; irq++)
         fprintf(f, " %llu", (unsigned long long)s->pic.acked[irq]);

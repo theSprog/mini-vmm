@@ -174,6 +174,8 @@ struct vmm_vm {
     const struct irqchip_ops *irqchip;
     /* irqchip_split_ops 的私有状态，只有 split_irqchip.c 使用 */
     struct split_irqchip *split;
+    /* KVM GSI 路由表，和 irqchip 一起创建，见 devices/gsi_route.h */
+    struct gsi_router *gsi;
 
     struct vmm_io_dev pio_devs[VMM_MAX_PIO_DEVS];
     int               nr_pio_devs;

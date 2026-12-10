@@ -2,13 +2,17 @@
  *
  * 设计见 include/pci/pci.h。
  */
+#include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/eventfd.h>
 #include <linux/pci_regs.h>
 
 #include "vmm.h"
 #include "memory.h"
 #include "devices/irqchip.h"
+#include "devices/gsi_route.h"
 #include "pci/pci.h"
 
 /* CONFIG_ADDRESS 的字段（PCI 3.0 第 3.2.2.3.2 节；Linux drivers/pci/pci.h
@@ -105,6 +109,8 @@ static void bar_update(struct pci_device *d, int i)
     vmm_io_move(d->bus->vm, space, b->io_slot, base, on ? b->size : 0);
     b->mapped = on;
     b->base   = base;
+    if (b->moved)
+        b->moved(b->opaque);
 }
 
 static void bars_update(struct pci_device *d)
@@ -275,15 +281,119 @@ static bool msix_masked(const struct pci_device *d, unsigned n)
     return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);
 }
 
+static uint64_t msix_addr(const struct pci_msix_entry *e)
+{
+    return (uint64_t)e->addr_hi << 32 | e->addr_lo;
+}
+
+/* ---- MSI-X 经 irqfd，规则见 pci.h 文件头 ---- */
+
+static void msix_irqfd_detach(struct pci_device *d, unsigned n)
+{
+    struct pci_msix_irqfd *f = &d->msix_irqfds[n];
+
+    if (!f->attached)
+        return;
+    /* 失败也当作已摘下：eventfd 只有本进程写，摘下之后不再写它，KVM 就
+     * 不会为它注入。失败的 ioctl 已带 errno 记了日志 */
+    gsi_route_irqfd(d->bus->vm, f->gsi, f->fd, false);
+    f->attached = false;
+    vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd detached from GSI %d",
+            d->slot, d->name, n, f->gsi);
+}
+
+/* 第一次该挂上时建 eventfd、分 GSI */
+static int msix_irqfd_prepare(struct pci_device *d, unsigned n)
+{
+    struct pci_msix_irqfd *f = &d->msix_irqfds[n];
+    int gsi;
+
+    f->fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (f->fd < 0) {
+        vmm_err("pci 00:%02x.0 %s: MSI-X entry %u: eventfd failed: %s, "
+                "the entry stays on KVM_SIGNAL_MSI", d->slot, d->name, n, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    gsi = gsi_route_msi_alloc(d->bus->vm);
+    if (gsi < 0) {
+        vmm_err("pci 00:%02x.0 %s: MSI-X entry %u: no GSI for irqfd, "
+                "the entry stays on KVM_SIGNAL_MSI", d->slot, d->name, n);
+        close(f->fd);
+        f->fd = -1;
+        return gsi;
+    }
+    f->gsi = gsi;
+    return VMM_OK;
+}
+
+/* 让第 n 项的 irqfd 跟上 table 和控制位：该挂上的把路由改成当前消息再
+ * 挂上，不该挂上的摘下 */
+static void msix_irqfd_sync(struct pci_device *d, unsigned n)
+{
+    struct pci_msix_irqfd *f = &d->msix_irqfds[n];
+    const struct pci_msix_entry *e = &d->msix_table[n];
+    struct vmm_vm *vm = d->bus->vm;
+    uint64_t addr = msix_addr(e);
+
+    if (!d->msix_irqfd)
+        return;
+    if (!pci_msix_enabled(d) || msix_masked(d, n) || irqchip_msi_invalid(addr, e->data)) {
+        msix_irqfd_detach(d, n);
+        return;
+    }
+    if (f->fd < 0 && msix_irqfd_prepare(d, n) != VMM_OK)
+        return;
+    if (gsi_route_msi_set(vm, f->gsi, addr, e->data) != VMM_OK) {
+        msix_irqfd_detach(d, n);
+        return;
+    }
+    if (f->attached || gsi_route_irqfd(vm, f->gsi, f->fd, true) != VMM_OK)
+        return;
+    f->attached = true;
+    vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd attached to GSI %d, "
+            "address 0x%llx data 0x%x", d->slot, d->name, n, f->gsi,
+            (unsigned long long)addr, e->data);
+}
+
+static void msix_irqfd_sync_all(struct pci_device *d)
+{
+    unsigned n;
+
+    for (n = 0; n < d->msix_vectors; n++)
+        msix_irqfd_sync(d, n);
+}
+
+/* 写一次 eventfd，KVM 在 write 里按路由注入。计数器的上限是 2^64-2，
+ * 每次注入 KVM 都会读空它，写不会因为满而失败 */
+static void msix_irqfd_signal(struct pci_device *d, unsigned n)
+{
+    const struct pci_msix_irqfd *f = &d->msix_irqfds[n];
+    uint64_t one = 1;
+
+    if (write(f->fd, &one, sizeof(one)) != sizeof(one)) {
+        d->msi_dropped++;
+        vmm_err("pci 00:%02x.0 %s: MSI-X entry %u: write to irqfd %d (GSI %d) "
+                "failed: %s", d->slot, d->name, n, f->fd, f->gsi, strerror(errno));
+        return;
+    }
+    d->msi_sent++;
+    d->msi_irqfd_sent++;
+}
+
 /* 按第 n 项此刻的地址和数据发一条。数据是完整的 32 位，设备不改低位
- * （第 6.8.2.8 节） */
+ * （第 6.8.2.8 节）。irqfd 挂着时路由就是这一项此刻的地址和数据，写
+ * eventfd 即可；Bus Master 关着时仍走 msi_deliver，由它记丢弃 */
 static void msix_send(struct pci_device *d, unsigned n)
 {
     const struct pci_msix_entry *e = &d->msix_table[n];
     char what[32];
 
+    if (d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {
+        msix_irqfd_signal(d, n);
+        return;
+    }
     snprintf(what, sizeof(what), "MSI-X entry %u", n);
-    msi_deliver(d, what, (uint64_t)e->addr_hi << 32 | e->addr_lo, e->data);
+    msi_deliver(d, what, msix_addr(e), e->data);
 }
 
 /* 屏蔽可能刚被解除：pending 且现在没被屏蔽的项补发一条，发完清 pending
@@ -341,6 +451,8 @@ static void msix_reset(struct pci_device *d)
     d->msix_pba = 0;
     d->msix_was_enabled = false;
     d->msix_bad_access_logged = false;
+    for (n = 0; n < d->msix_vectors; n++)
+        msix_irqfd_detach(d, n);
 }
 
 static void msix_note_enable(struct pci_device *d)
@@ -408,9 +520,14 @@ static void msix_dword_write(struct pci_device *d, uint32_t off, uint32_t v)
     case PCI_MSIX_ENTRY_DATA:       e->data = v; break;
     default:
         e->ctrl = v & PCI_MSIX_ENTRY_CTRL_MASKBIT;
+        /* 先让 irqfd 跟上，补发才会走新的路径和新的消息 */
+        msix_irqfd_sync(d, (unsigned)n);
         msix_flush(d);
-        break;
+        return;
     }
+    /* 没屏蔽时改地址或数据（规范说结果未定义），路由跟着改，免得 KVM
+     * 还按旧消息注入；屏蔽着时 sync 什么都不做 */
+    msix_irqfd_sync(d, (unsigned)n);
 }
 
 static bool msix_access_ok(struct pci_device *d, uint64_t off, uint32_t size,
@@ -581,6 +698,7 @@ void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
         msix_note_enable(d);
         if (d->intx_pin)
             intx_line_update(bus, d);
+        msix_irqfd_sync_all(d);
         msix_flush(d);
     }
     if (d->cfg_written)
@@ -898,6 +1016,8 @@ static int dev_setup(struct pci_bus *bus, struct pci_device *d)
     r = vcaps_setup(d, &cap_link, &cap_pos);
     if (r != VMM_OK)
         return r;
+    for (i = 0; i < PCI_MSIX_MAX_VECTORS; i++)
+        d->msix_irqfds[i] = (struct pci_msix_irqfd){ .fd = -1, .gsi = -1 };
     msix_reset(d);
 
     /* command 里只有设备真正具备的功能位可写，其余只读为 0
@@ -910,6 +1030,7 @@ static int dev_setup(struct pci_bus *bus, struct pci_device *d)
     d->dma_blocked_logged = false;
     d->msi_was_enabled    = false;
     d->msi_sent           = 0;
+    d->msi_irqfd_sent     = 0;
     d->msi_dropped        = 0;
     d->msi_drop_run       = 0;
 
@@ -952,6 +1073,38 @@ void pci_bus_reset(void *opaque)
     }
 }
 
+static const char *irq_mode(const struct pci_device *d)
+{
+    if (pci_msix_enabled(d))
+        return d->msix_irqfd ? "MSI-X via irqfd" : "MSI-X via KVM_SIGNAL_MSI";
+    if (pci_msi_enabled(d))
+        return "MSI via KVM_SIGNAL_MSI";
+    return d->intx_pin ? "INTx" : "none";
+}
+
+void pci_bus_report(struct pci_bus *bus, FILE *out)
+{
+    unsigned n;
+    int s;
+
+    for (s = 0; s < PCI_MAX_SLOTS; s++) {
+        const struct pci_device *d = bus->devs[s];
+
+        if (!d || !(d->msi || d->msix_vectors || d->intx_pin))
+            continue;
+        fprintf(out, "00:%02x.0 %s: %s, messages sent %llu (irqfd %llu), dropped %llu\n",
+                s, d->name, irq_mode(d), (unsigned long long)d->msi_sent,
+                (unsigned long long)d->msi_irqfd_sent, (unsigned long long)d->msi_dropped);
+        for (n = 0; n < d->msix_vectors; n++) {
+            const struct pci_msix_irqfd *f = &d->msix_irqfds[n];
+
+            if (f->gsi >= 0)
+                fprintf(out, "  MSI-X entry %u: GSI %d %s\n", n, f->gsi,
+                        f->attached ? "attached" : "detached");
+        }
+    }
+}
+
 int pci_register_device(struct pci_bus *bus, struct pci_device *dev)
 {
     int slot, r;
@@ -971,10 +1124,16 @@ int pci_register_device(struct pci_bus *bus, struct pci_device *dev)
     vmm_info("pci 00:%02x.0 %s [%04x:%04x] class %06x%s%s", slot, dev->name,
              dev->vendor_id, dev->device_id, dev->class_code,
              dev->intx_pin ? "" : ", no INTx", dev->msi ? ", MSI capable" : "");
+    if (dev->msix_vectors && dev->msix_irqfd && !bus->vm->gsi) {
+        vmm_info("pci 00:%02x.0 %s: no in-kernel irqchip, MSI-X uses KVM_SIGNAL_MSI "
+                 "instead of irqfd", slot, dev->name);
+        dev->msix_irqfd = false;
+    }
     if (dev->msix_vectors)
-        vmm_info("pci 00:%02x.0 %s MSI-X: %u entries, table BAR%u+0x%x, PBA BAR%u+0x%x",
-                 slot, dev->name, dev->msix_vectors, dev->msix_bar,
-                 PCI_MSIX_BAR_TABLE, dev->msix_bar, PCI_MSIX_BAR_PBA);
+        vmm_info("pci 00:%02x.0 %s MSI-X: %u entries, table BAR%u+0x%x, PBA BAR%u+0x%x, "
+                 "delivered via %s", slot, dev->name, dev->msix_vectors, dev->msix_bar,
+                 PCI_MSIX_BAR_TABLE, dev->msix_bar, PCI_MSIX_BAR_PBA,
+                 dev->msix_irqfd ? "irqfd" : "KVM_SIGNAL_MSI");
     if (dev->intx_pin)
         vmm_info("pci 00:%02x.0 %s INT%c -> GSI %d", slot, dev->name,
                  'A' + dev->intx_pin - 1, pci_intx_gsi(slot, dev->intx_pin));

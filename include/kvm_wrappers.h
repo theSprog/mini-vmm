@@ -27,6 +27,10 @@ int  kvm_set_user_memory_region(int vm_fd, uint32_t slot, uint32_t flags,
 /* Intel 专用，AMD/海光上不需要调；由 arch 层决定是否调用 */
 int  kvm_set_tss_addr(int vm_fd, uint64_t addr);
 int  kvm_set_identity_map_addr(int vm_fd, uint64_t addr);
+/* KVM_IOEVENTFD：guest 对 MMIO 地址 addr 的一次 len 字节写不再退出到用户态，
+ * KVM 直接写 eventfd fd（不比较写入的值）。assign=0 时撤销，参数要和注册时
+ * 一致。失败日志带地址、长度和 fd */
+int  kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign);
 
 /* ---- vCPU 级（vcpu_fd） ---- */
 struct kvm_run *kvm_mmap_run(int vcpu_fd, size_t size);

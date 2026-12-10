@@ -18,8 +18,9 @@
  *     保留给 IOAPIC 的 GSI 路由条数，这里是 24。
  *   - KVM 只对“前 args[0] 条路由里、类型为 MSI 且 trigger 位为 level、目标
  *     包含本 vCPU”的向量在 EOI 时退出（irq_comm.c kvm_scan_ioapic_routes）。
- *     所以 24 条 RTE 必须镜像进 KVM_SET_GSI_ROUTING，否则 level 中断的 EOI
- *     不出来，remote IRR 永远不清，这根线投递一次之后就再也没有中断。
+ *     所以 24 条 RTE 必须镜像进 GSI 路由表（作为 devices/gsi_route.h 的基础段
+ *     提交），否则 level 中断的 EOI 不出来，remote IRR 永远不清，这根线
+ *     投递一次之后就再也没有中断。
  *     镜像不看 mask 位：guest 可能在中断送达之后、EOI 之前屏蔽 RTE（Linux 的
  *     mask + EOI 序列），这时 EOI 仍必须回来清 remote IRR；被屏蔽的 level
  *     引脚多出的 EOI 退出无害。
@@ -54,7 +55,8 @@
  * 两种策略的取舍和测得的漂移见 blog 的 split irqchip 系列。
  *
  * 加锁：三颗芯片共用 lock，它是最内层的锁，顺序是
- *   vm->io_lock → 设备自己的锁（serial8250.lock）→ split_irqchip.lock → KVM ioctl
+ *   vm->io_lock → 设备自己的锁（serial8250.lock）→ split_irqchip.lock
+ *   → gsi_router.lock → KVM ioctl
  * 串口在 I/O 线程上只持自己的锁就拉中断线，所以芯片不能挂在 io_lock 下。
  * 持这把锁时调用的 KVM ioctl（KVM_SIGNAL_MSI、KVM_SET_GSI_ROUTING、
  * KVM_INTERRUPT）都不回头拿 VMM 的锁。
@@ -119,7 +121,7 @@ struct split_irqchip {
     /* 观测计数，持 lock 更新 */
     uint64_t extint_injected;       /* KVM_INTERRUPT 成功次数 */
     uint64_t eoi_exits;             /* KVM_EXIT_IOAPIC_EOI 次数 */
-    uint64_t route_updates;         /* KVM_SET_GSI_ROUTING 次数 */
+    uint64_t route_updates;         /* RTE 变化引起的整表提交次数（不含创建时那次） */
     uint64_t pit_ticks;             /* 通道 0 OUT 的上升沿总数 */
     uint64_t pit_irqs;              /* 送出的 IRQ0 脉冲 */
     uint64_t pit_coalesced;         /* off：合并掉的上升沿 */

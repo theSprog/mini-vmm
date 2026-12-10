@@ -328,6 +328,10 @@ static int blk_pci_create(const struct opts *o, void **dev)
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
+    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+        free(d);
+        return VMM_ERR_INVAL;
+    }
     d->nr_queues = nr;
     *dev = d;
     return VMM_OK;
@@ -357,11 +361,13 @@ static void blk_pci_reset(void *dev)
     virtio_pci_reset(&d->vp);
 }
 
-static const char *const blk_pci_props[] = { "driver", "drive", "num-queues", NULL };
+static const char *const blk_pci_props[] = {
+    "driver", "drive", "num-queues", VIRTIO_PCI_PROPS, NULL
+};
 
 const struct vmm_device_type virtio_blk_pci_device_type = {
     .name   = "virtio-blk-pci",
-    .desc   = "virtio disk (modern virtio-pci) on drive=, num-queues= defaults to the vCPU count",
+    .desc   = "virtio disk (modern virtio-pci) on drive=, num-queues= defaults to the vCPU count, ioeventfd=/irqfd= default on",
     .props  = blk_pci_props,
     .create = blk_pci_create,
     .attach = blk_pci_attach,

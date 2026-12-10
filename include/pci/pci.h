@@ -76,6 +76,29 @@
  * Data 和 Vector Control，数据先于屏蔽位生效，拆分的顺序保证了这一点。
  * Vector Control 只有 Mask 位，保留位读 0；PBA 只读，写被丢弃。
  *
+ * MSI-X 经 irqfd（设备置 msix_irqfd）：每个表项配一个 eventfd 和一个 GSI
+ * （devices/gsi_route.h 的 MSI 段），GSI 的路由就是这一项的地址和数据，
+ * eventfd 用 KVM_IRQFD 挂在这个 GSI 上。发一条消息变成写一次 eventfd，KVM
+ * 在写的那一刻按路由注入（virt/kvm/eventfd.c irqfd_wakeup），不再经
+ * KVM_SIGNAL_MSI。核心让 irqfd 的状态始终跟着 table 走：
+ *   - 一项“该挂上”，是 MSI-X 打开、这一项没被屏蔽、消息通过
+ *     irqchip_msi_invalid 的检查；
+ *   - 清 Mask 位、清 Function Mask、打开 Enable、没屏蔽时改地址或数据，
+ *     核心都重新对一遍：该挂上的先把路由改成当前的地址和数据（没变就不
+ *     提交）再挂上，不该挂上的摘下；复位时全部摘下。
+ * 屏蔽期间 irqfd 一定是摘下的。眼下写 eventfd 的只有本进程，屏蔽时
+ * pci_msix_notify 根本不写它，摘不摘结果一样；摘下是为了让“KVM 绝不注入
+ * 一条被屏蔽的消息”不依赖写 eventfd 的是谁：以后 vhost 这类内核里的后端
+ * 直接写 eventfd，屏蔽期间它写的那一下要由 VMM 读出来记进 PBA，而不是被
+ * KVM 送进 guest。
+ * eventfd 和 GSI 在一项第一次该挂上时才分配，驱动没用到的项不占 KVM 的
+ * 路由；分配了就不再回收，设备和 VM 同生共死。分配或 ioctl 失败的项留在
+ * KVM_SIGNAL_MSI 路径上，中断照样送达，日志里有失败的 ioctl 和 errno。
+ * 没有内核 irqchip（裸 payload 模式）时 irqfd 无从挂起，注册时就清掉
+ * msix_irqfd，记一行日志。
+ * 代价是看不到投递结果：KVM_SIGNAL_MSI 返回有几个 vCPU 收下了消息，写
+ * eventfd 只知道写成功了，目标 APIC 不存在这类错误不再出现在日志里。
+ *
  * capability 由核心依次排在 0x40 起：有 MSI 时 MSI 在前，然后是 MSI-X，
  * 最后是设备自己的 vendor-specific capability（第 6.7 节，ID 0x09），按
  * vcaps 数组的次序。偏移记在 msi_cap/msix_cap/vcaps[].at 里，guest 按链表
@@ -106,6 +129,7 @@
 
 #include <stdbool.h>
 #include <stdint.h>
+#include <stdio.h>
 
 #include "vmm.h"
 #include "memory.h"
@@ -177,6 +201,10 @@ struct pci_bar {
     int (*read)(void *opaque, uint64_t offset, uint32_t size, void *data);
     int (*write)(void *opaque, uint64_t offset, uint32_t size,
                  const void *data);
+    /* 可选。decode 打开、关闭或基址改变之后调用（持 io_lock），新的状态在
+     * base、mapped 里。把 BAR 里的地址另外交给 KVM 的设备（ioeventfd）靠它
+     * 跟着搬，旧地址上注册了什么由设备自己记着 */
+    void (*moved)(void *opaque);
 
     /* 以下由 PCI 核心维护 */
     char     name[32];             /* "<设备名>.bar<i>"，exit 统计里的设备名 */
@@ -217,6 +245,13 @@ struct pci_msix_entry {
     uint32_t ctrl;
 };
 
+/* 一个 MSI-X 表项的 irqfd。fd 和 gsi 第一次该挂上时分配，之前为 -1 */
+struct pci_msix_irqfd {
+    int  fd;                       /* eventfd */
+    int  gsi;                      /* gsi_route 的 MSI 段 */
+    bool attached;                 /* 此刻挂在 KVM 上 */
+};
+
 struct pci_bus;
 
 struct pci_device {
@@ -237,6 +272,8 @@ struct pci_device {
      * 由核心放 table 和 PBA；Bus Master 位也随之可写 */
     uint16_t msix_vectors;
     uint8_t  msix_bar;
+    /* MSI-X 经 irqfd 注入，见文件头。没有内核 irqchip 时注册时被清掉 */
+    bool     msix_irqfd;
     struct pci_vcap *vcaps;        /* 生命周期同设备；没有时 nr_vcaps 为 0 */
     unsigned nr_vcaps;
     /* 配置空间访问的回调，可以为 NULL，见文件头。持 io_lock 调用，reg 和
@@ -256,7 +293,9 @@ struct pci_device {
     bool     intx_level;           /* 设备内部的中断请求电平 */
     bool     dma_blocked_logged;   /* Bus Master 关闭时的 DMA 只记一次日志 */
     bool     msi_was_enabled;      /* 上次配置写之后的 MSI Enable，用来记切换 */
-    uint64_t msi_sent;             /* 交给 KVM 并被收下的消息数（MSI 与 MSI-X 合计） */
+    uint64_t msi_sent;             /* 交给 KVM 的消息数（MSI 与 MSI-X 合计）：
+                                    * KVM_SIGNAL_MSI 收下的，加上写进 irqfd 的 */
+    uint64_t msi_irqfd_sent;       /* msi_sent 里写进 irqfd 的 */
     uint64_t msi_dropped;          /* 没有送达的消息数 */
     uint64_t msi_drop_addr;        /* 最近一次没送达的消息，日志节流用 */
     uint32_t msi_drop_data;
@@ -267,6 +306,7 @@ struct pci_device {
     bool     msix_bad_access_logged;   /* table/PBA 的非法访问只记一次 */
     struct pci_msix_entry msix_table[PCI_MSIX_MAX_VECTORS];
     uint64_t msix_pba;             /* 第 n 位是第 n 项的 pending 位 */
+    struct pci_msix_irqfd msix_irqfds[PCI_MSIX_MAX_VECTORS];
 };
 
 struct pci_bus {
@@ -322,6 +362,15 @@ void pci_msix_notify(struct pci_device *dev, unsigned n);
 /* 第 n 项对应的中断原因已经没有了（软件处理掉了），清它的 pending 位。
  * 没有 pending 时什么都不做。 */
 void pci_msix_clear_pending(struct pci_device *dev, unsigned n);
+
+/* monitor 的 info pci：每个设备的中断方式、消息计数，以及 MSI-X 各项的
+ * irqfd 状态。调用方持 io_lock */
+void pci_bus_report(struct pci_bus *bus, FILE *out);
+
+struct monitor;
+/* 注册 info pci（实现在 pci_monitor.c），命令在 I/O 线程上拿 io_lock 调
+ * pci_bus_report */
+int  pci_monitor_register(struct monitor *m, struct pci_bus *bus);
 
 /* guest 是否允许设备发起总线访问（command 的 Bus Master 位）。下面的
  * pci_dma_* 自己会查；长期保存映射的设备（virtqueue 的三块环）每次动手前

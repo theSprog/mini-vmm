@@ -97,6 +97,12 @@ int  virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     abort();
 }
 void virtio_pci_reset(struct virtio_pci *vp) { (void)vp; abort(); }
+/* create 会调它；ioeventfd=、irqfd= 的解析由 virtio_pci_test 覆盖 */
+int  virtio_pci_get_opts(struct virtio_pci *vp, const struct opts *o)
+{
+    (void)vp; (void)o;
+    return VMM_OK;
+}
 
 static unsigned g_notify[VIRTIO_MAX_QUEUES];
 static void t_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_notify[qi]++; }
