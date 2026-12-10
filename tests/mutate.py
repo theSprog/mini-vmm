@@ -99,7 +99,8 @@ NOTE
   the suite needs, such as gdb for gdbstub. One mutant takes as long as one
   `make test <suite>` run, longer when the mutant makes a guest hang until
   the suite's timeout.
-  Scratch trees live under $TMPDIR and are removed unless --keep is given.
+  Scratch trees live under $TMPDIR, or build/tmp when TMPDIR is unset, and
+  are removed unless --keep is given.
   The working tree is copied as is, so uncommitted changes are included.
   Requires make and the C toolchain used by `make test unit`.
 """
@@ -129,6 +130,18 @@ class Mutant:
 class Result:
     status: str
     detail: str
+
+
+def scratch_parent() -> str:
+    """临时目录的父目录：设了 TMPDIR 用它，否则用 build/tmp。
+    这里放的是每个 mutant 一份源码副本和它的构建产物，加起来上 GiB，常见的 tmpfs /tmp 装不下，
+    写满时连别的程序都跟着失败；build/ 已被 git 忽略，和构建产物在同一块盘上。"""
+    env = os.environ.get("TMPDIR")
+    if env:
+        return env
+    path = ROOT / "build" / "tmp"
+    path.mkdir(parents=True, exist_ok=True)
+    return str(path)
 
 
 def die(msg: str, code: Exit = Exit.FAIL) -> NoReturn:
@@ -384,7 +397,7 @@ def main() -> Exit:
     # 输出里留下要跑的和过期的，按清单顺序
     mutants = [m for m in mutants if m.id not in unrun_ids or m.id in stale]
     to_run = [m for m in mutants if m.id not in stale]
-    scratch = Path(tempfile.mkdtemp(prefix="mini-vmm-mutate-"))
+    scratch = Path(tempfile.mkdtemp(prefix="mini-vmm-mutate-", dir=scratch_parent()))
     suite_lock = threading.Lock()
     try:
         baseline([t for m in to_run for t in m.tests],

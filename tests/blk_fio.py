@@ -38,6 +38,18 @@ BLOCK = 4096
 DEVICE_PREFIX = {"ahci": "ahci.", "virtio-blk-pci": "virtio-blk-pci."}
 
 
+def scratch_parent() -> str:
+    """临时目录的父目录：设了 TMPDIR 用它，否则用 build/tmp。
+    这里放的是guest 镜像的副本，约 1 GiB，常见的 tmpfs /tmp 装不下，
+    写满时连别的程序都跟着失败；build/ 已被 git 忽略，和构建产物在同一块盘上。"""
+    env = os.environ.get("TMPDIR")
+    if env:
+        return env
+    path = ROOT / "build" / "tmp"
+    path.mkdir(parents=True, exist_ok=True)
+    return str(path)
+
+
 def die(msg: str, code: Exit = Exit.FAIL) -> NoReturn:
     print(f"blk_fio.py: {msg}", file=sys.stderr)
     sys.exit(code)
@@ -67,7 +79,8 @@ NOTE
     all four are per I/O. iops and MiB/s come from fio.
   * Numbers depend on the host and its load; compare rows of one run only.
   * The device column is the controller followed by its --dev-props, if any.
-  * One boot per controller and property set, about 1 GiB of free space in $TMPDIR.""")
+  * One boot per controller and property set, about 1 GiB of free space in $TMPDIR
+    (build/tmp when TMPDIR is unset).""")
     p.add_argument("--devices", default="ahci,virtio-blk-pci", metavar="LIST",
                    help="controllers to compare (default: %(default)s)")
     p.add_argument("--rw", default="randread,randwrite", metavar="LIST",
@@ -199,7 +212,7 @@ def main(argv: list[str]) -> int:
     print("device\trw\tdepth\tjobs\tdev_exits\tuser_exits\tkvm_exits\tirqs\tiops\tMiB/s", flush=True)
     for dev in a.devices.split(","):
         for props in a.dev_props or [""]:
-            with tempfile.TemporaryDirectory(prefix="blk_fio.") as work:
+            with tempfile.TemporaryDirectory(prefix="blk_fio.", dir=scratch_parent()) as work:
                 out, names = boot(a, image, dev, props, Path(work))
                 report(a, dev, props, out, names)
     return Exit.OK
