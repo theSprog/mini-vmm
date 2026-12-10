@@ -1,9 +1,6 @@
-/* include/vmm.h — 全局 VM/vCPU 上下文、公共宏、错误码、IO 总线
+/* include/vmm.h — VM/vCPU 上下文、错误码、日志宏
  *
- * 本文件是整个 VMM 的“地基头文件”，后续所有模块（mem/boot/virtio/vhost/
- * vfio/smp/snapshot）都直接或间接依赖这里的 struct vmm_vm / struct vmm_vcpu。
- * 结构体里有一部分字段是为后续里程碑预留的占位，目的是避免后面反复重构
- * 核心结构体。
+ * 几乎所有模块都直接或间接依赖这里的 struct vmm_vm / struct vmm_vcpu。
  */
 #ifndef VMM_H
 #define VMM_H

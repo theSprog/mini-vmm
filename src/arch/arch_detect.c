@@ -47,7 +47,6 @@ const char *arch_vendor_str(enum arch_vendor v)
 
 static const struct arch_cpu_ops *const all_ops[] = {
     &arch_ops_amd,
-    /* &arch_ops_intel, */
 };
 
 const struct arch_cpu_ops *arch_probe(void)
@@ -64,6 +63,6 @@ const struct arch_cpu_ops *arch_probe(void)
 
     vmm_err("no matching arch backend (vendor=%s)", vendor);
     if (v == ARCH_VENDOR_INTEL)
-        vmm_err("  Intel/VMX backend is not implemented yet, see src/arch/intel/");
+        vmm_err("  Intel/VMX backend is not implemented yet");
     return NULL;
 }

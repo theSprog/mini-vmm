@@ -60,6 +60,5 @@ const char *arch_vendor_str(enum arch_vendor v);
 
 /* 各后端导出符号 */
 extern const struct arch_cpu_ops arch_ops_amd;
-/* extern const struct arch_cpu_ops arch_ops_intel;  // 暂未实现 */
 
 #endif /* ARCH_ARCH_H */

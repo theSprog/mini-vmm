@@ -106,28 +106,31 @@ guest 完全控制这些地址和长度，漏检一处就是 host 进程的任�
 ```text
 src/
   main.c                进程入口：按阶段装配、运行、报告、释放
-  config.c              命令行解析成 struct vmm_config
+  config.c  opts.c      命令行解析成 struct vmm_config；opts.c 解析 key=value 列表
   machine.c             板级装配：裸机或 PC 平台挂哪些设备、用哪个装载器
-  vm.c                  VM 创建与销毁：KVM 能力、guest 内存、中断控制器、vCPU
-  vcpu.c                vCPU 运行循环与 exit 分发
-  io_bus.c              PIO/MMIO 地址表与分发
-  smp.c                 多 vCPU 线程、停机协调、vCPU 工作队列
+  vm.c  vcpu.c  smp.c   VM 创建与销毁；vCPU 运行循环与 exit 分发；vCPU 线程、停机协调、工作队列
+  reset.c  power.c      整机复位与上电状态；ACPI 关机与复位请求
   mem.c                 guest 内存区域与 GPA → HVA
+  io_bus.c  io_lock.c   PIO/MMIO 地址表与分发；设备大锁及 I/O 线程对 vCPU 的让出
   kvm_wrappers.c        KVM ioctl 封装
-  console.c             host stdin → 串口
+  console.c  log.c      host stdin → 串口；日志
+  monitor*.c            运行时控制接口的协议与命令
+  exit_stats.c  kvm_stats.c   exit 统计与 KVM 二进制统计
   arch/                 vendor 相关（amd/ 同时服务 AMD 和海光）
   boot/                 payload 与 Linux 装载器、boot_params/E820、MP table、ACPI 表、页表
-  devices/              传统设备、irqchip、--device 设备类型表
+  devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
+  pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
   virtio/               virtqueue、transport、设备语义
-  io/                   事件循环、异步 I/O 后端
-  vhost/  vfio/  snapshot/
+  block/  net/          磁盘与网络后端
+  io/                   事件循环（I/O 线程）
+  gdb/                  gdb 远程协议与 guest 调试
 include/                与 src/ 同构的头文件
 tests/                  见 tests/README.md
 tools/                  guest 内核、initramfs、rootfs 构建脚本，trace 解码
 ref/                    入库的硬件手册，来源和校验和见 ref/README.md
 ```
 
-`src/` 下没有列进 `Makefile` 的 `SRCS` 的 `.c` 是占位文件，首行注释标着它属于哪个里程碑。新子系统可以新建目录，但上面的分层边界不要打乱：总线和 transport 不认识具体设备语义，设备语义不直接操作后端 fd。
+新子系统可以新建目录，但上面的分层边界不要打乱：总线和 transport 不认识具体设备语义，设备语义不直接操作后端 fd。
 
 ## 重点审查区域
 

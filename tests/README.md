@@ -26,7 +26,7 @@ tests/
 ├── guest_shell.py  启动 VMM，等 guest shell 提示符逐条送命令（e2e 用）
 ├── net_peer.py     host 侧 TCP 对端：HTTP 提供随机数据、接收一次上传并算哈希，listen 好之后才报 ready
 ├── mutate.py       源码层 mutant 的运行器：在源码副本里替换一段文字，重新构建单元测试，看它红没红
-├── mutants/        源码层 mutant 清单，一个里程碑一个文件（pci-msi.py、gdbstub.py、system-reset.py、monitor.py、split-irqchip.py、acpi-events.py、pvpanic.py、smp.py、edu-dev.py、pci-msix.py、virtqueue.py、virtio-pci.py、virtio-blk.py、virtio-net.py、ioeventfd-irqfd.py）
+├── mutants/        源码层 mutant 清单，一个里程碑一个文件，文件名就是里程碑 ID
 ├── gdb_session.py  gdbstub e2e 的协调者：起 VMM 和 gdb，从 host 侧探测 vCPU 线程停在哪，gdb 退出后经串口关机
 ├── gdb_checks.py   gdbstub e2e 里由 gdb -x 执行的检查脚本，每项打一行 GDBCHECK ok/FAIL
 ├── edu_guest.sh    edu-dev 和 pci-msix 共用：把 edu 驱动源码写进 Arch 镜像副本、带 --device edu 启动，缺镜像、linux-headers 或 debugfs 时 SKIP

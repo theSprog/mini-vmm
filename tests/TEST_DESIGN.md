@@ -76,8 +76,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 
 ### 明确不覆盖
 
-- **`src/virtio/`、`src/vfio/`、`src/vhost/`、`src/snapshot/`、`src/io/`、`src/boot/cmdline.c`**：全部是 0–1 行占位文件，不在 `Makefile` 的 `SRCS` 里，没有行为可验。
-- **`src/arch/intel/`**：只有一个 README，Intel 后端未实现。
+- **Intel/VMX 后端**：没有实现，`arch_probe` 在 Intel host 上直接报错退出。
 - **设备状态机的寄存器级契约**（8250 / i8042 / RTC / ACPI PM1a）：目前只有整机启动这一条间接证据。属于 P2，未批准。
 - **并发**（`io_lock` 与串口 mutex 的加锁顺序、SMP 停机竞态）：属于 P4a，未批准。
 - **性能与 exit 次数回归**：属于 P4b，未批准。

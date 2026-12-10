@@ -76,6 +76,6 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 
 这些不属于任何里程碑，但碰到相关代码时要知道：
 
-- `src/boot/cmdline.c` 是空占位，不在 `SRCS` 里，内核命令行拼接目前在 `src/config.c`。等出现第二个使用者再独立出来。
+- 内核命令行的拼接在 `src/config.c`，没有独立成模块，因为目前只有 Linux 装载器一个使用者。
 - RTC 只读，不产生 IRQ 8（见 cmos-rtc 里程碑）；i8042 的键盘只应答命令，没有 host 按键输入。
 - 没有内核态 irqchip 的裸 payload 模式下，所有 vCPU 一创建就是 RUNNABLE，会从同一个入口同时开跑，所以 `--smp` 大于 1 只允许 `--mode linux`。
