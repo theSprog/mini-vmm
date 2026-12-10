@@ -58,6 +58,11 @@ const char *opts_require(const struct opts *o, const char *key);
  * （qapi/qapi-util.c）：on/yes/true/y 与 off/no/false/n，其余报错。 */
 int  opts_get_bool(const struct opts *o, const char *key, bool def, bool *out);
 
+/* 网卡的 MAC 地址属性，写法是 xx:xx:xx:xx:xx:xx（十六进制，大小写都行）。
+ * 键不存在时取 def（同样的写法）。组播地址报错：网卡用它做源地址发出的帧，
+ * 交换机和对端都会当成组播处理 */
+int  opts_get_mac(const struct opts *o, const char *key, const char *def, uint8_t mac[6]);
+
 /* 十进制整数属性，必须落在 [min, max]。键不存在时 *out = def（def 不受范围
  * 限制，可以用范围外的值表示“没写”） */
 int  opts_get_uint(const struct opts *o, const char *key, unsigned min,

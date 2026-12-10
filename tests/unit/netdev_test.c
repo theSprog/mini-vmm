@@ -414,6 +414,8 @@ static enum netdev_rx_result fake_receive(void *opaque, const uint8_t *f, size_t
     return r;
 }
 
+static const struct netdev_frontend plain_fe = { .receive = fake_receive };
+
 static void case_tap(void)
 {
     struct fake_nic nic;
@@ -432,7 +434,7 @@ static void case_tap(void)
 
     T_CASE("netdev_open creates the TAP and warns while it is down");
     nd = mk_netdev("tap,id=n0,ifname=" TAP_NAME);
-    netdev_set_frontend(nd, fake_receive, &nic);
+    netdev_set_frontend(nd, &plain_fe, &nic);
     CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
     log_clear();
     CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
@@ -494,7 +496,7 @@ static void case_tap(void)
 
     T_CASE("a second open of the same TAP reports EBUSY");
     busy = mk_netdev("tap,id=n1,ifname=" TAP_NAME);
-    netdev_set_frontend(busy, fake_receive, &nic);
+    netdev_set_frontend(busy, &plain_fe, &nic);
     log_clear();
     CHECK_U64(netdev_open(busy, &loop), (uint64_t)VMM_ERR_SYS, "second open");
     CHECK(log_has("another process already has it open"), "%s", g_log);
@@ -502,7 +504,7 @@ static void case_tap(void)
 
     T_CASE("an existing non-TAP interface reports EINVAL");
     lo = mk_netdev("tap,id=n2,ifname=lo");
-    netdev_set_frontend(lo, fake_receive, &nic);
+    netdev_set_frontend(lo, &plain_fe, &nic);
     log_clear();
     CHECK_U64(netdev_open(lo, &loop), (uint64_t)VMM_ERR_SYS, "open lo");
     CHECK(log_has("exists but is not a single-queue TAP"), "%s", g_log);

@@ -69,6 +69,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | monitor 协议与命令注册、vCPU 工作队列（`vcpu_queue_work`）、运行中读统计 | `src/monitor.c`、`src/monitor_cmds.c`、`src/smp.c`、`src/vcpu.c` 运行循环的 `EINTR` 分支 | `blog/34` |
 | virtqueue、virtio 设备状态机、PCI transport、`io_lock` 的让出 | `src/virtio/`、`src/io_lock.c`、`tools/payload/virtio/` | `blog/44`、`blog/45` |
 | virtio-blk 的请求处理、落盘语义、discard、分批与通知 | `src/virtio/blk.c`、`src/block/blockdev.c`、`tests/blk_fio.py` | `blog/46` |
+| virtio-net 的收发、offload 修正、接收过滤、控制队列与环满流控 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c`、`tests/net_iperf.py` | `blog/47` |
 
 ## 已知的小缺口
 

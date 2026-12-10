@@ -229,6 +229,40 @@ static void case_uint(void)
     }
 }
 
+static void case_mac(void)
+{
+    static const char *const bad[] = { "", "52:54:00:12:34", "52:54:00:12:34:56:78",
+                                       "52:54:00:12:34:567", "52-54-00-12-34-56",
+                                       "52:54:00:12:34:5g", " 52:54:00:12:34:56",
+                                       "52:+4:00:12:34:56" };
+    uint8_t mac[6];
+    char arg[64];
+    struct opts o;
+    size_t i;
+
+    T_CASE("MAC 属性：六组十六进制冒号分隔，组播地址报错，缺省时取默认值");
+    CHECK_U64(opts_parse(&o, "--device", "a=02:aB:cd:EF:00:9f", NULL), VMM_OK, "parse");
+    CHECK_U64(opts_get_mac(&o, "a", "52:54:00:00:00:01", mac), VMM_OK, "mixed case");
+    CHECK(!memcmp(mac, "\x02\xab\xcd\xef\x00\x9f", 6), "value");
+    CHECK_U64(opts_get_mac(&o, "absent", "52:54:00:00:00:01", mac), VMM_OK, "absent");
+    CHECK(!memcmp(mac, "\x52\x54\x00\x00\x00\x01", 6), "default");
+    opts_free(&o);
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(arg, sizeof(arg), "mac=%s", bad[i]);
+        CHECK_U64(opts_parse(&o, "--device", arg, NULL), VMM_OK, "parse %s", arg);
+        g_last_log[0] = '\0';
+        CHECK_U64(opts_get_mac(&o, "mac", "52:54:00:00:00:01", mac), VMM_ERR_INVAL,
+                  "\"%s\" rejected", bad[i]);
+        CHECK(strstr(g_last_log, "is not of the form xx:xx:xx:xx:xx:xx") != NULL,
+              "message: \"%s\"", g_last_log);
+        opts_free(&o);
+    }
+    CHECK_U64(opts_parse(&o, "--device", "mac=01:00:5e:00:00:01", NULL), VMM_OK, "parse");
+    CHECK_U64(opts_get_mac(&o, "mac", "52:54:00:00:00:01", mac), VMM_ERR_INVAL, "multicast");
+    CHECK(strstr(g_last_log, "is a multicast address") != NULL, "message: \"%s\"", g_last_log);
+    opts_free(&o);
+}
+
 static void case_id(void)
 {
     T_CASE("id 规则同 QEMU 的 id_wellformed：字母开头，其后字母、数字或 -._");
@@ -257,6 +291,7 @@ int main(int argc, char **argv)
     case_check_keys();
     case_bool();
     case_uint();
+    case_mac();
     case_id();
     return T_SUMMARY();
 }

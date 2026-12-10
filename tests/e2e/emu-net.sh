@@ -251,7 +251,7 @@ end_case
 local rxb rxa pauses hostdrop
 rxb="$(printf '%s\n' "$BOOT_OUT" | grep -ao 'FLOOD-RXB-[0-9][0-9]*' | tail -n1 | cut -c11-)"
 rxa="$(printf '%s\n' "$BOOT_OUT" | grep -ao 'FLOOD-RXA-[0-9][0-9]*' | tail -n1 | cut -c11-)"
-pauses="$(printf '%s\n' "$BOOT_OUT" | grep -ao 'netdev n0: rx [0-9]* frames, [0-9]* pauses' | tail -n1 | awk '{print $6}')"
+pauses="$(printf '%s\n' "$BOOT_OUT" | grep -ao 'netdev n0: rx [0-9]* frames, [0-9]* dropped by the NIC, [0-9]* pauses' | tail -n1 | awk '{print $11}')"
 hostdrop="$(printf '%s\n' "$BOOT_OUT" | grep -ao 'HOSTDROP-[0-9][0-9]*' | tail -n1 | cut -c10-)"
 check_case "host -> guest UDP 洪泛 $FLOOD_PKTS 个包：除 host 内核丢的 ${hostdrop:-?} 个外 guest 一个不少地收到（$rxb -> $rxa），后端因环满暂停过（$pauses 次）"
 expect_has "FLOOD-SENT-$FLOOD_PKTS"

@@ -1,1 +1,739 @@
-// VirtIO-NET + TAP 收发                            [virtio-net]
+/* src/virtio/net.c — virtio 网卡，语义见 include/virtio/net.h */
+#include <endian.h>
+#include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
+#include <linux/if_ether.h>
+#include <linux/if_tun.h>
+#include <linux/virtio_ids.h>
+
+#include "vmm.h"
+#include "opts.h"
+#include "net/checksum.h"
+#include "net/netdev.h"
+#include "virtio/net.h"
+#include "virtio/pci_transport.h"
+
+#define FEATURE(bit)   (1ULL << (bit))
+#define HDR_LEN        NETDEV_VNET_HDR_LEN
+
+_Static_assert(offsetof(struct virtio_net, vd) == 0, "vd is cast back to struct virtio_net");
+_Static_assert(sizeof(struct virtio_net_hdr_v1) == NETDEV_VNET_HDR_LEN, "header layout");
+_Static_assert(VIRTIO_NET_CONFIG_LEN == 8, "config layout");
+
+#define OFFERED                                                               \
+    (FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |          \
+     FEATURE(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS) | FEATURE(VIRTIO_NET_F_MAC) |  \
+     FEATURE(VIRTIO_NET_F_GUEST_TSO4) | FEATURE(VIRTIO_NET_F_GUEST_TSO6) |    \
+     FEATURE(VIRTIO_NET_F_HOST_TSO4) | FEATURE(VIRTIO_NET_F_HOST_TSO6) |      \
+     FEATURE(VIRTIO_NET_F_MRG_RXBUF) | FEATURE(VIRTIO_NET_F_STATUS) |         \
+     FEATURE(VIRTIO_NET_F_CTRL_VQ) | FEATURE(VIRTIO_NET_F_CTRL_RX) |          \
+     FEATURE(VIRTIO_NET_F_CTRL_MAC_ADDR))
+
+static bool negotiated(const struct virtio_net *n, unsigned bit)
+{
+    return n->vd.driver_features & FEATURE(bit);
+}
+
+static struct vq *queue(struct virtio_net *n, unsigned qi)
+{
+    return &n->vd.queues[qi].vq;
+}
+
+/* ------------------------------------------------------------------ */
+/* offload                                                             */
+/* ------------------------------------------------------------------ */
+
+static unsigned tun_offloads(uint64_t guest)
+{
+    unsigned t = 0;
+
+    if (guest & FEATURE(VIRTIO_NET_F_GUEST_CSUM))
+        t |= TUN_F_CSUM;
+    if (guest & FEATURE(VIRTIO_NET_F_GUEST_TSO4))
+        t |= TUN_F_TSO4;
+    if (guest & FEATURE(VIRTIO_NET_F_GUEST_TSO6))
+        t |= TUN_F_TSO6;
+    return t;
+}
+
+/* guest 改了自己接受的 offload，TAP 跟着改。TAP 改不了时保持原样并返回错误；
+ * 收到的每一帧仍按 guest_offloads 检查，所以两边短暂不一致也不会把 guest 不接受
+ * 的帧交给它 */
+static int set_guest_offloads(struct virtio_net *n, uint64_t offloads)
+{
+    int r = netdev_set_offload(n->net, tun_offloads(offloads));
+
+    if (r == VMM_OK) {
+        vmm_dbg("%s: guest offloads 0x%llx", n->vd.name, (unsigned long long)offloads);
+        n->guest_offloads = offloads;
+    }
+    return r;
+}
+
+/* ------------------------------------------------------------------ */
+/* 接收                                                                */
+/* ------------------------------------------------------------------ */
+
+static bool mac_in(const uint8_t (*t)[6], unsigned cnt, const uint8_t *a)
+{
+    unsigned i;
+
+    for (i = 0; i < cnt; i++)
+        if (!memcmp(t[i], a, ETH_ALEN))
+            return true;
+    return false;
+}
+
+static bool rx_accept(const struct virtio_net *n, const uint8_t *dst)
+{
+    const struct virtio_net_filter *f = &n->filter;
+
+    if (f->promisc)
+        return true;
+    if (dst[0] & 1) {
+        if (!memcmp(dst, "\xff\xff\xff\xff\xff\xff", ETH_ALEN))
+            return true;
+        return f->allmulti || f->multi_overflow || mac_in(f->multi, f->n_multi, dst);
+    }
+    return !memcmp(dst, n->cfg.mac, ETH_ALEN) || f->uni_overflow ||
+           mac_in(f->uni, f->n_uni, dst);
+}
+
+/* 补算部分校验和：从 csum_start 求和到包尾，写到 csum_start + csum_offset。
+ * 0 写成 0xFFFF，和 Linux skb_checksum_help 一样（UDP 的 0 表示没有校验和）。
+ * 范围不合法返回 false */
+static bool csum_complete(uint8_t *pkt, size_t len, uint16_t start, uint16_t off)
+{
+    uint16_t c;
+
+    if ((size_t)start + off + 2 > len)
+        return false;
+    c = csum_fold(csum_add(0, pkt + start, (uint32_t)(len - start)));
+    if (c == 0)
+        c = 0xFFFF;
+    pkt[start + off]     = (uint8_t)(c >> 8);
+    pkt[start + off + 1] = (uint8_t)c;
+    return true;
+}
+
+/* 按 guest 此刻接受的 offload 修正 TAP 给的网络头（spec 5.1.6.4.1）。需要补算
+ * 校验和时把帧拷进 n->fixbuf、*data 改指向它，*fixed 置 true。返回 false 表示
+ * 这一帧不能交给 guest */
+static bool rx_fix_header(struct virtio_net *n, struct virtio_net_hdr_v1 *h,
+                          const uint8_t **data, size_t len, bool *fixed)
+{
+    uint8_t gso = h->gso_type;
+    unsigned need = gso == VIRTIO_NET_HDR_GSO_TCPV4 ? VIRTIO_NET_F_GUEST_TSO4 :
+                    gso == VIRTIO_NET_HDR_GSO_TCPV6 ? VIRTIO_NET_F_GUEST_TSO6 : 0;
+
+    *fixed = false;
+    if (gso != VIRTIO_NET_HDR_GSO_NONE && (!need || !(n->guest_offloads & FEATURE(need)))) {
+        vmm_dbg("%s: dropped a %zu-byte frame with gso_type %u the guest does not accept",
+                n->vd.name, len, gso);
+        return false;
+    }
+    if (n->guest_offloads & FEATURE(VIRTIO_NET_F_GUEST_CSUM)) {
+        h->flags &= VIRTIO_NET_HDR_F_NEEDS_CSUM | VIRTIO_NET_HDR_F_DATA_VALID;
+    } else {
+        if (h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) {
+            memcpy(n->fixbuf, *data, len);
+            if (!csum_complete(n->fixbuf, len, le16toh(h->csum_start),
+                               le16toh(h->csum_offset))) {
+                vmm_warn("%s: dropped a %zu-byte frame from the TAP with checksum "
+                         "start %u offset %u outside it", n->vd.name, len,
+                         le16toh(h->csum_start), le16toh(h->csum_offset));
+                return false;
+            }
+            *data = n->fixbuf;
+            *fixed = true;
+        }
+        h->flags = 0;
+    }
+    h->num_buffers = 0;
+    return true;
+}
+
+/* 帧在接收 buffer 里的字节流：先是 12 字节网络头，然后是帧。把从 pos 开始的
+ * 字节写进一个 buffer 的各段，返回写了多少 */
+static size_t rx_fill(const struct vq_elem *e, const struct virtio_net_hdr_v1 *h,
+                      const uint8_t *data, size_t total, size_t pos)
+{
+    size_t start = pos;
+    unsigned i;
+
+    for (i = 0; i < e->n_in && pos < total; i++) {
+        const struct vq_seg *s = &e->seg[e->n_out + i];
+        uint8_t *dst = s->hva;
+        size_t room = s->len, k;
+
+        if (pos < HDR_LEN) {
+            k = HDR_LEN - pos < room ? HDR_LEN - pos : room;
+            memcpy(dst, (const uint8_t *)h + pos, k);
+            dst += k;
+            room -= k;
+            pos += k;
+        }
+        k = total - pos < room ? total - pos : room;
+        memcpy(dst, data + (pos - HDR_LEN), k);
+        pos += k;
+    }
+    return pos - start;
+}
+
+/* 一个 buffer 的设备可写部分里第 pos 个字节；超出时返回 NULL。网络头可能被
+ * 切成几段，num_buffers 不一定和网络头的开头在同一段里 */
+static uint8_t *in_byte(const struct vq_elem *e, size_t pos)
+{
+    unsigned i;
+
+    for (i = 0; i < e->n_in; i++) {
+        const struct vq_seg *s = &e->seg[e->n_out + i];
+
+        if (pos < s->len)
+            return (uint8_t *)s->hva + pos;
+        pos -= s->len;
+    }
+    return NULL;
+}
+
+/* 接收队列坏了：buffer 不符合 spec，设备要求复位 */
+static enum netdev_rx_result rx_broken(struct virtio_net *n, const struct vq_elem *e,
+                                       const char *why)
+{
+    if (e)
+        vq_fail_elem(queue(n, VIRTIO_NET_RXQ), e, why);
+    virtio_device_error(&n->vd, "a virtqueue is broken");
+    return NETDEV_RX_DROPPED;
+}
+
+/* 把网络头和帧放进接收队列，协商了 MRG_RXBUF 时可以跨多个 buffer。buffer 先
+ * 全部取够、写好，最后一起 push：中途发现不够时退回已经取出的 buffer，驱动
+ * 看不出设备取过它们。返回 NETDEV_RX_FULL 表示环里的 buffer 不够，DROPPED
+ * 表示这一帧永远放不下（或者队列坏了） */
+static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_net_hdr_v1 *h,
+                                    const uint8_t *data, size_t len)
+{
+    struct vq *q = queue(n, VIRTIO_NET_RXQ);
+    struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
+    size_t total = HDR_LEN + len, pos = 0;
+    unsigned nb = 0, limit = n->mrg_rxbuf ? q->cfg.num : 1, i;
+    uint16_t nbuf;
+
+    while (pos < total) {
+        if (nb == limit) {
+            vq_rewind(q, (uint16_t)nb);
+            vmm_guest_warn("%s: dropped a %zu-byte frame, %u receive buffer%s cannot hold it",
+                           n->vd.name, len, nb, nb > 1 ? "s" : "");
+            return NETDEV_RX_DROPPED;
+        }
+        switch (vq_pop(q, &e)) {
+        case VQ_BROKEN:
+            return rx_broken(n, NULL, NULL);
+        case VQ_EMPTY:
+            vq_rewind(q, (uint16_t)nb);
+            return NETDEV_RX_FULL;
+        case VQ_GOT:
+            break;
+        }
+        if (e.n_out)
+            return rx_broken(n, &e, "receive buffer has device-readable descriptors");
+        if (n->mrg_rxbuf && vq_seg_len(e.seg, e.n_in) < HDR_LEN)
+            return rx_broken(n, &e, "mergeable receive buffer shorter than the virtio net header");
+        if (nb == 0) {
+            n->rx_nbuf[0] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers));
+            n->rx_nbuf[1] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers) + 1);
+        }
+        n->rx_head[nb] = e.head;
+        n->rx_len[nb]  = (uint32_t)rx_fill(&e, h, data, total, pos);
+        pos += n->rx_len[nb++];
+    }
+
+    /* 整帧放下了，第一个 buffer 至少装下了网络头 */
+    nbuf = htole16((uint16_t)nb);
+    memcpy(n->rx_nbuf[0], &nbuf, 1);
+    memcpy(n->rx_nbuf[1], (uint8_t *)&nbuf + 1, 1);
+    for (i = 0; i < nb; i++) {
+        struct vq_elem used = { .head = n->rx_head[i] };
+
+        vq_push(q, &used, n->rx_len[i]);
+    }
+    n->rx_pushed = true;
+    return NETDEV_RX_DONE;
+}
+
+enum netdev_rx_result virtio_net_receive(void *opaque, const uint8_t *frame, size_t len)
+{
+    struct virtio_net *n = opaque;
+    struct virtio_net_hdr_v1 h;
+    const uint8_t *data = frame + HDR_LEN;
+    enum netdev_rx_result r = NETDEV_RX_DROPPED;
+    bool fixed;
+
+    pthread_mutex_lock(&n->vd.vm->io_lock);
+    if (len < HDR_LEN + ETH_HLEN || !virtio_queue_live(&n->vd, VIRTIO_NET_RXQ) ||
+        !rx_accept(n, data))
+        goto out;
+    len -= HDR_LEN;
+    memcpy(&h, frame, HDR_LEN);
+    if (!rx_fix_header(n, &h, &data, len, &fixed))
+        goto out;
+    r = rx_put(n, &h, data, len);
+    /* 环里不够时请驱动补充后 kick，再看一眼：请求生效之前驱动可能刚好补了，
+     * 那次补充不会有 kick。之后补充的一定会 kick（net_handle_queue） */
+    if (r == NETDEV_RX_FULL && vq_kick_enable(queue(n, VIRTIO_NET_RXQ)))
+        r = rx_put(n, &h, data, len);
+    if (r == NETDEV_RX_DONE && fixed)
+        n->stats.rx_csum_fixed++;
+out:
+    pthread_mutex_unlock(&n->vd.vm->io_lock);
+    return r;
+}
+
+void virtio_net_rx_batch_end(void *opaque)
+{
+    struct virtio_net *n = opaque;
+
+    pthread_mutex_lock(&n->vd.vm->io_lock);
+    if (n->rx_pushed) {
+        n->rx_pushed = false;
+        vq_flush(queue(n, VIRTIO_NET_RXQ));
+        virtio_queue_notify(&n->vd, VIRTIO_NET_RXQ);
+    }
+    pthread_mutex_unlock(&n->vd.vm->io_lock);
+}
+
+/* ------------------------------------------------------------------ */
+/* 发送                                                                */
+/* ------------------------------------------------------------------ */
+
+/* 网络头要求了没有协商的 offload（spec 5.1.6.2.1 的驱动要求）。是宏而不是
+ * 函数，这样每种错误各自计数 */
+#define tx_refuse(n, fmt, ...)                                                \
+    ({                                                                        \
+        virtio_guest_warn(&(n)->vd, "dropped a transmitted frame: " fmt, ##__VA_ARGS__); \
+        false;                                                                \
+    })
+
+static bool tx_header_ok(const struct virtio_net *n, const struct virtio_net_hdr_v1 *h)
+{
+    uint8_t gso = h->gso_type;
+
+    if ((h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) && !negotiated(n, VIRTIO_NET_F_CSUM))
+        return tx_refuse(n, "NEEDS_CSUM without VIRTIO_NET_F_CSUM");
+    if (gso == VIRTIO_NET_HDR_GSO_NONE)
+        return true;
+    if (!((gso == VIRTIO_NET_HDR_GSO_TCPV4 && negotiated(n, VIRTIO_NET_F_HOST_TSO4)) ||
+          (gso == VIRTIO_NET_HDR_GSO_TCPV6 && negotiated(n, VIRTIO_NET_F_HOST_TSO6))))
+        return tx_refuse(n, "gso_type 0x%x was not negotiated", gso);
+    if (!(h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM))
+        return tx_refuse(n, "gso_type 0x%x without NEEDS_CSUM", gso);
+    return true;
+}
+
+/* 发送一条 chain 并还回去。chain 不符合 spec 时返回 false，队列已 broken */
+static bool tx_one(struct virtio_net *n, struct vq_elem *e)
+{
+    struct vq *q = queue(n, VIRTIO_NET_TXQ);
+    uint64_t out = vq_seg_len(e->seg, e->n_out);
+    struct virtio_net_hdr_v1 h;
+    int k;
+
+    if (e->n_in) {
+        vq_fail_elem(q, e, "transmit buffer has device-writable descriptors");
+        return false;
+    }
+    if (out < HDR_LEN) {
+        vq_fail_elem(q, e, "transmit buffer shorter than the virtio net header");
+        return false;
+    }
+    vq_iov_copy_out(&h, n->iov, vq_seg_slice(n->iov, e->seg, e->n_out, 0, HDR_LEN));
+    if (tx_header_ok(n, &h)) {
+        /* 只传驱动可以置的标志（DATA_VALID 和 RSC_INFO 是设备到驱动方向的），
+         * 网络头用检查过的这份拷贝 */
+        h.flags &= VIRTIO_NET_HDR_F_NEEDS_CSUM;
+        h.num_buffers = 0;
+        n->iov[0] = (struct iovec){ .iov_base = &h, .iov_len = HDR_LEN };
+        k = vq_seg_slice(n->iov + 1, e->seg, e->n_out, HDR_LEN, out - HDR_LEN);
+        netdev_send(n->net, n->iov, k + 1);
+    } else {
+        n->stats.tx_dropped++;
+    }
+    vq_push(q, e, 0);
+    return true;
+}
+
+/* 处理一批（VIRTIO_NET_TX_BATCH 帧），每批发布一次、判断一次中断。返回 true
+ * 表示额度用完、队列里可能还有 */
+static bool tx_run(struct virtio_net *n)
+{
+    struct vq *q = queue(n, VIRTIO_NET_TXQ);
+    struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
+    unsigned left = VIRTIO_NET_TX_BATCH;
+
+    do {
+        vq_kick_disable(q);
+        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, &e))
+            left--;
+        vq_flush(q);
+        virtio_queue_notify(&n->vd, VIRTIO_NET_TXQ);
+        /* 通知还关着就返回：下一轮由 virtio 层重新写 eventfd 触发 */
+        if (vq_broken(q) || !left)
+            return !vq_broken(q);
+    } while (vq_kick_enable(q));
+    return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 控制队列                                                            */
+/* ------------------------------------------------------------------ */
+
+/* 按顺序读命令数据，数据可能被切成任意多段 */
+struct ctrl_reader {
+    const struct iovec *iov;
+    int                 n;
+    size_t              off;     /* 在 iov[0] 里已经读过的字节 */
+    size_t              left;    /* 还没读的总字节数 */
+};
+
+static bool ctrl_read(struct ctrl_reader *r, void *dst, size_t len)
+{
+    uint8_t *d = dst;
+
+    if (len > r->left)
+        return false;
+    r->left -= len;
+    while (len) {
+        size_t k = r->iov->iov_len - r->off;
+
+        if (k > len)
+            k = len;
+        memcpy(d, (const uint8_t *)r->iov->iov_base + r->off, k);
+        d += k;
+        len -= k;
+        r->off += k;
+        if (r->off == r->iov->iov_len) {
+            r->iov++;
+            r->n--;
+            r->off = 0;
+        }
+    }
+    return true;
+}
+
+/* 命令出错时的诊断，值是 ack。是宏而不是函数，这样每种错误各自计数 */
+#define ctrl_err(n, fmt, ...)                                                 \
+    ({                                                                        \
+        virtio_guest_warn(&(n)->vd, "control command refused: " fmt, ##__VA_ARGS__); \
+        (uint8_t)VIRTIO_NET_ERR;                                              \
+    })
+
+static uint8_t ctrl_rx(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
+{
+    uint8_t on;
+
+    if (r->left != 1 || !ctrl_read(r, &on, 1))
+        return ctrl_err(n, "RX command %u needs exactly one byte of data", cmd);
+    switch (cmd) {
+    case VIRTIO_NET_CTRL_RX_PROMISC:  n->filter.promisc  = on; break;
+    case VIRTIO_NET_CTRL_RX_ALLMULTI: n->filter.allmulti = on; break;
+    default:
+        return ctrl_err(n, "RX command %u needs VIRTIO_NET_F_CTRL_RX_EXTRA", cmd);
+    }
+    vmm_dbg("%s: rx promisc %d allmulti %d", n->vd.name, n->filter.promisc,
+            n->filter.allmulti);
+    return VIRTIO_NET_OK;
+}
+
+/* 读一张 MAC 表（le32 个数，然后每项 6 字节）。装不下的部分只记 overflow */
+static bool ctrl_mac_list(struct ctrl_reader *r, uint8_t (*t)[6], unsigned *cnt,
+                          bool *overflow)
+{
+    uint8_t mac[ETH_ALEN];
+    uint32_t entries, i;
+
+    if (!ctrl_read(r, &entries, sizeof(entries)))
+        return false;
+    entries = le32toh(entries);
+    if (entries > r->left / ETH_ALEN)
+        return false;
+    *cnt = 0;
+    *overflow = entries > VIRTIO_NET_MAC_TABLE;
+    for (i = 0; i < entries; i++) {
+        ctrl_read(r, mac, ETH_ALEN);
+        if (i < VIRTIO_NET_MAC_TABLE)
+            memcpy(t[(*cnt)++], mac, ETH_ALEN);
+    }
+    return true;
+}
+
+static uint8_t ctrl_mac(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
+{
+    struct virtio_net_filter f = n->filter;
+
+    switch (cmd) {
+    case VIRTIO_NET_CTRL_MAC_TABLE_SET:
+        /* 两张表都读完、长度刚好用完才生效，错误的命令不留下半张表 */
+        if (!ctrl_mac_list(r, f.uni, &f.n_uni, &f.uni_overflow) ||
+            !ctrl_mac_list(r, f.multi, &f.n_multi, &f.multi_overflow) || r->left)
+            return ctrl_err(n, "MAC table entries do not match the data length");
+        n->filter = f;
+        vmm_dbg("%s: mac table %u unicast%s, %u multicast%s", n->vd.name, f.n_uni,
+                f.uni_overflow ? " (overflow)" : "", f.n_multi,
+                f.multi_overflow ? " (overflow)" : "");
+        return VIRTIO_NET_OK;
+    case VIRTIO_NET_CTRL_MAC_ADDR_SET:
+        if (!negotiated(n, VIRTIO_NET_F_CTRL_MAC_ADDR))
+            return ctrl_err(n, "MAC_ADDR_SET without VIRTIO_NET_F_CTRL_MAC_ADDR");
+        if (r->left != ETH_ALEN)
+            return ctrl_err(n, "MAC_ADDR_SET needs exactly 6 bytes of data");
+        /* spec 要求在消费这条命令之前更新配置空间里的 mac */
+        ctrl_read(r, n->cfg.mac, ETH_ALEN);
+        n->vd.config_generation++;
+        vmm_dbg("%s: mac %02x:%02x:%02x:%02x:%02x:%02x", n->vd.name, n->cfg.mac[0],
+                n->cfg.mac[1], n->cfg.mac[2], n->cfg.mac[3], n->cfg.mac[4], n->cfg.mac[5]);
+        return VIRTIO_NET_OK;
+    default:
+        return ctrl_err(n, "unknown MAC command %u", cmd);
+    }
+}
+
+static uint8_t ctrl_offloads(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
+{
+    uint64_t v, allowed = n->vd.driver_features & VIRTIO_NET_GUEST_OFFLOADS;
+
+    if (cmd != VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET)
+        return ctrl_err(n, "unknown GUEST_OFFLOADS command %u", cmd);
+    if (r->left != sizeof(v) || !ctrl_read(r, &v, sizeof(v)))
+        return ctrl_err(n, "GUEST_OFFLOADS_SET needs exactly 8 bytes of data");
+    v = le64toh(v);
+    if (v & ~allowed)
+        return ctrl_err(n, "offloads 0x%llx were not negotiated (0x%llx)",
+                        (unsigned long long)v, (unsigned long long)allowed);
+    /* 收 TSO 帧必须能收部分校验和（GSO 帧总是带 NEEDS_CSUM），TAP 也这样要求 */
+    if ((v & ~FEATURE(VIRTIO_NET_F_GUEST_CSUM)) && !(v & FEATURE(VIRTIO_NET_F_GUEST_CSUM)))
+        return ctrl_err(n, "offloads 0x%llx enable TSO without GUEST_CSUM",
+                        (unsigned long long)v);
+    return set_guest_offloads(n, v) == VMM_OK ? VIRTIO_NET_OK : VIRTIO_NET_ERR;
+}
+
+static uint8_t ctrl_exec(struct virtio_net *n, uint8_t cls, uint8_t cmd, struct ctrl_reader *r)
+{
+    switch (cls) {
+    case VIRTIO_NET_CTRL_RX:
+    case VIRTIO_NET_CTRL_MAC:
+        /* spec 5.1.6.5.2.2：MAC 类命令同样以 CTRL_RX 为前提 */
+        if (!negotiated(n, VIRTIO_NET_F_CTRL_RX))
+            return ctrl_err(n, "class %u needs VIRTIO_NET_F_CTRL_RX", cls);
+        return cls == VIRTIO_NET_CTRL_RX ? ctrl_rx(n, cmd, r) : ctrl_mac(n, cmd, r);
+    case VIRTIO_NET_CTRL_GUEST_OFFLOADS:
+        if (!negotiated(n, VIRTIO_NET_F_CTRL_GUEST_OFFLOADS))
+            return ctrl_err(n, "class %u needs VIRTIO_NET_F_CTRL_GUEST_OFFLOADS", cls);
+        return ctrl_offloads(n, cmd, r);
+    default:
+        return ctrl_err(n, "unsupported class %u command %u", cls, cmd);
+    }
+}
+
+/* 执行一条命令并还回去。没有地方写 ack 时返回 false，队列已 broken */
+static bool ctrl_one(struct virtio_net *n, struct vq_elem *e)
+{
+    struct vq *q = queue(n, VIRTIO_NET_CTRLQ);
+    uint64_t out = vq_seg_len(e->seg, e->n_out);
+    struct ctrl_reader r;
+    uint8_t c[2], ack;
+
+    if (!e->n_in) {
+        vq_fail_elem(q, e, "control command has no device-writable ack byte");
+        return false;
+    }
+    r.n    = vq_seg_slice(n->iov, e->seg, e->n_out, 0, out);
+    r.iov  = n->iov;
+    r.off  = 0;
+    r.left = out;
+    if (ctrl_read(&r, c, sizeof(c)))
+        ack = ctrl_exec(n, c[0], c[1], &r);
+    else
+        ack = ctrl_err(n, "command shorter than class and command");
+    /* ack 是命令的最后一个字节；设备可写的部分只有它有意义，写在开头 */
+    *(uint8_t *)e->seg[e->n_out].hva = ack;
+    vq_push(q, e, 1);
+    return true;
+}
+
+static bool ctrl_run(struct virtio_net *n)
+{
+    struct vq *q = queue(n, VIRTIO_NET_CTRLQ);
+    struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
+    unsigned left = VIRTIO_NET_TX_BATCH;
+
+    do {
+        vq_kick_disable(q);
+        while (left && vq_pop(q, &e) == VQ_GOT && ctrl_one(n, &e))
+            left--;
+        vq_flush(q);
+        virtio_queue_notify(&n->vd, VIRTIO_NET_CTRLQ);
+        if (vq_broken(q) || !left)
+            return !vq_broken(q);
+    } while (vq_kick_enable(q));
+    return false;
+}
+
+/* ------------------------------------------------------------------ */
+/* 设备                                                                */
+/* ------------------------------------------------------------------ */
+
+static bool net_handle_queue(struct virtio_dev *vd, unsigned qi)
+{
+    struct virtio_net *n = (struct virtio_net *)vd;
+
+    switch (qi) {
+    case VIRTIO_NET_RXQ:
+        /* 驱动补充了接收缓冲。平时不需要它 kick（帧到达时设备自己去取），
+         * 只有环满暂停期间才打开（virtio_net_receive），所以收到一次就关掉 */
+        vq_kick_disable(queue(n, VIRTIO_NET_RXQ));
+        netdev_rx_resume(n->net);
+        return false;
+    case VIRTIO_NET_TXQ:
+        return tx_run(n);
+    default:
+        return ctrl_run(n);
+    }
+}
+
+/* spec 5.1.3.1 的 feature 依赖，只列提供了的 feature */
+static const struct { uint8_t feature, requires; } feature_deps[] = {
+    { VIRTIO_NET_F_GUEST_TSO4,           VIRTIO_NET_F_GUEST_CSUM },
+    { VIRTIO_NET_F_GUEST_TSO6,           VIRTIO_NET_F_GUEST_CSUM },
+    { VIRTIO_NET_F_HOST_TSO4,            VIRTIO_NET_F_CSUM },
+    { VIRTIO_NET_F_HOST_TSO6,            VIRTIO_NET_F_CSUM },
+    { VIRTIO_NET_F_CTRL_RX,              VIRTIO_NET_F_CTRL_VQ },
+    { VIRTIO_NET_F_CTRL_MAC_ADDR,        VIRTIO_NET_F_CTRL_VQ },
+    { VIRTIO_NET_F_CTRL_GUEST_OFFLOADS,  VIRTIO_NET_F_CTRL_VQ },
+};
+
+static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
+{
+    struct virtio_net *n = (struct virtio_net *)vd;
+    size_t i;
+
+    for (i = 0; i < sizeof(feature_deps) / sizeof(feature_deps[0]); i++)
+        if ((f & FEATURE(feature_deps[i].feature)) && !(f & FEATURE(feature_deps[i].requires))) {
+            virtio_guest_warn(vd, "FEATURES_OK refused: feature %u requires feature %u",
+                              feature_deps[i].feature, feature_deps[i].requires);
+            return false;
+        }
+    /* 协商时 guest 接受的 offload 全部打开（spec 5.1.6.5.8.1）。TAP 设不上是 host
+     * 的问题（原因已打印），拒绝协商让驱动报错，而不是让 guest 以为有 offload */
+    if (set_guest_offloads(n, f & VIRTIO_NET_GUEST_OFFLOADS) != VMM_OK)
+        return false;
+    n->mrg_rxbuf = f & FEATURE(VIRTIO_NET_F_MRG_RXBUF);
+    return true;
+}
+
+static void net_reset(struct virtio_dev *vd)
+{
+    struct virtio_net *n = (struct virtio_net *)vd;
+
+    if (memcmp(n->cfg.mac, n->perm_mac, ETH_ALEN)) {
+        memcpy(n->cfg.mac, n->perm_mac, ETH_ALEN);
+        vd->config_generation++;
+    }
+    n->mrg_rxbuf = false;
+    memset(&n->filter, 0, sizeof(n->filter));
+    n->filter.promisc = true;
+    n->rx_pushed = false;
+    /* TAP 关不掉时 guest_offloads 照样清零：每一帧都按它检查，guest 不会收到
+     * 它没协商的帧 */
+    if (n->guest_offloads)
+        set_guest_offloads(n, 0);
+    n->guest_offloads = 0;
+}
+
+static const struct virtio_dev_ops net_ops = {
+    .handle_queue    = net_handle_queue,
+    .accept_features = net_accept_features,
+    .reset           = net_reset,
+};
+
+void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
+                     const uint8_t mac[6])
+{
+    struct virtio_dev *vd = &n->vd;
+
+    n->net = net;
+    memcpy(n->perm_mac, mac, ETH_ALEN);
+    memcpy(n->cfg.mac, mac, ETH_ALEN);
+    n->cfg.status = htole16(VIRTIO_NET_S_LINK_UP);
+    n->filter.promisc = true;
+
+    vd->name         = name;
+    vd->device_id    = VIRTIO_ID_NET;
+    vd->ops          = &net_ops;
+    vd->nr_queues    = VIRTIO_NET_NR_QUEUES;
+    vd->queue_size   = VIRTIO_NET_QUEUE_SIZE;
+    vd->config       = &n->cfg;
+    vd->config_len   = VIRTIO_NET_CONFIG_LEN;
+    vd->dev_features = OFFERED;
+}
+
+/* ------------------------------------------------------------------ */
+/* --device virtio-net-pci                                             */
+/* ------------------------------------------------------------------ */
+
+struct virtio_net_pci {
+    struct virtio_pci vp;
+    struct virtio_net net;
+    uint8_t           mac[ETH_ALEN];
+};
+
+static const struct netdev_frontend net_frontend = {
+    .receive      = virtio_net_receive,
+    .rx_batch_end = virtio_net_rx_batch_end,
+    .vnet_hdr     = true,
+};
+
+static int net_pci_create(const struct opts *o, void **dev)
+{
+    struct virtio_net_pci *d;
+    uint8_t mac[ETH_ALEN];
+
+    if (!opts_require(o, "netdev") ||
+        opts_get_mac(o, "mac", VIRTIO_NET_DEFAULT_MAC, mac) != VMM_OK)
+        return VMM_ERR_INVAL;
+    d = calloc(1, sizeof(*d));
+    if (!d)
+        return VMM_ERR_NOMEM;
+    memcpy(d->mac, mac, ETH_ALEN);
+    *dev = d;
+    return VMM_OK;
+}
+
+static int net_pci_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
+{
+    struct virtio_net_pci *d = dev->dev;
+
+    virtio_net_init(&d->net, "virtio-net-pci", dev->net, d->mac);
+    netdev_set_frontend(dev->net, &net_frontend, &d->net);
+    vmm_info("virtio-net: mac %02x:%02x:%02x:%02x:%02x:%02x, netdev %s", d->mac[0],
+             d->mac[1], d->mac[2], d->mac[3], d->mac[4], d->mac[5], dev->net->id);
+    return virtio_pci_attach(&d->vp, &d->net.vd, ctx);
+}
+
+static void net_pci_reset(void *dev)
+{
+    struct virtio_net_pci *d = dev;
+
+    virtio_pci_reset(&d->vp);
+}
+
+static const char *const net_pci_props[] = { "driver", "netdev", "mac", NULL };
+
+const struct vmm_device_type virtio_net_pci_device_type = {
+    .name   = "virtio-net-pci",
+    .desc   = "virtio NIC (modern virtio-pci), needs netdev=, optional mac=",
+    .props  = net_pci_props,
+    .create = net_pci_create,
+    .attach = net_pci_attach,
+    .reset  = net_pci_reset,
+};

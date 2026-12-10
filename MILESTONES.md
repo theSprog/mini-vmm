@@ -501,7 +501,7 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 依赖: virtio-pci, emu-net · 参考: OASIS VirtIO Spec（Network Device）、`linux/virtio_net.h`
 
-- [ ] 复用 emu-net 的 TAP 后端，RX/TX 队列和控制队列工作正常，guest 与 host 互通
+- [ ] 复用 emu-net 的 TAP 后端，一对 RX/TX 队列和控制队列工作正常，guest 与 host 互通
 - [ ] 支持 checksum offload 和 TSO，guest 和 TAP 两侧的 offload 设置一致
 - [ ] 同一负载下和 emu-net 对比每包的 exit 次数和吞吐，结论写进笔记
 
@@ -630,13 +630,14 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 - [ ] virtqueue notify 走 ioeventfd，不再产生 MMIO exit 到用户态
 - [ ] MSI-X 中断经 GSI routing 加 irqfd 注入，vector mask 变化时 routing 同步更新
-- [ ] 用 exit-stats 对比开启前后用户态 exit 次数，结论写进笔记
+- [ ] virtio-blk 和 virtio-net 在同一负载下对比开启前后的用户态 exit 次数和吞吐，同一个二进制用参数切换，结论写进笔记
 
 ### vhost-net — 网络数据面进内核
 
 依赖: ioeventfd-irqfd, virtio-net · 参考: `linux/vhost.h`、Linux `drivers/vhost/net.c`
 
 - [ ] 启动参数可以在用户态后端和 vhost-net 之间切换，guest 侧完全一样
+- [ ] virtio-net 支持多队列（`VIRTIO_NET_F_MQ`），TAP 以多队列模式打开，每对队列一个 vhost 线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
 - [ ] 内存表、vring 地址、kick/call fd 正确交给 vhost，guest 内存布局变化时同步更新
 - [ ] 同一负载下对比用户态后端和 vhost-net 的吞吐，结论写进笔记
 

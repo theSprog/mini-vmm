@@ -36,6 +36,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/uio.h>
 
 /* spec 规定 split virtqueue 的 Queue Size 最大 32768 */
 #define VQ_MAX_SIZE 32768
@@ -139,6 +140,26 @@ void vq_fail_elem(struct vq *q, const struct vq_elem *e, const char *why);
 /* 把 e 写进 used ring，written 是写进 in 段的总字节数。只写条目不发布：
  * 驱动看到的 used.idx 要到 vq_flush 才变，这样一批 push 只需一次屏障 */
 void vq_push(struct vq *q, const struct vq_elem *e, uint32_t written);
+
+/* ---- 按字节数处理 chain：驱动怎样切分描述符由它决定，设备只看字节 ---- */
+
+/* n 段的总字节数 */
+uint64_t vq_seg_len(const struct vq_seg *s, unsigned n);
+
+/* 跳过 skip 字节之后的 len 字节，写成 iovec，返回 iovec 数（不超过 n）。
+ * 段里不够这么多字节时只切到末尾 */
+int vq_seg_slice(struct iovec *iov, const struct vq_seg *s, unsigned n, uint64_t skip,
+                 uint64_t len);
+
+/* 把 n 个 iovec 依次拷到 dst。拷出来的值要先检查再使用：之后编译器不会改回去
+ * 重读 guest 内存，guest 在检查之后改它也不影响 */
+void vq_iov_copy_out(void *dst, const struct iovec *iov, int n);
+
+/* 退回最近 n 个由 vq_pop 取出、还没有 vq_push 的 chain，下次 vq_pop 从它们
+ * 重新取。驱动看不到任何变化：avail ring 只由驱动写，设备取没取过不留痕迹。
+ * 用于“取够了才知道能不能用”的场合，例如 virtio-net 把一帧拆进多个接收
+ * buffer，取到一半发现不够 */
+void vq_rewind(struct vq *q, uint16_t n);
 
 /* 发布到目前为止 push 的条目（release 写 used.idx） */
 void vq_flush(struct vq *q);

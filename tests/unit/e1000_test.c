@@ -92,7 +92,7 @@ static uint8_t  g_tx[MAX_FRAMES][16384];
 static uint32_t g_tx_len[MAX_FRAMES];
 static int      g_ntx;
 static int      g_resumes;
-static netdev_receive_fn g_rx_fn;
+static enum netdev_rx_result (*g_rx_fn)(void *, const uint8_t *, size_t);
 static void    *g_rx_opaque;
 
 int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
@@ -113,10 +113,11 @@ int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
 
 void netdev_rx_resume(struct netdev *nd) { (void)nd; g_resumes++; }
 
-void netdev_set_frontend(struct netdev *nd, netdev_receive_fn fn, void *opaque)
+void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
+                         void *opaque)
 {
     (void)nd;
-    g_rx_fn = fn;
+    g_rx_fn = fe->receive;
     g_rx_opaque = opaque;
 }
 
@@ -766,10 +767,10 @@ static void case_rx_basic(void)
     rx(f, 1514);
     CHECK_U64(g16(rxd(0) + 8), 1514, "no FCS");
     frame(f, MAC, 1519);
-    CHECK_U64(rx(f, 1519), NETDEV_RX_DONE, "oversize is dropped, not retried");
+    CHECK_U64(rx(f, 1519), NETDEV_RX_DROPPED, "oversize is dropped, not retried");
     CHECK_U64(rd(E1000_RDH), 1, "nothing written for oversize");
     wr(E1000_RCTL, 0);
-    rx(f, 100);
+    CHECK_U64(rx(f, 100), NETDEV_RX_DROPPED, "RX disabled drops");
     CHECK_U64(rd(E1000_RDH), 1, "RX disabled");
 }
 
@@ -782,7 +783,7 @@ static void case_rx_filter(void)
     T_CASE("RX 过滤：别人的单播丢弃、UPE 接收；组播按 MTA 哈希（MO=0 取位 47:36）");
     fresh();
     rx_setup(0);
-    rx(f, frame(f, other, 64));
+    CHECK_U64(rx(f, frame(f, other, 64)), NETDEV_RX_DROPPED, "reported as dropped");
     CHECK_U64(rd(E1000_RDH), 0, "foreign unicast filtered");
     rx(f, frame(f, MAC, 64));
     CHECK_U64(rd(E1000_RDH), 1, "own unicast via RA0");

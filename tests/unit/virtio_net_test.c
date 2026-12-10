@@ -1,0 +1,1169 @@
+/* tests/unit/virtio_net_test.c — virtio 网卡的收发、控制队列和 offload
+ *
+ * 链接真实的 net.c、virtio.c、virtqueue.c，transport 和事件循环换成桩（同
+ * virtio_blk_test），网络后端换成替身：netdev_send 记下发出去的帧，
+ * netdev_set_offload 记下 TAP 的 offload 设置并且可以假装失败。接收方向由用例
+ * 直接调用 virtio_net_receive 和 virtio_net_rx_batch_end，扮演后端。
+ *
+ * 判据取自 OASIS VirtIO 1.3 第 5.1 节（Network Device）：feature 依赖（5.1.3.1）、
+ * 网络头在两个方向上的规则（5.1.6.2、5.1.6.4）、num_buffers 和接收 buffer 的
+ * 用法（5.1.6.3、5.1.6.4.1）、控制队列命令（5.1.6.5）。TAP 的 offload 标志和
+ * 要求取自 linux drivers/net/tun.c 的 set_offload。补算出的校验和用测试自己的
+ * RFC 1071 实现核对。
+ */
+#define _GNU_SOURCE
+#include <poll.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include <linux/if_tun.h>
+#include <linux/virtio_config.h>
+#include <linux/virtio_ring.h>
+
+#include "vmm.h"
+#include "io_lock.h"
+#include "opts.h"
+#include "io/event_loop.h"
+#include "net/netdev.h"
+#include "virtio/net.h"
+#include "virtio/pci_transport.h"
+#include "harness.h"
+
+int vmm_log_level = -1;
+static char g_last_log[512];
+
+void vmm_log(int level, const char *file, int line, const char *fmt, ...)
+{
+    va_list ap;
+
+    (void)file; (void)line;
+    va_start(ap, fmt);
+    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
+    va_end(ap);
+    if (level <= vmm_log_level)
+        fprintf(stderr, "       [vmm] %s\n", g_last_log);
+}
+
+/* ------------------------------------------------------------------ */
+/* 桩和替身                                                            */
+/* ------------------------------------------------------------------ */
+
+#define RAM_SIZE   0x400000u
+#define QSZ        VIRTIO_NET_QUEUE_SIZE
+static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
+
+static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
+{
+    (void)opaque;
+    if (gpa > RAM_SIZE || len > RAM_SIZE - gpa)
+        return -1;
+    *hva = g_ram + gpa;
+    return 0;
+}
+
+static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[16];
+static unsigned g_nr_evl;
+
+int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
+{
+    (void)loop; (void)events;
+    g_evl[g_nr_evl].fd = fd;
+    g_evl[g_nr_evl].fn = fn;
+    g_evl[g_nr_evl++].opaque = opaque;
+    return VMM_OK;
+}
+
+static unsigned io_run(void)
+{
+    unsigned i, n = 0;
+
+    for (i = 0; i < g_nr_evl; i++) {
+        struct pollfd p = { .fd = g_evl[i].fd, .events = POLLIN };
+
+        if (poll(&p, 1, 0) == 1) {
+            g_evl[i].fn(g_evl[i].opaque, p.fd, POLLIN);
+            n++;
+        }
+    }
+    return n;
+}
+
+static void io_drain(void)
+{
+    while (io_run())
+        ;
+}
+
+int  virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
+                       const struct vmm_attach_ctx *ctx)
+{
+    (void)vp; (void)vd; (void)ctx;
+    abort();
+}
+void virtio_pci_reset(struct virtio_pci *vp) { (void)vp; abort(); }
+
+static unsigned g_notify[VIRTIO_MAX_QUEUES];
+static void t_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_notify[qi]++; }
+static void t_notify_config(struct virtio_dev *vd) { (void)vd; }
+static bool t_dma(struct virtio_dev *vd) { (void)vd; return true; }
+static void t_reset(struct virtio_dev *vd) { (void)vd; }
+static const struct virtio_transport_ops t_ops = {
+    .notify_queue = t_notify_queue, .notify_config = t_notify_config,
+    .dma_enabled = t_dma, .reset = t_reset,
+};
+
+/* 后端替身。发出去的帧只留前 8 帧的内容，其余只计数 */
+#define TX_KEEP 8
+static uint8_t  g_tx[TX_KEEP][70000];
+static size_t   g_tx_len[TX_KEEP];
+static unsigned g_ntx;
+static unsigned g_tun_flags = ~0u;  /* 最后一次 TUNSETOFFLOAD 的值 */
+static unsigned g_offload_calls;
+static bool     g_offload_fail;
+static unsigned g_resumes;
+
+int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
+{
+    size_t off = 0;
+    int i;
+
+    (void)nd;
+    for (i = 0; i < iovcnt; i++) {
+        if (g_ntx < TX_KEEP && off + iov[i].iov_len <= sizeof(g_tx[0]))
+            memcpy(g_tx[g_ntx] + off, iov[i].iov_base, iov[i].iov_len);
+        off += iov[i].iov_len;
+    }
+    if (g_ntx < TX_KEEP)
+        g_tx_len[g_ntx] = off;
+    g_ntx++;
+    return VMM_OK;
+}
+
+int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
+{
+    (void)nd;
+    g_offload_calls++;
+    if (g_offload_fail)
+        return VMM_ERR_SYS;
+    g_tun_flags = tun_flags;
+    return VMM_OK;
+}
+
+void netdev_rx_resume(struct netdev *nd) { (void)nd; g_resumes++; }
+
+void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
+{
+    (void)nd; (void)fe; (void)opaque;
+    abort();
+}
+
+/* ------------------------------------------------------------------ */
+/* 驱动视角                                                            */
+/* ------------------------------------------------------------------ */
+
+#define F(b)        (1ULL << (b))
+#define RXQ         VIRTIO_NET_RXQ
+#define TXQ         VIRTIO_NET_TXQ
+#define CTRLQ       VIRTIO_NET_CTRLQ
+/* 每个队列的三块环各占 4 KiB 之后的一段：描述符表 4 KiB，avail 和 used 各 4 KiB */
+#define RING(qi, p) (0x4000u * (qi) + 0x1000u * (p) + 0x1000u)
+#define BUF         0x20000u
+#define HDR         12
+
+static const uint8_t MAC[6]   = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x57 };
+static const uint8_t OTHER[6] = { 0x52, 0x54, 0x00, 0x99, 0x99, 0x99 };
+static const uint8_t BCAST[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+static const uint8_t MCAST[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb };
+
+/* Linux 驱动会接受的全部 feature */
+#define F_ALL  (F(VIRTIO_NET_F_CSUM) | F(VIRTIO_NET_F_GUEST_CSUM) |                \
+                F(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS) | F(VIRTIO_NET_F_MAC) |       \
+                F(VIRTIO_NET_F_GUEST_TSO4) | F(VIRTIO_NET_F_GUEST_TSO6) |         \
+                F(VIRTIO_NET_F_HOST_TSO4) | F(VIRTIO_NET_F_HOST_TSO6) |           \
+                F(VIRTIO_NET_F_MRG_RXBUF) | F(VIRTIO_NET_F_STATUS) |              \
+                F(VIRTIO_NET_F_CTRL_VQ) | F(VIRTIO_NET_F_CTRL_RX) |               \
+                F(VIRTIO_NET_F_CTRL_MAC_ADDR))
+#define F_NOMRG (F_ALL & ~F(VIRTIO_NET_F_MRG_RXBUF))
+
+static struct vmm_vm     g_vm;
+static struct virtio_net g_n;
+static struct netdev     g_nd;
+static uint32_t          g_buf;                 /* 下一个 buffer 的 GPA */
+static unsigned          g_desc[3];             /* 每个队列下一个空闲描述符 */
+static unsigned          g_qsz[3];              /* 每个队列的 Queue Size */
+static bool              g_have_spare;          /* rx_one 留下的 buffer 还在环里 */
+
+static uint16_t *avail(unsigned qi) { return (uint16_t *)(g_ram + RING(qi, 1)); }
+static uint16_t *used(unsigned qi)  { return (uint16_t *)(g_ram + RING(qi, 2)); }
+static uint32_t used_id(unsigned qi, unsigned i)
+{
+    return ((uint32_t *)(g_ram + RING(qi, 2) + 4))[2 * (i % g_qsz[qi])];
+}
+static uint32_t used_len(unsigned qi, unsigned i)
+{
+    return ((uint32_t *)(g_ram + RING(qi, 2) + 4))[2 * (i % g_qsz[qi]) + 1];
+}
+
+static void device(void)
+{
+    unsigned i;
+
+    for (i = 0; i < g_nr_evl; i++)
+        close(g_evl[i].fd);
+    g_nr_evl = 0;
+    memset(&g_n, 0, sizeof(g_n));
+    virtio_net_init(&g_n, "net", &g_nd, MAC);
+    g_n.vd.transport = &t_ops;
+    g_n.vd.mem.map = map;
+    if (virtio_init(&g_n.vd, &g_vm, NULL) != VMM_OK)
+        exit(1);
+}
+
+static void negotiate(uint64_t features)
+{
+    struct virtio_dev *vd = &g_n.vd;
+
+    virtio_set_status(vd, 3);
+    features |= F(VIRTIO_F_VERSION_1);
+    virtio_set_driver_features(vd, 0, (uint32_t)features);
+    virtio_set_driver_features(vd, 1, (uint32_t)(features >> 32));
+    virtio_set_status(vd, 0xB);
+}
+
+/* 复位、协商、启用三个队列（接收队列大小 rxq_size），DRIVER_OK */
+static void start_sized(uint64_t features, uint16_t rxq_size)
+{
+    struct virtio_dev *vd = &g_n.vd;
+    unsigned i, p;
+
+    virtio_set_status(vd, 0);
+    io_drain();
+    memset(g_ram, 0xCC, sizeof(g_ram));
+    memset(g_ram, 0, BUF);
+    memset(g_notify, 0, sizeof(g_notify));
+    memset(g_desc, 0, sizeof(g_desc));
+    g_buf = BUF;
+    g_ntx = 0;
+    g_resumes = 0;
+    g_qsz[RXQ] = rxq_size;
+    g_have_spare = false;
+    g_qsz[TXQ] = g_qsz[CTRLQ] = QSZ;
+    negotiate(features);
+    CHECK_U64(vd->status, 0xB, "features accepted");
+    virtio_queue_set_size(vd, RXQ, rxq_size);
+    for (i = 0; i < VIRTIO_NET_NR_QUEUES; i++) {
+        for (p = 0; p < 3; p++)
+            virtio_queue_set_addr(vd, i, (enum virtio_ring_part)p, false, RING(i, p));
+        virtio_queue_enable(vd, i);
+    }
+    virtio_set_status(vd, 0xF);
+    CHECK_U64(vd->status, 0xF, "DRIVER_OK");
+}
+
+static void start(uint64_t features) { start_sized(features, QSZ); }
+
+/* 一条 chain。spec 是逐段的描述："o12 o60" 表示 12 和 60 字节设备可读，"i1526"
+ * 表示 1526 字节设备可写。每段的 buffer 之间留 64 字节的 0xCC 作哨兵 */
+struct chain {
+    unsigned head, n;
+    uint8_t *p[16];
+    uint32_t len[16];
+    bool     in[16];
+};
+
+static struct chain chain(unsigned qi, const char *spec)
+{
+    struct chain c = { .head = g_desc[qi] % g_qsz[qi] };
+    struct { uint64_t addr; uint32_t len; uint16_t flags, next; } d;
+
+    while (*spec) {
+        c.in[c.n] = *spec == 'i';
+        c.len[c.n] = (uint32_t)strtoul(spec + 1, (char **)&spec, 10);
+        c.p[c.n] = g_ram + g_buf;
+        spec += strspn(spec, " ");
+        d.addr = g_buf;
+        d.len = c.len[c.n];
+        d.flags = (uint16_t)((c.in[c.n] ? 2 : 0) | (*spec ? 1 : 0));
+        d.next = (uint16_t)((g_desc[qi] + 1) % g_qsz[qi]);
+        memcpy(g_ram + RING(qi, 0) + 16 * (g_desc[qi]++ % g_qsz[qi]), &d, 16);
+        g_buf += c.len[c.n++] + 64;
+    }
+    return c;
+}
+
+/* 把 len 字节依次放进设备可读的各段，从字节流的第 at 个字节开始 */
+static void put(struct chain *c, uint32_t at, const void *src, uint32_t len)
+{
+    const uint8_t *s = src;
+    unsigned i;
+    uint32_t k;
+
+    for (i = 0; i < c->n && len; i++) {
+        if (c->in[i])
+            continue;
+        for (k = 0; k < c->len[i] && len; k++) {
+            if (at) {
+                at--;
+                continue;
+            }
+            c->p[i][k] = *s++;
+            len--;
+        }
+    }
+}
+
+/* 设备可写部分的字节流拷出来 */
+static uint32_t get_in(const struct chain *c, uint8_t *dst, uint32_t max)
+{
+    uint32_t t = 0;
+    unsigned i;
+
+    for (i = 0; i < c->n; i++) {
+        uint32_t k = c->in[i] ? c->len[i] : 0;
+
+        if (k > max - t)
+            k = max - t;
+        memcpy(dst + t, c->p[i], k);
+        t += k;
+    }
+    return t;
+}
+
+static void post(unsigned qi, const struct chain *c)
+{
+    uint16_t *a = avail(qi);
+
+    a[2 + a[1] % g_qsz[qi]] = (uint16_t)c->head;
+    a[1]++;
+}
+
+/* 段与段之间的哨兵都还在 */
+static void check_guards(const struct chain *c, const char *what)
+{
+    unsigned i, k, bad = 0;
+
+    for (i = 0; i < c->n; i++)
+        for (k = 0; k < 64; k++)
+            bad += c->p[i][c->len[i] + k] != 0xCC;
+    CHECK_U64(bad, 0, "%s: bytes written outside the buffers", what);
+}
+
+static void kick(unsigned qi)
+{
+    virtio_kick(&g_n.vd, qi);
+    io_drain();
+}
+
+/* 以太网帧：dst、src=OTHER、EtherType 0x88B5，其余是图样 */
+static uint8_t g_frame[70000];
+
+static size_t frame(const uint8_t *dst, size_t len)
+{
+    size_t i;
+
+    memcpy(g_frame, dst, 6);
+    memcpy(g_frame + 6, OTHER, 6);
+    g_frame[12] = 0x88;
+    g_frame[13] = 0xB5;
+    for (i = 14; i < len; i++)
+        g_frame[i] = (uint8_t)(i * 13 + 5);
+    return len;
+}
+
+/* 后端交来的一帧：网络头 h（NULL 表示全 0）加 g_frame 的前 len 字节 */
+static enum netdev_rx_result rx(const struct virtio_net_hdr_v1 *h, size_t len)
+{
+    static uint8_t buf[sizeof(g_frame) + HDR];
+    struct virtio_net_hdr_v1 zero = { 0 };
+
+    memcpy(buf, h ? h : &zero, HDR);
+    memcpy(buf + HDR, g_frame, len);
+    return virtio_net_receive(&g_n, buf, HDR + len);
+}
+
+static void rx_end(void) { virtio_net_rx_batch_end(&g_n); }
+
+static uint8_t vd_status(void) { return g_n.vd.status; }
+
+/* 控制命令：class、command、数据，一字节 ack。返回 ack */
+static uint8_t ctrl(uint8_t cls, uint8_t cmd, const void *data, uint32_t len)
+{
+    char spec[32];
+    struct chain c;
+    uint8_t hdr[2] = { cls, cmd };
+
+    snprintf(spec, sizeof(spec), len ? "o2 o%u i1" : "o2 i1", len);
+    c = chain(CTRLQ, spec);
+    put(&c, 0, hdr, 2);
+    put(&c, 2, data, len);
+    *c.p[c.n - 1] = 0xAA;
+    post(CTRLQ, &c);
+    kick(CTRLQ);
+    return *c.p[c.n - 1];
+}
+
+#define NEEDS_CSUM  VIRTIO_NET_HDR_F_NEEDS_CSUM
+#define DATA_VALID  VIRTIO_NET_HDR_F_DATA_VALID
+#define NEEDS_RESET VIRTIO_CONFIG_S_NEEDS_RESET
+
+/* RFC 1071 的反码和，和被测代码的实现无关 */
+static uint16_t ones_sum(const uint8_t *p, size_t len)
+{
+    uint64_t s = 0;
+    size_t i;
+
+    for (i = 0; i < len; i++)
+        s += i & 1 ? p[i] : (uint64_t)p[i] << 8;
+    while (s >> 16)
+        s = (s & 0xFFFF) + (s >> 16);
+    return (uint16_t)s;
+}
+
+static uint16_t ones_add(uint16_t a, uint16_t b)
+{
+    uint32_t s = (uint32_t)a + b;
+
+    return (uint16_t)((s & 0xFFFF) + (s >> 16));
+}
+
+/* ------------------------------------------------------------------ */
+/* 用例                                                                */
+/* ------------------------------------------------------------------ */
+
+static void case_config(void)
+{
+    static const struct { uint64_t f; const char *what; } bad[] = {
+        { F(VIRTIO_NET_F_GUEST_TSO4), "GUEST_TSO4 without GUEST_CSUM" },
+        { F(VIRTIO_NET_F_GUEST_TSO6), "GUEST_TSO6 without GUEST_CSUM" },
+        { F(VIRTIO_NET_F_HOST_TSO4), "HOST_TSO4 without CSUM" },
+        { F(VIRTIO_NET_F_HOST_TSO6), "HOST_TSO6 without CSUM" },
+        { F(VIRTIO_NET_F_CTRL_RX), "CTRL_RX without CTRL_VQ" },
+        { F(VIRTIO_NET_F_CTRL_MAC_ADDR), "CTRL_MAC_ADDR without CTRL_VQ" },
+        { F(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS), "CTRL_GUEST_OFFLOADS without CTRL_VQ" },
+    };
+    struct virtio_dev *vd = &g_n.vd;
+    const uint8_t *cfg;
+    uint64_t offered;
+    unsigned i;
+
+    T_CASE("feature and config: MAC, link up, dependencies, TAP offloads follow negotiation");
+    device();
+    cfg = vd->config;
+    CHECK_U64(vd->device_id, 1, "device id");
+    CHECK_U64(vd->config_len, 8, "config ends after status");
+    CHECK(!memcmp(cfg, MAC, 6), "mac");
+    CHECK_U64(cfg[6] | cfg[7] << 8, VIRTIO_NET_S_LINK_UP, "status");
+    offered = virtio_get_device_features(vd, 0) | (uint64_t)virtio_get_device_features(vd, 1) << 32;
+    CHECK_U64(offered, F_ALL | F(VIRTIO_F_VERSION_1) | F(VIRTIO_RING_F_INDIRECT_DESC) |
+              F(VIRTIO_RING_F_EVENT_IDX), "offered features");
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        virtio_set_status(vd, 0);
+        negotiate(bad[i].f);
+        CHECK(!(vd->status & VIRTIO_CONFIG_S_FEATURES_OK), "refused: %s", bad[i].what);
+    }
+    virtio_set_status(vd, 0);
+    negotiate(F_ALL);
+    CHECK_U64(vd->status, 0xB, "all features");
+    CHECK_U64(g_tun_flags, TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6, "TAP offloads");
+    virtio_set_status(vd, 0);
+    CHECK_U64(g_tun_flags, 0, "reset turns the TAP offloads off");
+    negotiate(F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_HOST_TSO4) | F(VIRTIO_NET_F_CSUM));
+    CHECK_U64(g_tun_flags, TUN_F_CSUM, "only what the guest receives");
+    virtio_set_status(vd, 0);
+    g_offload_fail = true;
+    negotiate(F_ALL);
+    g_offload_fail = false;
+    CHECK(!(vd->status & VIRTIO_CONFIG_S_FEATURES_OK), "TAP refusing offloads fails negotiation");
+    virtio_set_status(vd, 0);
+}
+
+/* 发一条 chain，返回发出去的帧数 */
+static unsigned tx_send(const char *spec, const struct virtio_net_hdr_v1 *h, size_t len)
+{
+    struct chain c = chain(TXQ, spec);
+    unsigned before = g_ntx;
+    uint16_t u = used(TXQ)[1];
+
+    put(&c, 0, h, HDR);
+    put(&c, HDR, g_frame, (uint32_t)len);
+    post(TXQ, &c);
+    kick(TXQ);
+    CHECK_U64(used(TXQ)[1], (uint16_t)(u + 1), "%s: returned", spec);
+    CHECK_U64(used_len(TXQ, u), 0, "%s: used len", spec);
+    return g_ntx - before;
+}
+
+static void case_tx(void)
+{
+    static const char *const specs[] = { "o3012", "o5 o7 o3000", "o11 o1 o100 o2900",
+                                         "o12 o1 o1 o1 o2997" };
+    struct virtio_net_hdr_v1 h = { .flags = NEEDS_CSUM | DATA_VALID,
+                                   .gso_type = VIRTIO_NET_HDR_GSO_TCPV4,
+                                   .hdr_len = 54, .gso_size = 1448, .csum_start = 34,
+                                   .csum_offset = 16, .num_buffers = 7 };
+    struct virtio_net_hdr_v1 want = h;
+    unsigned i;
+
+    T_CASE("transmit: any split of header and frame, the TAP gets the checked header");
+    device();
+    start(F_ALL);
+    frame(OTHER, 3000);
+    want.flags = NEEDS_CSUM;
+    want.num_buffers = 0;
+    for (i = 0; i < sizeof(specs) / sizeof(specs[0]); i++) {
+        g_ntx = 0;
+        CHECK_U64(tx_send(specs[i], &h, 3000), 1, "%s: sent", specs[i]);
+        CHECK_U64(g_tx_len[0], HDR + 3000, "%s: length", specs[i]);
+        CHECK(!memcmp(g_tx[0], &want, HDR), "%s: header (DATA_VALID and num_buffers cleared)",
+              specs[i]);
+        CHECK(!memcmp(g_tx[0] + HDR, g_frame, 3000), "%s: frame", specs[i]);
+    }
+    CHECK_U64(g_notify[TXQ] > 0, 1, "completions are notified");
+    CHECK_U64(vd_status(), 0xF, "device still running");
+}
+
+static void case_tx_refused(void)
+{
+    struct virtio_net_hdr_v1 csum = { .flags = NEEDS_CSUM, .csum_start = 34, .csum_offset = 16 };
+    struct virtio_net_hdr_v1 g = { .flags = NEEDS_CSUM, .hdr_len = 54, .gso_size = 1448,
+                                   .csum_start = 34, .csum_offset = 16 };
+
+    T_CASE("transmit: offloads that were not negotiated are dropped, the buffer is returned");
+    device();
+    start(F_NOMRG & ~(F(VIRTIO_NET_F_CSUM) | F(VIRTIO_NET_F_HOST_TSO4) |
+                      F(VIRTIO_NET_F_HOST_TSO6)));
+    frame(OTHER, 3000);
+    CHECK_U64(tx_send("o112", &csum, 100), 0, "NEEDS_CSUM without CSUM");
+    CHECK_U64(g_n.stats.tx_dropped, 1, "counted");
+
+    start(F_ALL & ~F(VIRTIO_NET_F_HOST_TSO6));
+    g.gso_type = VIRTIO_NET_HDR_GSO_TCPV6;
+    CHECK_U64(tx_send("o3012", &g, 3000), 0, "TCPV6 without HOST_TSO6");
+    g.gso_type = VIRTIO_NET_HDR_GSO_UDP;
+    CHECK_U64(tx_send("o3012", &g, 3000), 0, "UFO is never offered");
+    g.gso_type = VIRTIO_NET_HDR_GSO_UDP_L4;
+    CHECK_U64(tx_send("o3012", &g, 3000), 0, "USO is never offered");
+    g.gso_type = VIRTIO_NET_HDR_GSO_TCPV4 | VIRTIO_NET_HDR_GSO_ECN;
+    CHECK_U64(tx_send("o3012", &g, 3000), 0, "ECN is never offered");
+    g.gso_type = VIRTIO_NET_HDR_GSO_TCPV4;
+    g.flags = 0;
+    CHECK_U64(tx_send("o3012", &g, 3000), 0, "GSO without NEEDS_CSUM");
+    g.flags = NEEDS_CSUM;
+    CHECK_U64(tx_send("o3012", &g, 3000), 1, "TCPV4 with HOST_TSO4");
+    CHECK_U64(vd_status(), 0xF, "dropping is not a device error");
+}
+
+static void case_tx_broken(void)
+{
+    struct virtio_net_hdr_v1 h = { 0 };
+    struct chain c;
+
+    T_CASE("transmit: a writable descriptor or a missing header breaks the queue");
+    device();
+    start(F_ALL);
+    frame(OTHER, 60);
+    c = chain(TXQ, "o72 i4");
+    put(&c, 0, &h, HDR);
+    post(TXQ, &c);
+    kick(TXQ);
+    CHECK(vd_status() & NEEDS_RESET, "device-writable descriptor");
+    CHECK_U64(g_ntx, 0, "nothing sent");
+
+    start(F_ALL);
+    c = chain(TXQ, "o11");
+    post(TXQ, &c);
+    kick(TXQ);
+    CHECK(vd_status() & NEEDS_RESET, "11 bytes cannot hold the header");
+
+    start(F_ALL);
+    CHECK_U64(tx_send("o72", &h, 60), 1, "recovers after reset");
+}
+
+static void case_tx_batch(void)
+{
+    struct virtio_net_hdr_v1 h = { 0 };
+    struct chain c;
+    unsigned i;
+
+    T_CASE("transmit: 64 frames per batch, one notification per batch, the rest without a kick");
+    device();
+    start(F_ALL);
+    frame(OTHER, 60);
+    for (i = 0; i < 70; i++) {
+        c = chain(TXQ, "o72");
+        put(&c, 0, &h, HDR);
+        put(&c, HDR, g_frame, 60);
+        post(TXQ, &c);
+    }
+    virtio_kick(&g_n.vd, TXQ);
+    io_run();
+    CHECK_U64(g_ntx, VIRTIO_NET_TX_BATCH, "one batch");
+    CHECK_U64(used(TXQ)[1], VIRTIO_NET_TX_BATCH, "published");
+    CHECK_U64(g_notify[TXQ], 1, "one notification");
+    io_drain();
+    CHECK_U64(g_ntx, 70, "the rest");
+    CHECK_U64(g_notify[TXQ], 2, "and its notification");
+}
+
+static struct chain rx_post(const char *spec)
+{
+    struct chain c = chain(RXQ, spec);
+
+    post(RXQ, &c);
+    return c;
+}
+
+/* 驱动恰好在设备取 buffer 失败之后、打开 kick 之前补充：这次补充不会 kick，
+ * 只有设备打开 kick 后的复查能看到它。单线程里排不出这个先后，所以链接时用
+ * --wrap 截住 vq_kick_enable，在它生效之前补上 g_refill 描述的 buffer */
+static const char *g_refill;
+static struct chain g_refilled;
+bool __real_vq_kick_enable(struct vq *q);
+
+bool __wrap_vq_kick_enable(struct vq *q)
+{
+    if (g_refill) {
+        g_refilled = rx_post(g_refill);
+        g_refill = NULL;
+    }
+    return __real_vq_kick_enable(q);
+}
+
+/* 设备写进一个接收 buffer 的网络头 */
+static struct virtio_net_hdr_v1 rx_hdr(const struct chain *c)
+{
+    struct virtio_net_hdr_v1 h;
+    uint8_t b[HDR];
+
+    get_in(c, b, HDR);
+    memcpy(&h, b, HDR);
+    return h;
+}
+
+static void case_rx_basic(void)
+{
+    static const size_t lens[] = { 60, 100, 1514 };
+    const uint8_t *dsts[] = { MAC, BCAST, MAC };
+    static uint8_t got[1600];
+    struct virtio_net_hdr_v1 h, zero1 = { .num_buffers = 1 };
+    struct chain c[3];
+    unsigned i;
+
+    T_CASE("receive without MRG_RXBUF: one buffer per frame, published at the batch end");
+    device();
+    start(F_NOMRG);
+    for (i = 0; i < 3; i++)
+        c[i] = rx_post("i1526");
+    for (i = 0; i < 3; i++) {
+        frame(dsts[i], lens[i]);
+        CHECK_U64(rx(NULL, lens[i]), NETDEV_RX_DONE, "frame %u", i);
+    }
+    CHECK_U64(used(RXQ)[1], 0, "nothing visible before the batch ends");
+    CHECK_U64(g_notify[RXQ], 0, "no interrupt yet");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 3, "three used entries");
+    CHECK_U64(g_notify[RXQ], 1, "one interrupt for the batch");
+    for (i = 0; i < 3; i++) {
+        frame(dsts[i], lens[i]);
+        CHECK_U64(used_id(RXQ, i), c[i].head, "frame %u: buffer", i);
+        CHECK_U64(used_len(RXQ, i), HDR + lens[i], "frame %u: used len", i);
+        h = rx_hdr(&c[i]);
+        CHECK(!memcmp(&h, &zero1, HDR), "frame %u: header is zero except num_buffers 1", i);
+        get_in(&c[i], got, sizeof(got));
+        CHECK(!memcmp(got + HDR, g_frame, lens[i]), "frame %u: data", i);
+        check_guards(&c[i], "rx");
+    }
+    rx_end();
+    CHECK_U64(g_notify[RXQ], 1, "an empty batch end does not interrupt");
+}
+
+static void case_rx_mergeable(void)
+{
+    static uint8_t got[400];
+    struct chain c[4];
+    uint32_t t = 0;
+    unsigned i;
+
+    T_CASE("receive with MRG_RXBUF: a frame spans buffers, num_buffers in the first one");
+    device();
+    start(F_ALL);
+    c[0] = rx_post("i11 i89");          /* num_buffers 的两个字节分在两段里 */
+    c[1] = rx_post("i100");
+    c[2] = rx_post("i30 i70");
+    c[3] = rx_post("i100");
+    frame(MAC, 250);
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_DONE, "accepted");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 3, "three buffers");
+    CHECK_U64(used_len(RXQ, 0), 100, "first buffer full");
+    CHECK_U64(used_len(RXQ, 1), 100, "second buffer full");
+    CHECK_U64(used_len(RXQ, 2), 62, "rest in the third");
+    for (i = 0; i < 3; i++) {
+        CHECK_U64(used_id(RXQ, i), c[i].head, "buffer %u in order", i);
+        t += get_in(&c[i], got + t, (uint32_t)(sizeof(got) - t));
+        check_guards(&c[i], "mergeable");
+    }
+    CHECK_U64(rx_hdr(&c[0]).num_buffers, 3, "num_buffers");
+    CHECK(!memcmp(got + HDR, g_frame, 250), "data flows across the buffers");
+    frame(MAC, 60);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DONE, "next frame");
+    rx_end();
+    CHECK_U64(used_id(RXQ, 3), c[3].head, "uses the fourth buffer");
+    CHECK_U64(rx_hdr(&c[3]).num_buffers, 1, "num_buffers 1");
+}
+
+static void case_rx_full(void)
+{
+    struct chain c[3];
+
+    T_CASE("receive: not enough buffers returns FULL, gives them back and asks for a kick");
+    device();
+    start(F_ALL);
+    c[0] = rx_post("i100");
+    c[1] = rx_post("i100");
+    kick(RXQ);
+    CHECK_U64(g_resumes, 1, "a kick resumes the backend");
+    CHECK_U64(used(RXQ)[0], VRING_USED_F_NO_NOTIFY, "then kicks are turned off");
+    frame(MAC, 250);
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_FULL, "250 bytes do not fit in 200");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 0, "nothing used");
+    CHECK_U64(g_notify[RXQ], 0, "no interrupt");
+    CHECK_U64(used(RXQ)[0], 0, "the driver is asked to kick after refilling");
+    c[2] = rx_post("i100");
+    kick(RXQ);
+    CHECK_U64(g_resumes, 2, "the refill resumes the backend");
+    CHECK_U64(used(RXQ)[0], VRING_USED_F_NO_NOTIFY, "kicks off again");
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_DONE, "now it fits");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 3, "three buffers");
+    CHECK_U64(used_id(RXQ, 0), c[0].head, "starting with the buffers given back");
+    CHECK_U64(used_id(RXQ, 2), c[2].head, "and the new one");
+
+    rx_post("i100");
+    g_refill = "i200";
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_DONE,
+              "a refill that races with turning kicks on is seen by the recheck");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 5, "two more buffers");
+    CHECK_U64(used_id(RXQ, 4), g_refilled.head, "the second one is the racing refill");
+}
+
+/* 驱动决定要不要 kick（spec 2.7.10，Linux 的 vring_need_event）：avail idx
+ * 从 old 前进到 new 时，越过了 avail_event 才 kick */
+static bool need_event(uint16_t event, uint16_t new_idx, uint16_t old)
+{
+    return (uint16_t)(new_idx - event - 1) < (uint16_t)(new_idx - old);
+}
+
+/* Linux 驱动总会协商 EVENT_IDX，这时“请驱动 kick”写的是 used ring 末尾的
+ * avail_event。环里剩下的 buffer 放不下一个帧时设备留着它们不取，请求的
+ * 必须是驱动下一次补充的 kick */
+static void case_rx_event_idx(void)
+{
+    uint16_t *a, ev;
+
+    T_CASE("receive with EVENT_IDX: buffers left that cannot hold a frame, the refill is kicked");
+    device();
+    start(F_ALL | F(VIRTIO_RING_F_EVENT_IDX));
+    rx_post("i100");
+    frame(MAC, 250);
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_FULL, "250 bytes do not fit in 100");
+    a = avail(RXQ);
+    ev = used(RXQ)[2 + 4 * g_qsz[RXQ]];
+    rx_post("i200");
+    CHECK(need_event(ev, a[1], (uint16_t)(a[1] - 1)),
+          "the driver kicks for the refill (avail_event %u, avail idx %u)", ev, a[1]);
+    kick(RXQ);
+    CHECK_U64(g_resumes, 1, "the kick resumes the backend");
+    CHECK_U64(rx(NULL, 250), NETDEV_RX_DONE, "now it fits");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 2, "both buffers used");
+}
+
+static void case_rx_too_small(void)
+{
+    struct chain c;
+    unsigned i;
+
+    T_CASE("receive: a frame no buffer can hold is dropped, the buffers stay for later frames");
+    device();
+    start(F_NOMRG);
+    c = rx_post("i100");
+    frame(MAC, 200);
+    CHECK_U64(rx(NULL, 200), NETDEV_RX_DROPPED, "without MRG_RXBUF one buffer must hold it");
+    frame(MAC, 60);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DONE, "a small frame");
+    rx_end();
+    CHECK_U64(used_id(RXQ, 0), c.head, "uses the same buffer");
+
+    start_sized(F_ALL, 8);
+    for (i = 0; i < 8; i++)
+        c = rx_post("i16");
+    frame(MAC, 200);
+    CHECK_U64(rx(NULL, 200), NETDEV_RX_DROPPED, "the whole ring holds 128 bytes");
+    frame(MAC, 60);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DONE, "a small frame");
+    rx_end();
+    CHECK_U64(used(RXQ)[1], 5, "72 bytes in 16-byte buffers");
+    CHECK_U64(vd_status(), 0xF, "device still running");
+}
+
+static void case_rx_broken(void)
+{
+    T_CASE("receive: readable descriptors or a mergeable buffer below 12 bytes break the queue");
+    device();
+    start(F_ALL);
+    rx_post("o16 i100");
+    frame(MAC, 60);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DROPPED, "dropped");
+    CHECK(vd_status() & NEEDS_RESET, "device-readable descriptor");
+
+    start(F_ALL);
+    rx_post("i11");
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DROPPED, "dropped");
+    CHECK(vd_status() & NEEDS_RESET, "mergeable buffer shorter than the header");
+
+    start(F_NOMRG);
+    rx_post("i11");
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DROPPED, "too small");
+    CHECK_U64(vd_status(), 0xF, "without MRG_RXBUF a small buffer is legal");
+
+    virtio_set_status(&g_n.vd, 0);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DROPPED, "a reset device drops");
+    negotiate(F_ALL);
+    CHECK_U64(rx(NULL, 60), NETDEV_RX_DROPPED, "so does one before DRIVER_OK");
+}
+
+/* 一帧拿一个 buffer 收下来，返回设备写的网络头，数据拷到 got。帧被丢弃时
+ * buffer 还在环里，留给下一帧 */
+static struct chain g_spare;
+
+static enum netdev_rx_result rx_one(const struct virtio_net_hdr_v1 *h, size_t len,
+                                    struct virtio_net_hdr_v1 *out, uint8_t *got)
+{
+    static uint8_t b[1600];
+    enum netdev_rx_result r;
+
+    if (!g_have_spare)
+        g_spare = rx_post("i1600");
+    g_have_spare = true;
+    r = rx(h, len);
+    rx_end();
+    if (r != NETDEV_RX_DONE)
+        return r;
+    g_have_spare = false;
+    get_in(&g_spare, b, sizeof(b));
+    memcpy(out, b, HDR);
+    memcpy(got, b + HDR, len);
+    return r;
+}
+
+static void case_rx_offloads(void)
+{
+    struct virtio_net_hdr_v1 h = { .flags = NEEDS_CSUM | DATA_VALID, .csum_start = 34,
+                                   .csum_offset = 6 };
+    struct virtio_net_hdr_v1 out, g = { .flags = NEEDS_CSUM, .gso_type = VIRTIO_NET_HDR_GSO_TCPV4,
+                                        .hdr_len = 54, .gso_size = 1448, .csum_start = 34,
+                                        .csum_offset = 16 };
+    static uint8_t got[1600];
+    uint64_t off = F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_GUEST_TSO4) |
+                   F(VIRTIO_NET_F_GUEST_TSO6);
+    uint64_t csum4 = F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_GUEST_TSO4);
+
+    T_CASE("receive offloads: the device completes checksums and drops GSO the guest refuses");
+    device();
+    start(F_ALL & ~off);
+    frame(MAC, 200);
+    g_frame[40] = 0x12;                 /* 校验和字段里预先放好的伪首部和 */
+    g_frame[41] = 0x34;
+    CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DONE, "partial checksum");
+    CHECK_U64(out.flags, 0, "flags cleared without GUEST_CSUM");
+    /* 加回伪首部的和，整个范围的反码和应当是全 1 */
+    CHECK_U64(ones_add(ones_sum(got + 34, 200 - 34), 0x1234), 0xFFFF, "checksum completed");
+    CHECK(!memcmp(got, g_frame, 34), "bytes before csum_start untouched");
+    CHECK_U64(g_n.stats.rx_csum_fixed, 1, "counted");
+    h.flags = DATA_VALID;
+    CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DONE, "validated checksum");
+    CHECK_U64(out.flags, 0, "DATA_VALID cleared without GUEST_CSUM");
+    CHECK(!memcmp(got, g_frame, 200), "data unchanged");
+    h.flags = NEEDS_CSUM;
+    h.csum_start = 190;
+    h.csum_offset = 16;
+    CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DROPPED, "checksum field outside the frame");
+    /* 反码和是全 1 时取反得 0，要写成 0xFFFF：UDP 校验和为 0 表示没有校验和 */
+    memset(g_frame + 34, 0, 200 - 34);
+    g_frame[34] = 0xFF;
+    g_frame[35] = 0xFF;
+    h.csum_start = 34;
+    h.csum_offset = 6;
+    CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DONE, "checksum that folds to zero");
+    CHECK_U64((unsigned)got[40] << 8 | got[41], 0xFFFF, "written as 0xFFFF");
+    CHECK_U64(rx_one(&g, 200, &out, got), NETDEV_RX_DROPPED, "GSO without GUEST_TSO4");
+
+    start(F_ALL);
+    h = (struct virtio_net_hdr_v1){ .flags = NEEDS_CSUM | DATA_VALID | 4, .csum_start = 34,
+                                    .csum_offset = 6 };
+    CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DONE, "partial checksum");
+    CHECK_U64(out.flags, NEEDS_CSUM | DATA_VALID, "passed through, RSC_INFO stripped");
+    CHECK(!memcmp(got, g_frame, 200), "left for the guest to complete");
+    CHECK_U64(rx_one(&g, 200, &out, got), NETDEV_RX_DONE, "TCPV4 GSO");
+    CHECK_U64(out.gso_type, VIRTIO_NET_HDR_GSO_TCPV4, "gso_type");
+    CHECK_U64(out.gso_size, 1448, "gso_size");
+    CHECK_U64(out.hdr_len, 54, "hdr_len");
+    g.gso_type = VIRTIO_NET_HDR_GSO_UDP;
+    CHECK_U64(rx_one(&g, 200, &out, got), NETDEV_RX_DROPPED, "UFO never negotiated");
+    g.gso_type = VIRTIO_NET_HDR_GSO_TCPV4 | VIRTIO_NET_HDR_GSO_ECN;
+    CHECK_U64(rx_one(&g, 200, &out, got), NETDEV_RX_DROPPED, "ECN never negotiated");
+
+    g.gso_type = VIRTIO_NET_HDR_GSO_TCPV6;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET,
+                   &csum4, 8), VIRTIO_NET_OK, "turn TSO6 off");
+    CHECK_U64(g_tun_flags, TUN_F_CSUM | TUN_F_TSO4, "TAP follows");
+    CHECK_U64(rx_one(&g, 200, &out, got), NETDEV_RX_DROPPED, "TCPV6 GSO queued before the change");
+}
+
+/* 收一帧，只关心接受还是丢弃 */
+static enum netdev_rx_result rx_to(const uint8_t *dst)
+{
+    enum netdev_rx_result r;
+
+    frame(dst, 60);
+    r = rx(NULL, 60);
+    rx_end();
+    return r;
+}
+
+static void table(const uint8_t (*uni)[6], uint32_t nu, const uint8_t (*multi)[6], uint32_t nm,
+                  uint8_t want)
+{
+    static uint8_t b[4 + 70 * 6 + 4 + 70 * 6];
+    uint32_t len;
+
+    memcpy(b, &nu, 4);
+    if (nu)
+        memcpy(b + 4, uni, nu * 6);
+    len = 4 + nu * 6;
+    memcpy(b + len, &nm, 4);
+    if (nm)
+        memcpy(b + len + 4, multi, nm * 6);
+    len += 4 + nm * 6;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_TABLE_SET, b, len), want,
+              "TABLE_SET %u unicast %u multicast", nu, nm);
+}
+
+static void case_filter(void)
+{
+    static uint8_t many[65][6];
+    uint8_t on = 1, off = 0;
+    unsigned i;
+
+    T_CASE("receive filter: promisc after reset, own MAC, broadcast, allmulti, MAC tables");
+    device();
+    start(F_ALL);
+    for (i = 0; i < 40; i++)
+        rx_post("i1600");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "promisc after reset");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1), VIRTIO_NET_OK,
+              "promisc off");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DROPPED, "foreign unicast");
+    CHECK_U64(rx_to(MAC), NETDEV_RX_DONE, "own MAC");
+    CHECK_U64(rx_to(BCAST), NETDEV_RX_DONE, "broadcast");
+    CHECK_U64(rx_to(MCAST), NETDEV_RX_DROPPED, "multicast not in the table");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_ALLMULTI, &on, 1), VIRTIO_NET_OK,
+              "allmulti on");
+    CHECK_U64(rx_to(MCAST), NETDEV_RX_DONE, "allmulti");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DROPPED, "allmulti is not promisc");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_ALLMULTI, &off, 1), VIRTIO_NET_OK,
+              "allmulti off");
+    table(&OTHER, 1, &MCAST, 1, VIRTIO_NET_OK);
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "unicast table");
+    CHECK_U64(rx_to(MCAST), NETDEV_RX_DONE, "multicast table");
+    for (i = 0; i < 65; i++)
+        memcpy(many[i], (const uint8_t[6]){ 0x02, 0, 0, 0, 1, (uint8_t)i }, 6);
+    table(many, 65, NULL, 0, VIRTIO_NET_OK);
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "an overflowing unicast table accepts all unicast");
+    CHECK_U64(rx_to(MCAST), NETDEV_RX_DROPPED, "but not multicast");
+    table(NULL, 0, many, 65, VIRTIO_NET_OK);
+    CHECK_U64(rx_to(MCAST), NETDEV_RX_DONE, "an overflowing multicast table");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DROPPED, "unicast table now empty");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &on, 1), VIRTIO_NET_OK,
+              "promisc on");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "promisc");
+    CHECK_U64(vd_status(), 0xF, "device still running");
+}
+
+static void case_mac_addr(void)
+{
+    const uint8_t *cfg = g_n.vd.config;
+    uint8_t off = 0, gen;
+
+    T_CASE("MAC_ADDR_SET: changes the filter and the config space, reset restores mac=");
+    device();
+    start(F_ALL);
+    rx_post("i1600");
+    rx_post("i1600");
+    ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1);
+    gen = g_n.vd.config_generation;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_ADDR_SET, OTHER, 6), VIRTIO_NET_OK,
+              "set");
+    CHECK(!memcmp(cfg, OTHER, 6), "config space mac");
+    CHECK(g_n.vd.config_generation != gen, "config generation changed");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "new address accepted");
+    CHECK_U64(rx_to(MAC), NETDEV_RX_DROPPED, "old address no longer");
+    start(F_ALL);
+    CHECK(!memcmp(cfg, MAC, 6), "reset restores the address from mac=");
+
+    start(F_ALL & ~(F(VIRTIO_NET_F_CTRL_RX) | F(VIRTIO_NET_F_CTRL_MAC_ADDR)));
+    rx_post("i1600");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "without CTRL_RX nothing is filtered");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1), VIRTIO_NET_ERR,
+              "RX class needs CTRL_RX");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_ADDR_SET, OTHER, 6), VIRTIO_NET_ERR,
+              "MAC class needs CTRL_RX");
+    start(F_ALL & ~F(VIRTIO_NET_F_CTRL_MAC_ADDR));
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_ADDR_SET, OTHER, 6), VIRTIO_NET_ERR,
+              "ADDR_SET needs CTRL_MAC_ADDR");
+    CHECK(!memcmp(cfg, MAC, 6), "address unchanged");
+}
+
+/* 任意切分的控制命令：bytes 依次放进 spec 里设备可读的各段，ack 在最后一段 */
+static uint8_t ctrl_raw(const char *spec, const void *bytes, uint32_t len)
+{
+    struct chain c = chain(CTRLQ, spec);
+    uint16_t u = used(CTRLQ)[1];
+
+    put(&c, 0, bytes, len);
+    *c.p[c.n - 1] = 0xAA;
+    post(CTRLQ, &c);
+    kick(CTRLQ);
+    CHECK_U64(used(CTRLQ)[1], (uint16_t)(u + 1), "%s: returned", spec);
+    CHECK_U64(used_len(CTRLQ, u), 1, "%s: used len is the ack byte", spec);
+    return *c.p[c.n - 1];
+}
+
+static void case_ctrl(void)
+{
+    /* TABLE_SET：1 个单播（OTHER）、0 个组播，命令头加数据共 2 + 4 + 6 + 4 字节 */
+    static const uint8_t ts[] = { VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_TABLE_SET,
+                                  1, 0, 0, 0, 0x52, 0x54, 0x00, 0x99, 0x99, 0x99, 0, 0, 0, 0, 0 };
+    static const uint8_t two[] = { VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_TABLE_SET,
+                                   2, 0, 0, 0, 1, 2, 3, 4, 5, 6, 0, 0, 0, 0 };
+    /* 单播表合法（0 项），组播表声明 5 项却没有数据 */
+    static const uint8_t half[] = { VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_TABLE_SET,
+                                    0, 0, 0, 0, 5, 0, 0, 0 };
+    uint64_t v;
+    uint8_t b2[2] = { 0, 0 }, off = 0;
+
+    T_CASE("control queue: any split, malformed commands get ERR and change nothing");
+    device();
+    start(F_ALL);
+    rx_post("i1600");
+    rx_post("i1600");
+    ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1);
+    CHECK_U64(ctrl_raw("o1 o3 o2 o5 o5 i1", ts, 16), VIRTIO_NET_OK, "TABLE_SET split anyhow");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "table applied");
+    CHECK_U64(ctrl_raw("o16 i1", two, 16), VIRTIO_NET_ERR, "2 entries, data for 1");
+    CHECK_U64(ctrl_raw("o17 i1", ts, 17), VIRTIO_NET_ERR, "a trailing byte");
+    CHECK_U64(ctrl_raw("o10 i1", half, 10), VIRTIO_NET_ERR,
+              "a valid unicast list followed by a truncated multicast list");
+    CHECK_U64(rx_to(OTHER), NETDEV_RX_DONE, "the old table is still there");
+    CHECK_U64(ctrl_raw("o1 i1", ts, 1), VIRTIO_NET_ERR, "shorter than class and command");
+    CHECK_U64(ctrl_raw("i1", ts, 0), VIRTIO_NET_ERR, "nothing at all");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, b2, 2), VIRTIO_NET_ERR,
+              "PROMISC with two bytes");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_ALLUNI, &off, 1), VIRTIO_NET_ERR,
+              "ALLUNI needs CTRL_RX_EXTRA");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, 7, NULL, 0), VIRTIO_NET_ERR, "unknown MAC command");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_VLAN, VIRTIO_NET_CTRL_VLAN_ADD, b2, 2), VIRTIO_NET_ERR,
+              "VLAN class not offered");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MAC, VIRTIO_NET_CTRL_MAC_ADDR_SET, OTHER, 5), VIRTIO_NET_ERR,
+              "ADDR_SET with 5 bytes");
+
+    v = F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_GUEST_TSO4);
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 4),
+              VIRTIO_NET_ERR, "offloads with 4 bytes");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, 1, &v, 8), VIRTIO_NET_ERR, "unknown command");
+    v = F(VIRTIO_NET_F_GUEST_TSO4);
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 8),
+              VIRTIO_NET_ERR, "TSO without GUEST_CSUM");
+    v = F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_GUEST_ECN);
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 8),
+              VIRTIO_NET_ERR, "ECN was not negotiated");
+    CHECK_U64(g_tun_flags, TUN_F_CSUM | TUN_F_TSO4 | TUN_F_TSO6, "TAP unchanged");
+    v = 0;
+    g_offload_fail = true;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 8),
+              VIRTIO_NET_ERR, "the TAP refuses");
+    g_offload_fail = false;
+    CHECK_U64(g_n.guest_offloads, F(VIRTIO_NET_F_GUEST_CSUM) | F(VIRTIO_NET_F_GUEST_TSO4) |
+              F(VIRTIO_NET_F_GUEST_TSO6), "guest offloads unchanged");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 8),
+              VIRTIO_NET_OK, "all off");
+    CHECK_U64(g_tun_flags, 0, "TAP off");
+    CHECK_U64(vd_status(), 0xF, "device still running");
+
+    start(F_ALL & ~F(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS));
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &v, 8),
+              VIRTIO_NET_ERR, "needs CTRL_GUEST_OFFLOADS");
+
+    start(F_ALL);
+    {
+        struct chain c = chain(CTRLQ, "o3");
+
+        put(&c, 0, ts, 3);
+        post(CTRLQ, &c);
+        kick(CTRLQ);
+    }
+    CHECK(vd_status() & NEEDS_RESET, "a command without an ack byte breaks the queue");
+}
+
+static void case_device_opts(void)
+{
+    static const char *const bad[] = { "mac=52:54:00:12:34:56", "netdev=n0,mac=01:00:5e:00:00:01",
+                                       "netdev=n0,mac=52:54:00:12:34" };
+    struct opts o;
+    void *dev = NULL;
+    unsigned i;
+
+    T_CASE("--device virtio-net-pci: netdev is required, mac is checked");
+    for (i = 0; i < 3; i++) {
+        CHECK_U64(opts_parse(&o, "--device", bad[i], NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_ERR_INVAL, "%s", bad[i]);
+        opts_free(&o);
+    }
+    CHECK_U64(opts_parse(&o, "--device", "netdev=n0", NULL), VMM_OK, "parse");
+    CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "defaults");
+    opts_free(&o);
+    free(dev);
+}
+
+int main(int argc, char **argv)
+{
+    T_MAIN_BEGIN();
+    if (argc > 1 && !strcmp(argv[1], "-v"))
+        vmm_log_level = 3;
+    /* 只兜处理写成死循环，正常不到一秒 */
+    alarm(30);
+    io_lock_init(&g_vm);
+
+    case_config();
+    case_tx();
+    case_tx_refused();
+    case_tx_broken();
+    case_tx_batch();
+    case_rx_basic();
+    case_rx_mergeable();
+    case_rx_full();
+    case_rx_event_idx();
+    case_rx_too_small();
+    case_rx_broken();
+    case_rx_offloads();
+    case_filter();
+    case_mac_addr();
+    case_ctrl();
+    case_device_opts();
+    return T_SUMMARY();
+}

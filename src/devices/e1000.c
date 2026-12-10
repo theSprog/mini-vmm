@@ -11,6 +11,7 @@
 
 #include "vmm.h"
 #include "opts.h"
+#include "net/checksum.h"
 #include "net/netdev.h"
 #include "devices/e1000.h"
 
@@ -320,24 +321,6 @@ static void e1000_reset(struct e1000 *s)
 /* ------------------------------------------------------------------ */
 /* 校验和                                                              */
 /* ------------------------------------------------------------------ */
-
-static uint32_t csum_add(uint32_t sum, const uint8_t *p, uint32_t len)
-{
-    uint32_t i;
-
-    for (i = 0; i + 1 < len; i += 2)
-        sum += get_be16(p + i);
-    if (len & 1)
-        sum += (uint32_t)p[len - 1] << 8;
-    return sum;
-}
-
-static uint16_t csum_fold(uint32_t sum)
-{
-    while (sum >> 16)
-        sum = (sum & 0xFFFF) + (sum >> 16);
-    return (uint16_t)~sum;
-}
 
 /* 对 [css, cse] 求和（cse 为 0 表示到包尾，含端点），取反后写到 cso。
  * 被求和的范围包含校验和字段当时的内容：驱动在那里预先放了伪首部的和
@@ -814,7 +797,7 @@ static enum netdev_rx_result e1000_receive(void *opaque, const uint8_t *frame, s
     uint32_t rctl, vet, max, total;
     uint8_t status = E1000_RXD_STAT_IXSM;
     uint16_t special = 0;
-    enum netdev_rx_result res = NETDEV_RX_DONE;
+    enum netdev_rx_result res = NETDEV_RX_DROPPED;
     bool tagged;
 
     pthread_mutex_lock(&s->vm->io_lock);
@@ -859,12 +842,17 @@ static enum netdev_rx_result e1000_receive(void *opaque, const uint8_t *frame, s
         total -= VLAN_HLEN;
     }
 
-    if (!rx_ring_put(s, total, status, special))
-        res = NETDEV_RX_FULL;
+    res = rx_ring_put(s, total, status, special) ? NETDEV_RX_DONE : NETDEV_RX_FULL;
 out:
     pthread_mutex_unlock(&s->vm->io_lock);
     return res;
 }
+
+/* 不要网络头：e1000 自己完成校验和与 TSO，后端收发线上的普通帧。每帧在
+ * rx_ring_put 里就写好描述符、按中断节流规则置 ICR，不需要批末回调 */
+static const struct netdev_frontend e1000_frontend = {
+    .receive = e1000_receive,
+};
 
 /* ------------------------------------------------------------------ */
 /* 寄存器分发                                                          */
@@ -1130,36 +1118,14 @@ int e1000_init(struct e1000 *s, const uint8_t mac[6])
     return VMM_OK;
 }
 
-static int parse_mac(const char *str, uint8_t mac[6])
-{
-    unsigned int b[6];
-    char tail;
-    int i;
-
-    if (sscanf(str, "%2x:%2x:%2x:%2x:%2x:%2x%c", &b[0], &b[1], &b[2], &b[3],
-               &b[4], &b[5], &tail) != 6)
-        return VMM_ERR_INVAL;
-    for (i = 0; i < 6; i++)
-        mac[i] = (uint8_t)b[i];
-    return VMM_OK;
-}
-
 static int e1000_create(const struct opts *o, void **dev)
 {
-    const char *m = opts_get(o, "mac");
     struct e1000 *s;
     uint8_t mac[6];
 
-    if (!opts_require(o, "netdev"))
+    if (!opts_require(o, "netdev") ||
+        opts_get_mac(o, "mac", E1000_DEFAULT_MAC, mac) != VMM_OK)
         return VMM_ERR_INVAL;
-    if (parse_mac(m ? m : E1000_DEFAULT_MAC, mac) != VMM_OK) {
-        vmm_err("%s %s: mac '%s' is not of the form xx:xx:xx:xx:xx:xx", o->what, o->arg, m);
-        return VMM_ERR_INVAL;
-    }
-    if (mac[0] & 1) {
-        vmm_err("%s %s: mac '%s' is a multicast address", o->what, o->arg, m);
-        return VMM_ERR_INVAL;
-    }
     s = calloc(1, sizeof(*s));
     if (!s)
         return VMM_ERR_NOMEM;
@@ -1187,7 +1153,7 @@ static int e1000_attach(const struct vmm_device *d, const struct vmm_attach_ctx 
                                    .opaque = s, .read = mmio_read, .write = mmio_write };
     p->bars[2] = (struct pci_bar){ .type = PCI_BAR_IO, .size = E1000_IO_SIZE,
                                    .opaque = s, .read = io_read, .write = io_write };
-    netdev_set_frontend(s->net, e1000_receive, s);
+    netdev_set_frontend(s->net, &e1000_frontend, s);
     vmm_info("e1000: mac %02x:%02x:%02x:%02x:%02x:%02x, netdev %s", s->mac[0], s->mac[1],
              s->mac[2], s->mac[3], s->mac[4], s->mac[5], s->net->id);
     return pci_register_device(ctx->pci, p);

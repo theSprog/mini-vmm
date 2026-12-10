@@ -397,6 +397,54 @@ bool vq_should_interrupt(struct vq *q)
     return !(ld16(&q->avail->flags) & VQ_AVAIL_F_NO_INTERRUPT);
 }
 
+uint64_t vq_seg_len(const struct vq_seg *s, unsigned n)
+{
+    uint64_t t = 0;
+
+    while (n--)
+        t += (s++)->len;
+    return t;
+}
+
+int vq_seg_slice(struct iovec *iov, const struct vq_seg *s, unsigned n, uint64_t skip,
+                 uint64_t len)
+{
+    int k = 0;
+
+    for (; n && len; n--, s++) {
+        uint64_t part;
+
+        if (skip >= s->len) {
+            skip -= s->len;
+            continue;
+        }
+        part = s->len - skip;
+        if (part > len)
+            part = len;
+        iov[k].iov_base  = (uint8_t *)s->hva + skip;
+        iov[k++].iov_len = part;
+        len -= part;
+        skip = 0;
+    }
+    return k;
+}
+
+void vq_iov_copy_out(void *dst, const struct iovec *iov, int n)
+{
+    uint8_t *d = dst;
+
+    for (; n--; iov++) {
+        memcpy(d, iov->iov_base, iov->iov_len);
+        d += iov->iov_len;
+    }
+    __asm__ __volatile__("" ::: "memory");
+}
+
+void vq_rewind(struct vq *q, uint16_t n)
+{
+    q->last_avail = (uint16_t)(q->last_avail - n);
+}
+
 void vq_kick_disable(struct vq *q)
 {
     if (!q->enabled || q->broken)

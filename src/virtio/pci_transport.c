@@ -177,8 +177,7 @@ static uint32_t common_read(struct virtio_pci *vp, uint32_t off)
     case VIRTIO_PCI_COMMON_MSIX:     return vp->config_vector;
     case VIRTIO_PCI_COMMON_NUMQ:     return vd->nr_queues;
     case VIRTIO_PCI_COMMON_STATUS:   return vd->status;
-    /* device-specific configuration 在运行期间不变，generation 也就不变 */
-    case VIRTIO_PCI_COMMON_CFGGENERATION: return 0;
+    case VIRTIO_PCI_COMMON_CFGGENERATION: return vd->config_generation;
     case VIRTIO_PCI_COMMON_Q_SELECT: return vp->queue_select;
     default:                         return queue_field_read(vp, off);
     }

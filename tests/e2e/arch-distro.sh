@@ -563,13 +563,13 @@ $(sed "s/^/$run| /" "$WORK/bl-$run.out")"
     # 这么多帧；两个方向各有数据帧和对端的 ACK，所以 tx、rx 各自都要达到
     min_frames=$(( $(numfmt --from=iec "$IPERF_BYTES") / 1514 ))
     check_case "网络：tx、rx 各比空载多出至少 $min_frames 帧（$IPERF_BYTES / 1514 字节），列出每帧的 exit"
-    tx=$(( $(bl_vmm 'netdev n0: rx \d+ frames, \d+ pauses, \d+ errors; tx \K[0-9]+' net || echo 0) -
-           $(bl_vmm 'netdev n0: rx \d+ frames, \d+ pauses, \d+ errors; tx \K[0-9]+' idle || echo 0) ))
+    tx=$(( $(bl_vmm 'netdev n0: rx \d+ frames, \d+ dropped by the NIC, \d+ pauses, \d+ errors; tx \K[0-9]+' net || echo 0) -
+           $(bl_vmm 'netdev n0: rx \d+ frames, \d+ dropped by the NIC, \d+ pauses, \d+ errors; tx \K[0-9]+' idle || echo 0) ))
     rx=$(( $(bl_vmm 'netdev n0: rx \K[0-9]+' net || echo 0) - $(bl_vmm 'netdev n0: rx \K[0-9]+' idle || echo 0) ))
     bl_header net frame
-    bl_row "netdev n0 tx frames" idle net $((tx + rx)) bl_vmm 'netdev n0: rx \d+ frames, \d+ pauses, \d+ errors; tx \K[0-9]+'
+    bl_row "netdev n0 tx frames" idle net $((tx + rx)) bl_vmm 'netdev n0: rx \d+ frames, \d+ dropped by the NIC, \d+ pauses, \d+ errors; tx \K[0-9]+'
     bl_row "netdev n0 rx frames" idle net $((tx + rx)) bl_vmm 'netdev n0: rx \K[0-9]+'
-    bl_row "netdev n0 rx pauses" idle net $((tx + rx)) bl_vmm 'netdev n0: rx \d+ frames, \K[0-9]+'
+    bl_row "netdev n0 rx pauses" idle net $((tx + rx)) bl_vmm 'netdev n0: rx \d+ frames, \d+ dropped by the NIC, \K[0-9]+'
     bl_row "e1000.bar0 MMIO exits" idle net $((tx + rx)) bl_stat e1000.bar0
     bl_row "user-space exits" idle net $((tx + rx)) bl_stat total
     bl_row "KVM exits" idle net $((tx + rx)) bl_stat exits

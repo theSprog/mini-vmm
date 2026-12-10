@@ -20,6 +20,7 @@
 #include <linux/if_tun.h>
 
 #include "vmm.h"
+#include "net/netdev.h"
 #include "net/tap.h"
 
 /* 接口没 up 时往 TAP 写会得到 EIO（tun_get_user 检查 IFF_UP），guest 发出
@@ -40,7 +41,26 @@ static void warn_if_down(const char *id, const char *ifname)
     close(s);
 }
 
-int tap_open(const char *id, const char *ifname, int *fd_out)
+/* 打开之后的设置。offload 无条件清零：TUNSETOFFLOAD 的结果记在接口上，
+ * 预先建好的持久 TAP 会留着上一个使用者的设置。没有网络头的前端拿到 GSO
+ * 大帧或者只有部分校验和的帧，既分辨不出来也处理不了；有网络头的前端在
+ * guest 协商之前也不能收到这些帧 */
+static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
+{
+    int sz = NETDEV_VNET_HDR_LEN;
+
+    if (vnet_hdr && ioctl(fd, TUNSETVNETHDRSZ, &sz) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETVNETHDRSZ %d: %s", id, ifname, sz, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    if (ioctl(fd, TUNSETOFFLOAD, 0UL) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETOFFLOAD 0: %s", id, ifname, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
+int tap_open(const char *id, const char *ifname, bool vnet_hdr, int *fd_out)
 {
     struct ifreq ifr;
     int fd;
@@ -53,7 +73,7 @@ int tap_open(const char *id, const char *ifname, int *fd_out)
     }
 
     memset(&ifr, 0, sizeof(ifr));
-    ifr.ifr_flags = IFF_TAP | IFF_NO_PI;
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI | (vnet_hdr ? IFF_VNET_HDR : 0);
     /* 长度在解析阶段已经限制在 IFNAMSIZ - 1 以内 */
     memcpy(ifr.ifr_name, ifname, strlen(ifname) + 1);
     if (ioctl(fd, TUNSETIFF, &ifr) < 0) {
@@ -77,7 +97,12 @@ int tap_open(const char *id, const char *ifname, int *fd_out)
         return VMM_ERR_SYS;
     }
 
-    vmm_info("netdev %s: TAP %s attached", id, ifr.ifr_name);
+    if (tap_setup(id, ifr.ifr_name, fd, vnet_hdr) != VMM_OK) {
+        close(fd);
+        return VMM_ERR_SYS;
+    }
+    vmm_info("netdev %s: TAP %s attached%s", id, ifr.ifr_name,
+             vnet_hdr ? " with virtio net headers" : "");
     warn_if_down(id, ifr.ifr_name);
     *fd_out = fd;
     return VMM_OK;

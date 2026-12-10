@@ -1,0 +1,287 @@
+# tests/mutants/virtio-net.py — 里程碑 virtio-net 的源码变异体，由 tests/mutate.py
+# 读取
+#
+# 收发路径、接收过滤、offload 修正、控制队列和 feature 协商都能由单元测试
+# virtio_net_test 挡住。判据是 OASIS VirtIO 1.3 的第 5.1 节。
+#
+# TAP 的 ioctl 在 virtio_net_test 里是替身，真的下发到内核没有只能靠整机
+# 运行看出来，这两个是 e2e mutant（suite=），只在点名运行或带 --e2e 时跑：
+#   tests/mutate.py virtio-net
+
+NET = "src/virtio/net.c"
+NETDEV = "src/net/netdev.c"
+TAP = "src/net/tap.c"
+T = ["virtio_net_test"]
+
+MUTANTS = [
+    dict(
+        name="mrg-num-buffers-one",
+        breaks="5.1.6.4: num_buffers is the number of buffers the packet spans",
+        file=NET,
+        old="    nbuf = htole16((uint16_t)nb);\n",
+        new="    nbuf = htole16(1);\n",
+        tests=T,
+    ),
+    dict(
+        name="mrg-partial-not-rewound",
+        breaks="buffers taken for a frame that does not fit go back to the driver unseen",
+        file=NET,
+        old="        case VQ_EMPTY:\n            vq_rewind(q, (uint16_t)nb);\n",
+        new="        case VQ_EMPTY:\n",
+        tests=T,
+    ),
+    dict(
+        name="no-mrg-spans-buffers",
+        breaks="5.1.6.3.1: without MRG_RXBUF each packet uses a single buffer",
+        file=NET,
+        old="limit = n->mrg_rxbuf ? q->cfg.num : 1,",
+        new="limit = q->cfg.num,",
+        tests=T,
+    ),
+    dict(
+        name="rx-readable-buffer-accepted",
+        breaks="2.7.4: receive buffers are device-writable only",
+        file=NET,
+        old="        if (e.n_out)\n            return rx_broken",
+        new="        if (0)\n            return rx_broken",
+        tests=T,
+    ),
+    dict(
+        name="rx-full-no-recheck",
+        breaks="buffers added before the kick request takes effect are used without a kick",
+        file=NET,
+        old="    if (r == NETDEV_RX_FULL && vq_kick_enable(queue(n, VIRTIO_NET_RXQ)))\n",
+        new="    if (r == NETDEV_RX_FULL && (vq_kick_enable(queue(n, VIRTIO_NET_RXQ)), 0))\n",
+        tests=T,
+    ),
+    dict(
+        name="rx-notify-per-frame-missing",
+        breaks="a batch of received frames is published and signalled at its end",
+        file=NET,
+        old="    if (n->rx_pushed) {\n",
+        new="    if (0) {\n",
+        tests=T,
+    ),
+    dict(
+        name="filter-ignores-own-mac",
+        breaks="5.1.6.5.1: a frame to the device's own MAC is always received",
+        file=NET,
+        old="    return !memcmp(dst, n->cfg.mac, ETH_ALEN) || f->uni_overflow ||\n",
+        new="    return f->uni_overflow ||\n",
+        tests=T,
+    ),
+    dict(
+        name="filter-drops-broadcast",
+        breaks="broadcast is received whatever the multicast filter says",
+        file=NET,
+        old="        if (!memcmp(dst, \"\\xff\\xff\\xff\\xff\\xff\\xff\", ETH_ALEN))\n            return true;\n",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="filter-allmulti-ignored",
+        breaks="ALLMULTI receives every multicast frame",
+        file=NET,
+        old="        return f->allmulti || f->multi_overflow ||",
+        new="        return f->multi_overflow ||",
+        tests=T,
+    ),
+    dict(
+        name="filter-overflow-drops",
+        breaks="a MAC table larger than the device's means accept all of that class",
+        file=NET,
+        old="    *overflow = entries > VIRTIO_NET_MAC_TABLE;\n",
+        new="    *overflow = false;\n",
+        tests=T,
+    ),
+    dict(
+        name="mac-table-half-applied",
+        breaks="a malformed TABLE_SET leaves the previous filter in place",
+        file=NET,
+        old="        if (!ctrl_mac_list(r, f.uni, &f.n_uni, &f.uni_overflow) ||\n"
+            "            !ctrl_mac_list(r, f.multi, &f.n_multi, &f.multi_overflow) || r->left)\n",
+        new="        if (!ctrl_mac_list(r, n->filter.uni, &n->filter.n_uni, &n->filter.uni_overflow) ||\n"
+            "            !ctrl_mac_list(r, n->filter.multi, &n->filter.n_multi,\n"
+            "                           &n->filter.multi_overflow) || r->left)\n"
+            "            return ctrl_err(n, \"MAC table entries do not match the data length\");\n"
+            "        f = n->filter;\n"
+            "        if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="mac-set-no-generation",
+        breaks="2.4.1: a config change the driver can race with bumps config_generation",
+        file=NET,
+        old="        ctrl_read(r, n->cfg.mac, ETH_ALEN);\n        n->vd.config_generation++;\n",
+        new="        ctrl_read(r, n->cfg.mac, ETH_ALEN);\n",
+        tests=T,
+    ),
+    dict(
+        name="mac-set-without-feature",
+        breaks="MAC_ADDR_SET is refused unless CTRL_MAC_ADDR was negotiated",
+        file=NET,
+        old="        if (!negotiated(n, VIRTIO_NET_F_CTRL_MAC_ADDR))\n",
+        new="        if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="rx-gso-not-checked",
+        breaks="5.1.6.4.1: the device never sends a GSO type the driver does not accept",
+        file=NET,
+        old="    if (gso != VIRTIO_NET_HDR_GSO_NONE && (!need || !(n->guest_offloads & FEATURE(need)))) {\n",
+        new="    if (gso != VIRTIO_NET_HDR_GSO_NONE && !need) {\n",
+        tests=T,
+    ),
+    dict(
+        name="rx-csum-not-completed",
+        breaks="5.1.6.4.1: without GUEST_CSUM the device delivers a fully checksummed frame",
+        file=NET,
+        old="        if (h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) {\n            memcpy(n->fixbuf, *data, len);\n",
+        new="        if (0) {\n            memcpy(n->fixbuf, *data, len);\n",
+        tests=T,
+    ),
+    dict(
+        name="rx-csum-zero-kept",
+        breaks="a computed checksum of zero is sent as 0xFFFF, zero means none for UDP",
+        file=NET,
+        old="    if (c == 0)\n        c = 0xFFFF;\n",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="rx-csum-range-unchecked",
+        breaks="a checksum position outside the frame is not written",
+        file=NET,
+        old="    if ((size_t)start + off + 2 > len)\n",
+        new="    if ((size_t)start > len)\n",
+        tests=T,
+    ),
+    dict(
+        name="tx-csum-without-feature",
+        breaks="5.1.6.2.1: NEEDS_CSUM needs VIRTIO_NET_F_CSUM",
+        file=NET,
+        old="    if ((h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) && !negotiated(n, VIRTIO_NET_F_CSUM))\n",
+        new="    if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="tx-gso-without-feature",
+        breaks="5.1.6.2.1: a GSO type needs its HOST_TSO feature",
+        file=NET,
+        old="(gso == VIRTIO_NET_HDR_GSO_TCPV6 && negotiated(n, VIRTIO_NET_F_HOST_TSO6))",
+        new="gso == VIRTIO_NET_HDR_GSO_TCPV6",
+        tests=T,
+    ),
+    dict(
+        name="tx-device-flags-passed",
+        breaks="DATA_VALID is a device-to-driver flag and never reaches the backend",
+        file=NET,
+        old="        h.flags &= VIRTIO_NET_HDR_F_NEEDS_CSUM;\n",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="tx-batch-unbounded",
+        breaks="a transmit batch ends after VIRTIO_NET_TX_BATCH frames",
+        file=NET,
+        old="        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, &e))\n            left--;\n",
+        new="        while (vq_pop(q, &e) == VQ_GOT && tx_one(n, &e))\n            left--;\n",
+        tests=T,
+    ),
+    dict(
+        name="ctrl-ack-not-written",
+        breaks="5.1.6.5: the device writes the ack byte of every command",
+        file=NET,
+        old="    *(uint8_t *)e->seg[e->n_out].hva = ack;\n",
+        new="    (void)ack;\n",
+        tests=T,
+    ),
+    dict(
+        name="ctrl-rx-without-feature",
+        breaks="5.1.6.5.2.2: RX and MAC commands need CTRL_RX",
+        file=NET,
+        old="        if (!negotiated(n, VIRTIO_NET_F_CTRL_RX))\n",
+        new="        if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="offloads-not-negotiated-accepted",
+        breaks="5.1.6.5.8.2: GUEST_OFFLOADS_SET cannot enable an offload that was not negotiated",
+        file=NET,
+        old="    if (v & ~allowed)\n",
+        new="    if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="offloads-tso-without-csum",
+        breaks="TSO reception without GUEST_CSUM is refused",
+        file=NET,
+        old="    if ((v & ~FEATURE(VIRTIO_NET_F_GUEST_CSUM)) && !(v & FEATURE(VIRTIO_NET_F_GUEST_CSUM)))\n",
+        new="    if (0)\n",
+        tests=T,
+    ),
+    dict(
+        name="offloads-tap-failure-ignored",
+        breaks="the guest's offloads change only when the TAP accepted them",
+        file=NET,
+        old="    if (r == VMM_OK) {\n        vmm_dbg(\"%s: guest offloads",
+        new="    if (1) {\n        vmm_dbg(\"%s: guest offloads",
+        tests=T,
+    ),
+    dict(
+        name="feature-deps-unchecked",
+        breaks="5.1.3.1: FEATURES_OK is refused when a feature misses its dependency",
+        file=NET,
+        old="        if ((f & FEATURE(feature_deps[i].feature)) && !(f & FEATURE(feature_deps[i].requires))) {\n",
+        new="        if (0) {\n",
+        tests=T,
+    ),
+    dict(
+        name="negotiation-keeps-offloads",
+        breaks="5.1.6.5.8.1: negotiation enables every negotiated guest offload",
+        file=NET,
+        old="    if (set_guest_offloads(n, f & VIRTIO_NET_GUEST_OFFLOADS) != VMM_OK)\n        return false;\n",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="reset-keeps-mac",
+        breaks="reset restores the configured MAC",
+        file=NET,
+        old="        memcpy(n->cfg.mac, n->perm_mac, ETH_ALEN);\n",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="reset-keeps-filter",
+        breaks="after reset the device receives everything until the driver sets a filter",
+        file=NET,
+        old="    n->filter.promisc = true;\n    n->rx_pushed = false;\n",
+        new="    n->rx_pushed = false;\n",
+        tests=T,
+    ),
+    dict(
+        name="rxq-kick-stays-on",
+        breaks="a refill kick is only wanted while the receive ring is full",
+        file=NET,
+        old="        vq_kick_disable(queue(n, VIRTIO_NET_RXQ));\n        netdev_rx_resume(n->net);\n",
+        new="        netdev_rx_resume(n->net);\n",
+        tests=T,
+    ),
+    dict(
+        name="tap-offload-not-applied",
+        breaks="the TAP hands GSO frames to the guest only after TUNSETOFFLOAD enables them",
+        file=NETDEV,
+        old="    if (ioctl(nd->fd, TUNSETOFFLOAD, (unsigned long)tun_flags) < 0) {\n",
+        new="    if (0) {\n",
+        suite="virtio-net",
+    ),
+    dict(
+        name="tap-header-size-default",
+        breaks="the TAP's virtio net header is 12 bytes like the device's, not the 10-byte default",
+        file=TAP,
+        old="    if (vnet_hdr && ioctl(fd, TUNSETVNETHDRSZ, &sz) < 0) {\n",
+        new="    if (0) {\n",
+        suite="virtio-net",
+    ),
+]

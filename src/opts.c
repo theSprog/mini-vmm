@@ -163,6 +163,25 @@ int opts_get_bool(const struct opts *o, const char *key, bool def, bool *out)
     return opts_fail(o, "property '%s' must be 'on' or 'off', not '%s'", key, v);
 }
 
+int opts_get_mac(const struct opts *o, const char *key, const char *def, uint8_t mac[6])
+{
+    const char *v = opts_get(o, key);
+    unsigned b[6];
+    char tail;
+    int i;
+
+    if (!v)
+        v = def;
+    if (sscanf(v, "%2x:%2x:%2x:%2x:%2x:%2x%c", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5],
+               &tail) != 6 || strspn(v, "0123456789abcdefABCDEF:") != strlen(v))
+        return opts_fail(o, "%s '%s' is not of the form xx:xx:xx:xx:xx:xx", key, v);
+    if (b[0] & 1)
+        return opts_fail(o, "%s '%s' is a multicast address", key, v);
+    for (i = 0; i < 6; i++)
+        mac[i] = (uint8_t)b[i];
+    return VMM_OK;
+}
+
 int opts_get_uint(const struct opts *o, const char *key, unsigned min,
                   unsigned max, unsigned def, unsigned *out)
 {

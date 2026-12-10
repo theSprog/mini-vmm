@@ -57,6 +57,14 @@ struct virtio_dev_ops {
      * 按 virtqueue.h 的标准循环处理队列 qi。返回 true 表示因为处理够了一批
      * 而停下、队列里可能还有请求 */
     bool (*handle_queue)(struct virtio_dev *vd, unsigned qi);
+    /* 可选。驱动置 FEATURES_OK 时、本层的检查通过之后调用，持 io_lock。
+     * 设备检查自己的 feature 之间的依赖（spec 2.2.1 的 “requires”），返回
+     * false 拒绝；返回 true 时这组 feature 就是协商结果，设备据此设置自己的
+     * 状态 */
+    bool (*accept_features)(struct virtio_dev *vd, uint64_t features);
+    /* 可选。设备复位（驱动写 0、整机复位）时调用，持 io_lock，清掉设备类型
+     * 自己的状态 */
+    void (*reset)(struct virtio_dev *vd);
 };
 
 /* transport 提供给本层的服务，都在持 io_lock 时调用 */
@@ -94,10 +102,12 @@ struct virtio_dev {
     const struct virtio_dev_ops *ops;
     unsigned                     nr_queues;
     uint16_t                     queue_size;    /* 每个队列的最大 Queue Size */
-    /* device-specific configuration，小端、驱动只读，运行期间不变；没有时
-     * config_len 为 0 */
+    /* device-specific configuration，小端、驱动只读；没有时 config_len 为 0。
+     * 设备改动它时（持 io_lock）同时加 config_generation，驱动据此发现一次
+     * 多字节读取中间内容变过（spec 的 Device Configuration Space 一节） */
     const void                  *config;
     unsigned                     config_len;
+    uint8_t                      config_generation;
 
     /* 由 transport 在 virtio_init 之前填写 */
     const struct virtio_transport_ops *transport;
@@ -143,11 +153,17 @@ void virtio_kick(struct virtio_dev *vd, unsigned qi);
 
 /* ---- 设备语义调用 ---- */
 
+/* 队列 qi 此刻能不能处理：设备处于 DRIVER_OK 且没有要求复位，队列已启用、
+ * 没坏，Bus Master 开着。handle_queue 由本层检查过才调用；设备在别的时机
+ * （例如后端送来数据）访问队列之前自己调用它 */
+bool virtio_queue_live(struct virtio_dev *vd, unsigned qi);
+
 /* vq_flush 之后调用：按通知抑制规则决定要不要发 used buffer 通知 */
 void virtio_queue_notify(struct virtio_dev *vd, unsigned qi);
 
-/* 设备进入需要复位才能恢复的状态。why 是英文短语。队列坏掉不用设备自己
- * 调，handle_queue 返回后本层会检查 */
+/* 设备进入需要复位才能恢复的状态。why 是英文短语。handle_queue 里队列坏掉
+ * 不用设备自己调，返回后本层会检查；别的时机访问队列时由设备检查 vq_broken
+ * 后调用 */
 void virtio_device_error(struct virtio_dev *vd, const char *why);
 
 /* ---- 诊断 ---- */

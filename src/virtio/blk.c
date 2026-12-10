@@ -44,60 +44,15 @@ struct blk_req {
 /* 按字节数切 chain                                                    */
 /* ------------------------------------------------------------------ */
 
-static uint64_t segs_len(const struct vq_seg *s, unsigned n)
-{
-    uint64_t t = 0;
-
-    while (n--)
-        t += (s++)->len;
-    return t;
-}
-
-/* 跳过 skip 字节之后的 len 字节。调用者保证 n 段里有这么多。返回 iovec 数 */
-static int slice(struct iovec *iov, const struct vq_seg *s, unsigned n, uint64_t skip,
-                 uint64_t len)
-{
-    int k = 0;
-
-    for (; n && len; n--, s++) {
-        uint64_t part;
-
-        if (skip >= s->len) {
-            skip -= s->len;
-            continue;
-        }
-        part = s->len - skip;
-        if (part > len)
-            part = len;
-        iov[k].iov_base  = (uint8_t *)s->hva + skip;
-        iov[k++].iov_len = part;
-        len -= part;
-        skip = 0;
-    }
-    return k;
-}
-
 /* 数据部分：设备可读的是请求头之后，设备可写的是状态字节之前 */
 static int out_data(struct virtio_blk *b, const struct blk_req *r)
 {
-    return slice(b->iov, r->e->seg, r->e->n_out, sizeof(struct virtio_blk_outhdr), r->out_len);
+    return vq_seg_slice(b->iov, r->e->seg, r->e->n_out, sizeof(struct virtio_blk_outhdr), r->out_len);
 }
 
 static int in_data(struct virtio_blk *b, const struct blk_req *r)
 {
-    return slice(b->iov, r->e->seg + r->e->n_out, r->e->n_in, 0, r->in_len);
-}
-
-static void copy_from_iov(void *dst, const struct iovec *iov, int n)
-{
-    uint8_t *d = dst;
-
-    for (; n--; iov++) {
-        memcpy(d, iov->iov_base, iov->iov_len);
-        d += iov->iov_len;
-    }
-    /* 拷出来的值要先检查再使用，防止编译器改回去重读 guest 内存 */
-    __asm__ __volatile__("" ::: "memory");
+    return vq_seg_slice(b->iov, r->e->seg + r->e->n_out, r->e->n_in, 0, r->in_len);
 }
 
 /* used 条目的 len 说的是从头开始连续写过多少字节，状态字节在最后，所以它前面的
@@ -225,7 +180,7 @@ static uint8_t do_ranges(struct virtio_blk *b, struct blk_req *r)
     if (n == 0 || r->out_len % sizeof(raw[0]) || n > max)
         return bad_req(b, r, VIRTIO_BLK_S_IOERR, "%u bytes of segments, expected 1..%u of 16",
                        r->out_len, max);
-    copy_from_iov(raw, b->iov, out_data(b, r));
+    vq_iov_copy_out(raw, b->iov, out_data(b, r));
     /* 全部检查完再动手：一个不合法的请求不留下做了一半的结果 */
     for (i = 0; i < n && st == VIRTIO_BLK_S_OK; i++) {
         g[i] = (struct range){ le64toh(raw[i].sector), le32toh(raw[i].num_sectors),
@@ -260,7 +215,7 @@ static uint8_t execute(struct virtio_blk *b, struct blk_req *r)
 static unsigned handle_elem(struct virtio_blk *b, unsigned qi, struct vq_elem *e)
 {
     struct vq *q = &b->vd.queues[qi].vq;
-    uint64_t out = segs_len(e->seg, e->n_out), in = segs_len(e->seg + e->n_out, e->n_in);
+    uint64_t out = vq_seg_len(e->seg, e->n_out), in = vq_seg_len(e->seg + e->n_out, e->n_in);
     struct blk_req r = { .e = e, .qi = qi };
     struct virtio_blk_outhdr hdr;
     const struct vq_seg *last;
@@ -270,7 +225,7 @@ static unsigned handle_elem(struct virtio_blk *b, unsigned qi, struct vq_elem *e
         vq_fail_elem(q, e, "block request needs a 16-byte header and a status byte");
         return 0;
     }
-    copy_from_iov(&hdr, b->iov, slice(b->iov, e->seg, e->n_out, 0, sizeof(hdr)));
+    vq_iov_copy_out(&hdr, b->iov, vq_seg_slice(b->iov, e->seg, e->n_out, 0, sizeof(hdr)));
     r.type    = le32toh(hdr.type);
     r.sector  = le64toh(hdr.sector);
     /* 整条 chain 不超过 4 GiB，virtqueue 已经检查过 */

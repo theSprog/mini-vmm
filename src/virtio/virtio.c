@@ -89,7 +89,7 @@ static bool features_acceptable(struct virtio_dev *vd)
                           (unsigned long long)vd->driver_features);
         return false;
     }
-    return true;
+    return !vd->ops->accept_features || vd->ops->accept_features(vd, vd->driver_features);
 }
 
 /* ------------------------------------------------------------------ */
@@ -163,6 +163,8 @@ void virtio_reset(struct virtio_dev *vd)
         /* kick_fd 里可能还有没处理的计数，不必清：回调看到设备不在
          * DRIVER_OK 就什么都不做，多一次空转不影响重新初始化后的设备 */
     }
+    if (vd->ops->reset)
+        vd->ops->reset(vd);
     vd->transport->reset(vd);
 }
 
@@ -268,6 +270,14 @@ void virtio_queue_notify(struct virtio_dev *vd, unsigned qi)
 {
     if (vq_should_interrupt(&vd->queues[qi].vq))
         vd->transport->notify_queue(vd, qi);
+}
+
+bool virtio_queue_live(struct virtio_dev *vd, unsigned qi)
+{
+    const struct virtio_queue *q = &vd->queues[qi];
+
+    return device_live(vd) && q->enabled && !vq_broken(&q->vq) &&
+           vd->transport->dma_enabled(vd);
 }
 
 /* 处理一批。持 io_lock */
