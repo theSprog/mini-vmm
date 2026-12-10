@@ -413,8 +413,13 @@ bool vq_kick_enable(struct vq *q)
 
     if (!q->enabled || q->broken)
         return false;
+    /* EVENT_IDX 时请求的是“驱动已发布的之后的下一个 buffer”的 kick，所以
+     * avail_event 写驱动当前的 avail.idx，而不是 last_avail。两者只在设备
+     * 留着已发布的 buffer 不取时不同（virtio-net 接收时剩下的 buffer 放不下
+     * 一个大帧）：写 last_avail 的话它落在驱动下次发布前的旧 idx 后面，
+     * 驱动按 vring_need_event 判断永远不会再 kick */
     if (q->cfg.event_idx)
-        st16(avail_event(q), q->last_avail);
+        st16(avail_event(q), le16toh(__atomic_load_n(&q->avail->idx, __ATOMIC_ACQUIRE)));
     else
         st16(&q->used->flags, 0);
 

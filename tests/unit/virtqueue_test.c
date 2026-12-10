@@ -123,6 +123,13 @@ static uint32_t used_len(struct drv *d, uint16_t i) { return get32(USED_GPA + 8 
 static void set_used_event(struct drv *d, uint16_t v) { put16(AVAIL_GPA + 4 + 2u * d->num, v); }
 static uint16_t avail_event(struct drv *d)   { return get16(USED_GPA + 4 + 8u * d->num); }
 
+/* 驱动决定要不要 kick（spec 2.7.10，Linux 的 vring_need_event）：avail idx
+ * 从 old 前进到 new 时，越过了 avail_event 才 kick */
+static bool need_event(uint16_t event, uint16_t new_idx, uint16_t old)
+{
+    return (uint16_t)(new_idx - event - 1) < (uint16_t)(new_idx - old);
+}
+
 static int start(struct vq *q, struct drv *d, uint16_t num, bool event_idx,
                  bool indirect)
 {
@@ -474,6 +481,17 @@ static void test_notify_event_idx(void)
     CHECK_U64(avail_event(&d), 8, "avail_event = next entry to take");
     avail_add(&d, 0);
     CHECK(vq_kick_enable(&q), "work arrived");
+
+    /* 设备可以留着已发布的 buffer 不取（virtio-net 接收时剩下的 buffer 放不下
+     * 一个大帧），这时请求的必须是“下一个新 buffer”的 kick。驱动用 spec
+     * 2.7.10 的 vring_need_event 判断：avail_event 落在本次发布之前的旧 idx
+     * 后面时，以后放多少 buffer 都不会 kick */
+    T_CASE("EVENT_IDX: kick enable with buffers left asks for a kick on the next one");
+    CHECK(vq_kick_enable(&q), "the buffer is still there");
+    avail_add(&d, 1);
+    CHECK(need_event(avail_event(&d), d.avail_idx, (uint16_t)(d.avail_idx - 1)),
+          "the driver kicks for the next buffer (avail_event %u, avail idx %u)",
+          avail_event(&d), d.avail_idx);
 }
 
 static void test_fail_elem(void)

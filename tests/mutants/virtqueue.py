@@ -166,4 +166,13 @@ MUTANTS = [
         new="    (void)avail_idx;\n    return false;\n",
         tests=T,
     ),
+    dict(
+        name="kick-event-at-last-avail",
+        breaks="2.7.10: avail_event asks for the next buffer the driver adds, "
+               "not the next one the device will take",
+        file=VQ,
+        old="        st16(avail_event(q), le16toh(__atomic_load_n(&q->avail->idx, __ATOMIC_ACQUIRE)));\n",
+        new="        st16(avail_event(q), q->last_avail);\n",
+        tests=T,
+    ),
 ]

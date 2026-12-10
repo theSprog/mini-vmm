@@ -151,8 +151,11 @@ bool vq_should_interrupt(struct vq *q);
 /* 请驱动不要再 kick（处理期间 kick 只会白白产生 exit） */
 void vq_kick_disable(struct vq *q);
 
-/* 重新请驱动 kick，然后复查 avail.idx：返回 true 表示关通知期间来了新的
- * buffer，调用方必须再处理一轮，因为驱动已经不会为它们 kick 了 */
+/* 重新请驱动为它之后放入的 buffer kick，然后复查 avail.idx：返回 true 表示
+ * 环里还有没取的 buffer（关通知期间来的，或者调用方自己留着没取的），
+ * 驱动不会再为它们 kick。处理到环空为止的调用方必须再处理一轮；有意留着
+ * buffer 的调用方（剩下的放不下要放的东西）可以停下，驱动下次放 buffer
+ * 时会 kick */
 bool vq_kick_enable(struct vq *q);
 
 #endif /* VMM_VIRTIO_VIRTQUEUE_H */
