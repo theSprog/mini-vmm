@@ -160,7 +160,7 @@ uint64_t vcpu_exit_total(const struct vmm_vcpu *vcpu);
  *   RUNNING  -> STOPPED    vm_request_stop，以及 vm_destroy
  *   RUNNING  -> RESETTING  vm_request_reset（--no-reboot 时不转移，guest 随后停机）
  *   RESETTING-> RUNNING    vm_reset 成功；失败时留在 RESETTING，main 随后退出
- *   任意     -> QUITTING   monitor quit；终态，复位和停机都不再离开它
+ *   任意     -> QUITTING   vm_request_quit（用户要求结束）；终态，复位和停机都不再离开它
  * 两个请求同时到达时先转移的那个生效：停机之后的复位请求不再让 VM 复位，
  * 复位过程中的停机请求随复位一起被丢掉（vm_reset 会清掉每个 vCPU 的
  * should_stop）。quit 必须在复位前后都生效，所以它是终态而不是 STOPPED */
@@ -168,7 +168,7 @@ enum vm_run_state {
     VM_STOPPED = 0,     /* 未启动或已停机：vm_run 返回后进程退出 */
     VM_RUNNING,
     VM_RESETTING,       /* guest 请求了复位：vm_run 返回后 main 复位再运行 */
-    VM_QUITTING,        /* monitor quit：vm_run 返回后进程退出，复位也不例外 */
+    VM_QUITTING,        /* 用户要求结束：vm_run 返回后进程退出，复位也不例外 */
 };
 
 struct vmm_vm {

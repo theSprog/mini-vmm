@@ -2,7 +2,7 @@
 """tests/guest_shell.py — 启动 VMM，在 guest 的 shell 里依次执行命令
 
 用法：
-  guest_shell.py --timeout 60 [--login USER] [--cmd CMD | --host CMD | --reboot CMD]... (--stop CMD | --stop-host CMD) -- VMM [VMM 参数...]
+  guest_shell.py --timeout 60 [--login USER] [--cmd CMD | --host CMD | --reboot CMD]... (--stop CMD [--stop-after TEXT] | --stop-host CMD) -- VMM [VMM 参数...]
 
 VMM 的 stdin 接一个管道，stdout/stderr 合并后原样转发到本进程的 stdout。
 每条 --cmd 都等 shell 打印出提示符之后才发送；--stop（poweroff -f、
@@ -21,6 +21,10 @@ fd、统计）。环境变量 VMM_PID 是 VMM 的 pid；输出夹在 "[host] $ C
 提示符，下一步仍然等同一个提示符。启动耗时随内核配置、
 vCPU 数、host 负载变化，任何固定延迟都有猜错的时候，猜错时 shell 一直
 等输入，用例以超时失败，看起来和 VMM 卡死一模一样。
+
+--stop-after TEXT 让 --stop 不等提示符，而是等上一步之后的输出里出现
+TEXT 就发出，用于按键必须落在提示符标不出的窗口里的场景，例如 guest
+复位的过程中按 Ctrl-A x：复位期间没有 shell，提示符要等下一次启动才出现。
 
 --stop-host 把最后一步换成一条 host 命令，用于由 host 让 VMM 退出的
 场景（例如 monitor 的 quit）。它和 --host 一样等提示符出现后执行，之后
@@ -116,6 +120,10 @@ def parse_args(argv):
     last.add_argument("--stop-host", metavar="CMD",
                       help="last step is a host command (like --host) that "
                            "makes the VMM exit, e.g. a monitor 'quit'")
+    p.add_argument("--stop-after", metavar="TEXT",
+                   help="send --stop once TEXT appears in the output after "
+                        "the previous step instead of at a prompt, e.g. a "
+                        "key that must land while the guest is resetting")
     p.add_argument("vmm", nargs=argparse.REMAINDER,
                    help="-- followed by the VMM command line")
     a = p.parse_args(argv)
@@ -123,6 +131,8 @@ def parse_args(argv):
         a.vmm = a.vmm[1:]
     if not a.vmm:
         p.error("missing VMM command line after --")
+    if a.stop_after is not None and a.stop is None:
+        p.error("--stop-after requires --stop: it says when to send it")
     if not a.login and any(kind == "reboot" for kind, _ in a.steps):
         p.error("--reboot requires --login: the prompt after the reboot "
                 "comes from a new login")
@@ -236,15 +246,20 @@ def main(argv):
 
         # 能发就发：上一条命令之后出现了新的提示符
         while sent < len(steps) and stdin_ok and not relogin:
-            m = PROMPT.search(out, scan_from)
-            if not m:
+            if a.stop_after is not None and sent == len(steps) - 1:
+                at = out.find(a.stop_after.encode(), scan_from)
+                end = at + len(a.stop_after.encode()) if at >= 0 else None
+            else:
+                m = PROMPT.search(out, scan_from)
+                end = m.end() if m else None
+            if end is None:
                 break
             kind, c = steps[sent]
             if kind == "host":
                 run_host(c, proc.pid, deadline)
                 sent += 1
                 continue
-            scan_from = m.end()
+            scan_from = end
             send(c)
             if not stdin_ok:
                 break
@@ -257,6 +272,8 @@ def main(argv):
                 what = f"waiting for the shell after logging in as {a.login!r}"
             elif relogin:
                 what = f"waiting for the login after {labels[sent - 1]}"
+            elif sent == len(steps) - 1 and a.stop_after is not None:
+                what = f"waiting for {a.stop_after!r} before {labels[sent]}"
             elif sent < len(steps):
                 what = f"waiting for prompt before {labels[sent]}"
             else:

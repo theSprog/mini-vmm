@@ -302,6 +302,12 @@ void vm_request_stop(struct vmm_vm *vm)
         gdbstub_vm_stopping(vm->gdb);
 }
 
+void vm_request_quit(struct vmm_vm *vm)
+{
+    __atomic_store_n(&vm->run_state, VM_QUITTING, __ATOMIC_SEQ_CST);
+    vm_request_stop(vm);
+}
+
 int vcpu_queue_work(struct vmm_vcpu *v, struct vcpu_work *w)
 {
     /* 自己的线程排队等自己处理会永远等不到 */

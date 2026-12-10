@@ -82,7 +82,7 @@ static void console_on_input(void *opaque, int fd, uint32_t events)
         if (!console_byte(buf[i])) {
             fprintf(stderr, "\r\n[vmm] Ctrl-A x, terminating\r\n");
             g_vm->user_stop = true;
-            vm_request_stop(g_vm);
+            vm_request_quit(g_vm);
             evl_del(loop, fd);
             return;
         }

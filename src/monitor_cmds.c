@@ -241,10 +241,7 @@ static int cmd_quit(struct mon_req *req, int argc, char **argv)
 
     vmm_info("monitor: quit requested");
     vm->exit_code = 0;
-    /* 先进 QUITTING 再停机：落在复位过程中的停机请求会被复位抹掉，main 的
-     * 复位循环靠这个终态不再复位，见 enum vm_run_state */
-    __atomic_store_n(&vm->run_state, VM_QUITTING, __ATOMIC_SEQ_CST);
-    vm_request_stop(vm);
+    vm_request_quit(vm);
     return MON_OK;
 }
 

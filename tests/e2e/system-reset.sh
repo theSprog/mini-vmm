@@ -8,6 +8,7 @@
 #     /proc/interrupts 的中断源名字取一个哈希，几次启动的哈希必须相同。设备
 #     状态或中断线电平没复位时，探测会走到不同的分支（驱动报错、中断源缺失）；
 #   - 磁盘镜像在复位前后保持打开：第一次启动写进盘的标记，之后每次启动都读得到；
+#   - 复位过程中按 Ctrl-A x，VMM 退出，guest 不会再启动一次；
 #   - --no-reboot 时复位请求让 VMM 退出，panic=-1 不会无限重启。
 # gdb 跨越复位的用例在 gdbstub suite 里，那里有 gdb 的前置检查。
 #
@@ -141,6 +142,25 @@ if [ -n "${BZIMAGE:-}" ] && [ -f "$BZIMAGE" ]; then
 else
     skip_case "bzImage 复位" "run tools/build_guest_kernel.sh or set BZIMAGE=/path/to/bzImage"
 fi
+
+head1 "复位过程中的停机请求"
+
+# 复位会清掉每个 vCPU 的停机标志，落在复位窗口里的 Ctrl-A x 要靠一个复位
+# 也不离开的状态记住。日志里出现复位请求时 vCPU 线程还在退出、VM 还没重新
+# 装载，这时发出的按键落在窗口里；按键迟到、复位已经完成时也必须退出，所以
+# 不论落在哪一边，第二次启动都不该走到 init
+run_case "guest 复位过程中按 Ctrl-A x：VMM 退出，不会再启动一次" \
+    python3 "$GUEST_SHELL" --timeout 90 --cmd 'reboot -f' \
+        --stop $'\x01x' --stop-after "guest requested reset via" \
+    -- "$VMM" --mode linux --smp "$SMP" --mem 512M --initrd "$INITRD" "$VMLINUX"
+expect_rc 0
+expect_has "Ctrl-A x, terminating"
+inits="$(printf '%s' "$CUR_OUT" | grep -ac 'Run /init as init process')"
+if [ "$inits" -ne 1 ]; then
+    printf '   %sFAIL%s init 启动了 %s 次，期望 1 次\n' "$C_RED" "$C_RST" "$inits"
+    CUR_BAD=1
+fi
+end_case
 
 head1 "--no-reboot"
 

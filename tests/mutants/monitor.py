@@ -122,7 +122,7 @@ MUTANTS = [
         name="quit-does-not-stop",
         breaks="quit: the VMM exits with status 0",
         file=CMDS,
-        old="    vm_request_stop(vm);\n    return MON_OK;",
+        old="    vm_request_quit(vm);\n    return MON_OK;",
         new="    return MON_OK;",
         suite="monitor",
     ),

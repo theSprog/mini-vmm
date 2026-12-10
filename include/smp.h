@@ -26,6 +26,11 @@ int  vm_run(struct vmm_vm *vm);
 /* 让所有 vCPU 线程尽快离开 KVM_RUN。可以在任意线程里调用，可重入。 */
 void vm_request_stop(struct vmm_vm *vm);
 
+/* 用户要求结束 VMM：进入 VM_QUITTING 再停机。
+ * 落在 guest 复位过程中时，停机请求会被复位抹掉，只有这个终态让 main 不再
+ * 复位，见 enum vm_run_state。可以在任意线程里调用 */
+void vm_request_quit(struct vmm_vm *vm);
+
 /* 把一个 vCPU 踢出 KVM_RUN，让它回到 run loop 顶部重新看“要做的事”。
  * 调用方先写好事（should_stop、工作队列、split irqchip 的 PIC 输出），再调它；
  * 竞态分析见 smp.c。可以在任意线程里调用 */
