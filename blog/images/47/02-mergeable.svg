@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="486" viewBox="0 0 960 486" role="img" aria-labelledby="title"><title id="title">一帧装进三个 mergeable 接收 buffer</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="486" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">一帧装进三个 mergeable 接收 buffer</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="84" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">要放的字节流：12 字节网络头 + 3500 字节的帧，一共 3512 字节</text>
+<rect x="28" y="100" width="40" height="34" rx="5" fill="#f2eefa" stroke="#7154aa" stroke-width="1.2"/>
+<rect x="68" y="100" width="864" height="34" rx="5" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.2"/>
+<text x="48.0" y="122" font-size="13" text-anchor="middle" fill="#7154aa" font-weight="600">头</text>
+<text x="245.5" y="122" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">以太网帧（可以是 64 KiB 的 GSO 帧）</text>
+<path d="M423 96 V138" fill="none" stroke="#607187" stroke-width="1.4" data-svgprobe-allow="stroke-shape"/>
+<path d="M819 96 V138" fill="none" stroke="#607187" stroke-width="1.4" data-svgprobe-allow="stroke-shape"/>
+<rect x="28" y="200" width="280" height="70" rx="5" fill="#f1f4f8" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="28" y="200" width="280" height="70" rx="5" fill="#eaf7ef" stroke="#16794a" stroke-width="1.2"/>
+<path d="M225.5 136 L168.0 196" fill="none" stroke="#607187" stroke-width="1.4" marker-end="url(#arr-n)"/>
+<text x="168.0" y="292" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">buffer A：1536 字节，写了 1536</text>
+<rect x="340" y="200" width="280" height="70" rx="5" fill="#f1f4f8" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="340" y="200" width="280" height="70" rx="5" fill="#eaf7ef" stroke="#16794a" stroke-width="1.2"/>
+<path d="M621.0 136 L480.0 196" fill="none" stroke="#607187" stroke-width="1.4" marker-end="url(#arr-n)"/>
+<text x="480.0" y="292" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">buffer B：1536 字节，写了 1536</text>
+<rect x="652" y="200" width="280" height="70" rx="5" fill="#f1f4f8" stroke="#607187" stroke-width="1.2" stroke-dasharray="5 4"/>
+<rect x="652" y="200" width="80" height="70" rx="5" fill="#eaf7ef" stroke="#16794a" stroke-width="1.2"/>
+<path d="M875.5 136 L792.0 196" fill="none" stroke="#607187" stroke-width="1.4" marker-end="url(#arr-n)"/>
+<text x="792.0" y="292" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">buffer C：1536 字节，写了 440</text>
+<rect x="28" y="200" width="40" height="26" rx="5" fill="#f2eefa" stroke="#7154aa" stroke-width="1.2"/>
+<text x="48" y="218" font-size="12" text-anchor="middle" fill="#7154aa" font-weight="600">头</text>
+<text x="78" y="218" font-size="12" text-anchor="start" fill="#7154aa" font-weight="600">num_buffers = 3，最后才写</text>
+<text x="28" y="338" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">used ring 里的三个条目（取够、写完之后一起 push，再按批发布 used.idx）：</text>
+<rect x="28" y="352" width="280" height="40" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="168.0" y="376.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">id = A，len = 1536</text>
+<rect x="340" y="352" width="280" height="40" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="480.0" y="376.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">id = B，len = 1536</text>
+<rect x="652" y="352" width="280" height="40" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="792.0" y="376.68" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">id = C，len = 440</text>
+<text x="28" y="422" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">num_buffers 两个字节在 A 的网络头里，可能被驱动切在两段描述符上，所以先记下两个字节各自的地址。</text>
+<text x="28" y="446" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">取到第三个之前环空了：A、B 退回 avail ring（vq_rewind），驱动看不出它们被取过，</text>
+<text x="28" y="470" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">这一帧留在后端，等驱动补充 buffer 后重试。</text>
+</g>
+</svg>

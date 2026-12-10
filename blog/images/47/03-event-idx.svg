@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">avail_event 写在哪里，决定驱动还会不会 kick</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker></defs>
+<rect width="960" height="470" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">avail_event 写在哪里，决定驱动还会不会 kick</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="84" font-size="15" text-anchor="start" fill="#16263a" font-weight="600">环满暂停的那一刻：设备取到 97，驱动发布到 100，97..99 三个 buffer 放不下这一帧，留着不取</text>
+<path d="M80.0 140 H920.0" fill="none" stroke="#94a3b8" stroke-width="1.4"/>
+<path d="M80.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="80.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">90</text>
+<path d="M185.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="185.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">100</text>
+<path d="M290.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="290.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">110</text>
+<path d="M395.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="395.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">120</text>
+<path d="M500.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="500.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">130</text>
+<path d="M605.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="605.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">140</text>
+<path d="M710.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="710.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">150</text>
+<path d="M815.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="815.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">160</text>
+<path d="M920.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
+<text x="920.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">170</text>
+<rect x="153.5" y="126" width="31.5" height="12" fill="#fdf3e7" stroke="#a85a13" stroke-width="1"/>
+<rect x="185.0" y="126" width="672.0" height="12" fill="#eaf3fc" stroke="#2563a6" stroke-width="1"/>
+<text x="153.5" y="118" font-size="12" text-anchor="end" fill="#a85a13" font-weight="600">last_avail 97</text>
+<text x="189.0" y="118" font-size="12" text-anchor="start" fill="#a85a13" font-weight="600">avail.idx 100</text>
+<text x="857.0" y="118" font-size="12" text-anchor="middle" fill="#2563a6" font-weight="600">补充后 164</text>
+<text x="521.0" y="186" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">驱动补充 64 个 buffer：old = 100，new = 164</text>
+<text x="28" y="222" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">驱动用 vring_need_event(avail_event, new, old) 判断：avail_event 落在 [old, new) 里才 kick。</text>
+<rect x="28" y="244" width="440" height="150" rx="7" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<text x="248.0" y="295.18" font-size="13" text-anchor="middle" fill="#bd3540" font-weight="600">avail_event = last_avail = 97</text>
+<text x="248.0" y="314.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">97 不在 [100, 164) 里，这次不 kick</text>
+<text x="248.0" y="333.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">以后每次补充 old 都更大，97 永远落在后面</text>
+<text x="248.0" y="352.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">设备在等 kick，驱动在等中断：接收停住</text>
+<rect x="492" y="244" width="440" height="150" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="712.0" y="295.18" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">avail_event = 当前 avail.idx = 100</text>
+<text x="712.0" y="314.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">100 在 [100, 164) 里，驱动 kick</text>
+<text x="712.0" y="333.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">设备恢复读 TAP，那一帧放进新 buffer</text>
+<text x="712.0" y="352.18" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">含义正是“已发布的之后的下一个 buffer”</text>
+<text x="28" y="424" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">两种写法只在设备留着已发布的 buffer 不取时不同。virtio-blk 每次都把环取空，last_avail 就等于 avail.idx，</text>
+<text x="28" y="448" font-size="14" text-anchor="start" fill="#42536a" font-weight="400">所以错误的写法在 virtio-blk 上从不出问题，直到 virtio-net 的接收方向第一次需要留着 buffer。</text>
+</g>
+</svg>
