@@ -80,9 +80,8 @@ MUTANTS = [
         name="irqfd-reset-not-detached",
         breaks="6.8.2.6: after reset every entry is masked",
         file=MSI,
-        old="    d->msix_bad_access_logged = false;\n    for (n = 0; n < d->msix_vectors; n++)\n"
-            "        msix_irqfd_detach(d, n);\n",
-        new="    d->msix_bad_access_logged = false;\n",
+        old="        uint64_t stale;\n\n        msix_irqfd_detach(d, n);\n",
+        new="        uint64_t stale;\n\n",
         tests=["pci_bus_test"],
     ),
     dict(

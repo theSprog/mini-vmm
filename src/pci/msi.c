@@ -123,12 +123,14 @@ static void msix_irqfd_detach(struct pci_device *d, unsigned n)
 
     if (!f->attached)
         return;
-    /* 失败也当作已摘下：eventfd 只有本进程写，摘下之后不再写它，KVM 就
-     * 不会为它注入。失败的 ioctl 已带 errno 记了日志 */
+    /* 失败也当作已摘下：之后本进程不再写它，写它的内核后端也在下面的回调
+     * 里换成别的 eventfd。失败的 ioctl 已带 errno 记了日志 */
     gsi_route_irqfd(d->bus->vm, f->gsi, f->fd, false);
     f->attached = false;
     vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd detached from GSI %d",
             d->slot, d->name, n, f->gsi);
+    if (d->msix_irqfd_changed)
+        d->msix_irqfd_changed(d);
 }
 
 /* 第一次该挂上时建 eventfd、分 GSI */
@@ -182,6 +184,13 @@ static void msix_irqfd_sync(struct pci_device *d, unsigned n)
     vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd attached to GSI %d, "
             "address 0x%llx data 0x%x", d->slot, d->name, n, f->gsi,
             (unsigned long long)addr, e->data);
+    if (d->msix_irqfd_changed)
+        d->msix_irqfd_changed(d);
+}
+
+int pci_msix_irqfd(const struct pci_device *d, unsigned n)
+{
+    return n < d->msix_vectors && d->msix_irqfds[n].attached ? d->msix_irqfds[n].fd : -1;
 }
 
 void msix_irqfd_sync_all(struct pci_device *d)
@@ -280,8 +289,17 @@ void msix_reset(struct pci_device *d)
     d->msix_pba = 0;
     d->msix_was_enabled = false;
     d->msix_bad_access_logged = false;
-    for (n = 0; n < d->msix_vectors; n++)
+    for (n = 0; n < d->msix_vectors; n++) {
+        uint64_t stale;
+
         msix_irqfd_detach(d, n);
+        /* 摘下期间内核后端写进来的计数，KVM 会在下次挂上时补发（KVM_IRQFD
+         * 挂上时发现 eventfd 已有计数就注入）。那是复位之前的通知，读掉 */
+        if (d->msix_irqfds[n].fd >= 0 &&
+            read(d->msix_irqfds[n].fd, &stale, sizeof(stale)) < 0 && errno != EAGAIN)
+            vmm_err("pci 00:%02x.0 %s: MSI-X entry %u: read(irqfd) failed: %s",
+                    d->slot, d->name, n, strerror(errno));
+    }
 }
 
 void msix_note_enable(struct pci_device *d)

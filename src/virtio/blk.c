@@ -7,6 +7,7 @@
 #include "vmm.h"
 #include "opts.h"
 #include "block/blockdev.h"
+#include "vhost/vdpa.h"
 #include "virtio/blk.h"
 #include "virtio/pci_transport.h"
 
@@ -311,24 +312,35 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
 /* --device virtio-blk-pci                                             */
 /* ------------------------------------------------------------------ */
 
+/* vdpa= 时磁盘整个由 vDPA 设备提供（vhost/vdpa.h），blk 不用 */
 struct virtio_blk_pci {
     struct virtio_pci vp;
     struct virtio_blk blk;
     unsigned          nr_queues;     /* 0 表示没写，attach 时取 vCPU 数 */
+    char             *vdpa_path;
+    struct vdpa_dev   vdpa;
 };
 
 static int blk_pci_create(const struct opts *o, void **dev)
 {
+    const char *vdpa = opts_get(o, "vdpa");
     struct virtio_blk_pci *d;
     unsigned nr;
 
-    if (!opts_require(o, "drive") ||
+    /* 存储和队列数都由 vDPA 设备决定 */
+    if (vdpa && (opts_get(o, "drive") || opts_get(o, "num-queues"))) {
+        vmm_err("virtio-blk-pci: vdpa= takes the disk from the vDPA device, "
+                "drive= and num-queues= do not apply");
+        return VMM_ERR_INVAL;
+    }
+    if ((!vdpa && !opts_require(o, "drive")) ||
         opts_get_uint(o, "num-queues", 1, VIRTIO_MAX_QUEUES, 0, &nr) != VMM_OK)
         return VMM_ERR_INVAL;
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
-    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK ||
+        (vdpa && !(d->vdpa_path = strdup(vdpa)))) {
         free(d);
         return VMM_ERR_INVAL;
     }
@@ -341,7 +353,13 @@ static int blk_pci_attach(const struct vmm_device *dev, const struct vmm_attach_
 {
     struct virtio_blk_pci *d = dev->dev;
     struct blockdev *blk = dev->blk;
+    int r;
 
+    if (d->vdpa_path) {
+        r = vdpa_dev_open(&d->vdpa, d->vdpa_path, VIRTIO_ID_BLOCK, "virtio-blk-pci",
+                          ctx->vm, ctx->loop);
+        return r != VMM_OK ? r : virtio_pci_attach(&d->vp, &d->vdpa.vd, ctx);
+    }
     virtio_blk_init(&d->blk, "virtio-blk-pci", blk,
                     d->nr_queues ? d->nr_queues : (unsigned)ctx->vm->nr_vcpus);
     vmm_info("virtio-blk: drive %s (%llu sectors%s), %u queues", blk->id,
@@ -362,12 +380,12 @@ static void blk_pci_reset(void *dev)
 }
 
 static const char *const blk_pci_props[] = {
-    "driver", "drive", "num-queues", VIRTIO_PCI_PROPS, NULL
+    "driver", "drive", "num-queues", "vdpa", VIRTIO_PCI_PROPS, NULL
 };
 
 const struct vmm_device_type virtio_blk_pci_device_type = {
     .name   = "virtio-blk-pci",
-    .desc   = "virtio disk (modern virtio-pci) on drive=, num-queues= defaults to the vCPU count, ioeventfd=/irqfd= default on",
+    .desc   = "virtio disk (modern virtio-pci) on drive= (num-queues= defaults to the vCPU count) or vdpa=/dev/vhost-vdpa-N, ioeventfd=/irqfd= default on",
     .props  = blk_pci_props,
     .create = blk_pci_create,
     .attach = blk_pci_attach,

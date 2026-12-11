@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="520" viewBox="0 0 960 520" role="img" aria-labelledby="title"><title id="title">call eventfd 随 MSI-X 状态在 irqfd 和中转之间切换</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker></defs>
+<rect width="960" height="520" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" fill="#16263a" font-weight="600">call eventfd 随 MSI-X 状态在 irqfd 和中转之间切换</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<rect x="28" y="96" width="170" height="72" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="113.0" y="117.5" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">vDPA 设备</text>
+<text x="113.0" y="136.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">队列完成请求</text>
+<text x="113.0" y="155.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 call eventfd</text>
+<rect x="270" y="70" width="300" height="56" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="420.0" y="93.0" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">irqfd（挂在 KVM 上）</text>
+<text x="420.0" y="112.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">MSI-X 打开、向量已映射、没屏蔽</text>
+<rect x="640" y="70" width="292" height="56" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="786.0" y="93.0" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM 直接注入 MSI</text>
+<text x="786.0" y="112.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">VMM 不参与</text>
+<rect x="270" y="140" width="300" height="56" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="420.0" y="163.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">中转 eventfd</text>
+<text x="420.0" y="182.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">屏蔽、NO_VECTOR、INTx 时</text>
+<rect x="640" y="140" width="292" height="56" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="786.0" y="163.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">VMM I/O 线程 virtio_queue_raise</text>
+<text x="786.0" y="182.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">屏蔽：置 pending；INTx：置 ISR、拉线</text>
+<path d="M198 120 H232 V98 H268" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<path d="M198 144 H232 V168 H268" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<path d="M570 98 H638" fill="none" stroke="#16794a" stroke-width="1.8" marker-end="url(#arr-g)"/>
+<path d="M570 168 H638" fill="none" stroke="#2563a6" stroke-width="1.8" marker-end="url(#arr-b)"/>
+<text x="28" y="252" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">一个队列的 call 在 guest 操作下怎么变</text>
+<rect x="28" y="272" width="160" height="96" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="108.0" y="305.5" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">DRIVER_OK</text>
+<text x="108.0" y="324.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">队列交给设备</text>
+<text x="108.0" y="343.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">call = irqfd</text>
+<rect x="214" y="272" width="160" height="96" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="294.0" y="296.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">guest 屏蔽向量</text>
+<text x="294.0" y="315.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">PCI 核心摘下 irqfd</text>
+<text x="294.0" y="334.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">call 换成中转</text>
+<text x="294.0" y="353.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">中断只置 pending</text>
+<rect x="400" y="272" width="160" height="96" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="480.0" y="296.0" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">解除屏蔽</text>
+<text x="480.0" y="315.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">irqfd 重新挂上</text>
+<text x="480.0" y="334.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">call 换回 irqfd</text>
+<text x="480.0" y="353.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">补发 pending</text>
+<rect x="586" y="272" width="160" height="96" rx="7" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<text x="666.0" y="296.0" font-size="13" text-anchor="middle" fill="#bd3540" font-weight="600">guest 复位</text>
+<text x="666.0" y="315.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">SET_STATUS(0)</text>
+<text x="666.0" y="334.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">读掉 irqfd 里</text>
+<text x="666.0" y="353.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">复位前的计数</text>
+<rect x="772" y="272" width="160" height="96" rx="7" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="852.0" y="305.5" font-size="13" text-anchor="middle" fill="#7154aa" font-weight="600">重新协商</text>
+<text x="852.0" y="324.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">设备复位丢了 call</text>
+<text x="852.0" y="343.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">fd 没变也重发</text>
+<path d="M188 320 H212" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M374 320 H398" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M560 320 H584" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M746 320 H770" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<text x="28" y="410" font-size="14" text-anchor="start" fill="#16263a" font-weight="600">切换的时机由 VMM 决定，设备只认手上那一个 fd：</text>
+<text x="28" y="438" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">· PCI 核心挂上或摘下某个向量的 irqfd 之后回调设备；guest 写队列的向量寄存器时 transport 通知设备。</text>
+<text x="28" y="462" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">· 两处都调 call_sync：算出该给设备哪个 fd，和上次给的不同才发 VHOST_SET_VRING_CALL。</text>
+<text x="28" y="486" font-size="13" text-anchor="start" fill="#42536a" font-weight="400">· irqfd 摘下期间积下的计数，重新挂上时由 KVM_IRQFD 立即注入，所以切换不丢中断。</text>
+</g>
+</svg>

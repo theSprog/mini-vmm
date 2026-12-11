@@ -11,6 +11,7 @@
 #include "opts.h"
 #include "net/checksum.h"
 #include "net/netdev.h"
+#include "vhost/vdpa.h"
 #include "virtio/net.h"
 #include "virtio/pci_transport.h"
 
@@ -681,10 +682,13 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
 /* --device virtio-net-pci                                             */
 /* ------------------------------------------------------------------ */
 
+/* vdpa= 时网卡整个由 vDPA 设备提供（vhost/vdpa.h），net 不用 */
 struct virtio_net_pci {
     struct virtio_pci vp;
     struct virtio_net net;
     uint8_t           mac[ETH_ALEN];
+    char             *vdpa_path;
+    struct vdpa_dev   vdpa;
 };
 
 static const struct netdev_frontend net_frontend = {
@@ -695,16 +699,24 @@ static const struct netdev_frontend net_frontend = {
 
 static int net_pci_create(const struct opts *o, void **dev)
 {
+    const char *vdpa = opts_get(o, "vdpa");
     struct virtio_net_pci *d;
     uint8_t mac[ETH_ALEN];
 
-    if (!opts_require(o, "netdev") ||
+    /* MAC 和收发帧的去处都由 vDPA 设备决定 */
+    if (vdpa && (opts_get(o, "netdev") || opts_get(o, "mac"))) {
+        vmm_err("virtio-net-pci: vdpa= takes the NIC from the vDPA device, "
+                "netdev= and mac= do not apply");
+        return VMM_ERR_INVAL;
+    }
+    if ((!vdpa && !opts_require(o, "netdev")) ||
         opts_get_mac(o, "mac", VIRTIO_NET_DEFAULT_MAC, mac) != VMM_OK)
         return VMM_ERR_INVAL;
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
-    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK ||
+        (vdpa && !(d->vdpa_path = strdup(vdpa)))) {
         free(d);
         return VMM_ERR_INVAL;
     }
@@ -716,7 +728,13 @@ static int net_pci_create(const struct opts *o, void **dev)
 static int net_pci_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
 {
     struct virtio_net_pci *d = dev->dev;
+    int r;
 
+    if (d->vdpa_path) {
+        r = vdpa_dev_open(&d->vdpa, d->vdpa_path, VIRTIO_ID_NET, "virtio-net-pci",
+                          ctx->vm, ctx->loop);
+        return r != VMM_OK ? r : virtio_pci_attach(&d->vp, &d->vdpa.vd, ctx);
+    }
     virtio_net_init(&d->net, "virtio-net-pci", dev->net, d->mac);
     netdev_set_frontend(dev->net, &net_frontend, &d->net);
     vmm_info("virtio-net: mac %02x:%02x:%02x:%02x:%02x:%02x, netdev %s", d->mac[0],
@@ -732,12 +750,12 @@ static void net_pci_reset(void *dev)
 }
 
 static const char *const net_pci_props[] = {
-    "driver", "netdev", "mac", VIRTIO_PCI_PROPS, NULL
+    "driver", "netdev", "mac", "vdpa", VIRTIO_PCI_PROPS, NULL
 };
 
 const struct vmm_device_type virtio_net_pci_device_type = {
     .name   = "virtio-net-pci",
-    .desc   = "virtio NIC (modern virtio-pci), needs netdev=, optional mac=, ioeventfd=/irqfd= default on",
+    .desc   = "virtio NIC (modern virtio-pci) on netdev= (optional mac=) or vdpa=/dev/vhost-vdpa-N, ioeventfd=/irqfd= default on",
     .props  = net_pci_props,
     .create = net_pci_create,
     .attach = net_pci_attach,

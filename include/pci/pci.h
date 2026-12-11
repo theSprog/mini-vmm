@@ -86,11 +86,13 @@
  *   - 清 Mask 位、清 Function Mask、打开 Enable、没屏蔽时改地址或数据，
  *     核心都重新对一遍：该挂上的先把路由改成当前的地址和数据（没变就不
  *     提交）再挂上，不该挂上的摘下；复位时全部摘下。
- * 屏蔽期间 irqfd 一定是摘下的。眼下写 eventfd 的只有本进程，屏蔽时
- * pci_msix_notify 根本不写它，摘不摘结果一样；摘下是为了让“KVM 绝不注入
- * 一条被屏蔽的消息”不依赖写 eventfd 的是谁：以后 vhost 这类内核里的后端
- * 直接写 eventfd，屏蔽期间它写的那一下要由 VMM 读出来记进 PBA，而不是被
- * KVM 送进 guest。
+ * 屏蔽期间 irqfd 一定是摘下的，所以“KVM 绝不注入一条被屏蔽的消息”不依赖
+ * 写 eventfd 的是谁。vhost 这类内核里的后端可以直接写挂着的 irqfd
+ * （pci_msix_irqfd），中断不经过本进程；挂摘之后核心调设备的
+ * msix_irqfd_changed，设备把交给后端的 eventfd 换掉：摘下时换成自己读的
+ * eventfd，读到后调 pci_msix_notify，屏蔽和 PBA 照常由核心处理。摘下和
+ * 换掉之间后端写进 irqfd 的计数留在 eventfd 里，下次挂上时 KVM 发现已有
+ * 计数立即注入，相当于解除屏蔽时补发；复位时读掉，因为那是复位之前的通知。
  * eventfd 和 GSI 在一项第一次该挂上时才分配，驱动没用到的项不占 KVM 的
  * 路由；分配了就不再回收，设备和 VM 同生共死。分配或 ioctl 失败的项留在
  * KVM_SIGNAL_MSI 路径上，中断照样送达，日志里有失败的 ioctl 和 errno。
@@ -274,6 +276,9 @@ struct pci_device {
     uint8_t  msix_bar;
     /* MSI-X 经 irqfd 注入，见文件头。没有内核 irqchip 时注册时被清掉 */
     bool     msix_irqfd;
+    /* 可选。某一项的 irqfd 挂上或摘下之后调用，持 io_lock。把 irqfd 交给
+     * 内核后端直接写的设备据此重新查 pci_msix_irqfd */
+    void (*msix_irqfd_changed)(struct pci_device *dev);
     struct pci_vcap *vcaps;        /* 生命周期同设备；没有时 nr_vcaps 为 0 */
     unsigned nr_vcaps;
     /* 配置空间访问的回调，可以为 NULL，见文件头。持 io_lock 调用，reg 和
@@ -358,6 +363,12 @@ bool pci_msix_enabled(const struct pci_device *dev);
  * 的 pending 位，等屏蔽解除时补发（见文件头）。只在 pci_msix_enabled 为真
  * 时调用；n 越界或 MSI-X 没打开是设备模型的 bug，只记日志。 */
 void pci_msix_notify(struct pci_device *dev, unsigned n);
+
+/* 第 n 项此刻挂在 KVM 上的 irqfd，没挂上（MSI-X 关着、这一项被屏蔽、消息
+ * 无效、没走 irqfd）返回 -1。写它一次就是按这一项当前的消息发一条，KVM 在
+ * 写的那一刻注入，可以交给内核后端直接写；它摘下时核心调设备的
+ * msix_irqfd_changed（见文件头） */
+int  pci_msix_irqfd(const struct pci_device *dev, unsigned n);
 
 /* 第 n 项对应的中断原因已经没有了（软件处理掉了），清它的 pending 位。
  * 没有 pending 时什么都不做。 */

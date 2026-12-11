@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">用户态后端和 vhost-vdpa：一次请求各经过谁</title><defs><marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/></marker><marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/></marker><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker><marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/></marker></defs>
+<rect width="960" height="470" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" fill="#16263a" font-weight="600">用户态后端和 vhost-vdpa：一次请求各经过谁</text>
+<path d="M28 50 L932 50" fill="none" stroke="#cbd5e1" stroke-width="1"/>
+<text x="28" y="84" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">用户态后端（ioeventfd、irqfd 都打开）</text>
+<text x="28" y="108" font-size="14" text-anchor="start" fill="#bd3540" font-weight="600">vCPU 不退出，但每个请求都要 VMM 进程处理一遍</text>
+<rect x="28" y="120" width="160" height="72" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="108.0" y="151.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="108.0" y="170.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 notify 地址</text>
+<rect x="214" y="120" width="160" height="72" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="294.0" y="151.0" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="294.0" y="170.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">ioeventfd 计数 +1</text>
+<rect x="400" y="120" width="160" height="72" rx="7" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<text x="480.0" y="141.5" font-size="13" text-anchor="middle" fill="#bd3540" font-weight="600">VMM 的 I/O 线程</text>
+<text x="480.0" y="160.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">解析环、pread/pwrite</text>
+<text x="480.0" y="179.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 used、写 irqfd</text>
+<rect x="586" y="120" width="160" height="72" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="666.0" y="151.0" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="666.0" y="170.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">irqfd 注入 MSI</text>
+<rect x="772" y="120" width="160" height="72" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="852.0" y="151.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest 驱动</text>
+<text x="852.0" y="170.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">中断处理、回收</text>
+<path d="M188 156 H212" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M374 156 H398" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M560 156 H584" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M746 156 H770" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<text x="28" y="254" font-size="16" text-anchor="start" fill="#16263a" font-weight="600">vhost-vdpa</text>
+<text x="28" y="278" font-size="14" text-anchor="start" fill="#16794a" font-weight="600">每个请求都在内核里走完，VMM 进程不参与</text>
+<rect x="28" y="290" width="160" height="72" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="108.0" y="321.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest vCPU</text>
+<text x="108.0" y="340.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">写 notify 地址</text>
+<rect x="214" y="290" width="160" height="72" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="294.0" y="321.0" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="294.0" y="340.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">ioeventfd 计数 +1</text>
+<rect x="400" y="290" width="160" height="72" rx="7" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="480.0" y="311.5" font-size="13" text-anchor="middle" fill="#16794a" font-weight="600">vDPA 设备（内核）</text>
+<text x="480.0" y="330.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">按 virtio 环格式</text>
+<text x="480.0" y="349.5" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">取请求、写 used</text>
+<rect x="586" y="290" width="160" height="72" rx="7" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="666.0" y="321.0" font-size="13" text-anchor="middle" fill="#607187" font-weight="600">KVM</text>
+<text x="666.0" y="340.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">irqfd 注入 MSI</text>
+<rect x="772" y="290" width="160" height="72" rx="7" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="852.0" y="321.0" font-size="13" text-anchor="middle" fill="#2563a6" font-weight="600">Guest 驱动</text>
+<text x="852.0" y="340.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">中断处理、回收</text>
+<path d="M188 326 H212" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M374 326 H398" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M560 326 H584" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<path d="M746 326 H770" fill="none" stroke="#607187" stroke-width="1.8" marker-end="url(#arr-n)"/>
+<rect x="280" y="400" width="400" height="50" rx="7" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3" stroke-dasharray="5 4"/>
+<text x="480.0" y="420.0" font-size="13" text-anchor="middle" fill="#7154aa" font-weight="600">VMM：只在控制路径上</text>
+<text x="480.0" y="439.0" font-size="13" text-anchor="middle" fill="#42536a" font-weight="400">feature、配置空间、status、队列参数、IOTLB</text>
+<path d="M480.0 400 V364" fill="none" stroke="#7154aa" stroke-width="1.8" stroke-dasharray="5 4" marker-end="url(#arr-p)"/>
+</g>
+</svg>

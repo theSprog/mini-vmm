@@ -35,6 +35,18 @@
  * 放请求，就能让 I/O 线程一直占着 io_lock，别的 vCPU 的设备访问、其他后端、
  * monitor 全部停住。
  *
+ * 队列交给进程外处理（offloaded，例如 vhost-vdpa）时，本层仍然管寄存器、
+ * 状态机和参数检查，但不碰环：
+ *   - 提供的 feature 就是设备给的 dev_features，本层不再加自己实现的那几位，
+ *     因为环的格式由处理方实现；
+ *   - kick eventfd 不登记到事件循环。处理方直接等这个 eventfd（它同时是
+ *     ioeventfd），但 vhost 只被唤醒、不读计数，计数一直不为 0，留在 epoll
+ *     里会让 I/O 线程空转；
+ *   - 设备在 accept_features、driver_ok、reset 里把协商结果、队列参数和
+ *     复位转给处理方；处理方的中断由设备读到后调 virtio_queue_raise，或者
+ *     直接写 transport 给的 irqfd（queue_irqfd），后者在中断路由变化时由
+ *     irq_routing_changed 通知设备重新取。
+ *
  * 参考：OASIS VirtIO 1.3 第 2、3 章；linux/virtio_config.h、linux/virtio_ids.h。
  */
 #ifndef VMM_VIRTIO_VIRTIO_H
@@ -52,10 +64,11 @@ struct vmm_vm;
 /* 够 virtio-blk 给每个 vCPU 一个队列 */
 #define VIRTIO_MAX_QUEUES 32
 
+/* 下面的回调都在持 io_lock 时调用 */
 struct virtio_dev_ops {
-    /* I/O 线程上调用，持 io_lock，设备处于 DRIVER_OK，队列已启用且没坏。
-     * 按 virtqueue.h 的标准循环处理队列 qi。返回 true 表示因为处理够了一批
-     * 而停下、队列里可能还有请求 */
+    /* I/O 线程上调用，设备处于 DRIVER_OK，队列已启用且没坏。按 virtqueue.h
+     * 的标准循环处理队列 qi。返回 true 表示因为处理够了一批而停下、队列里
+     * 可能还有请求。offloaded 的设备为 NULL */
     bool (*handle_queue)(struct virtio_dev *vd, unsigned qi);
     /* 可选。驱动置 FEATURES_OK 时、本层的检查通过之后调用，持 io_lock。
      * 设备检查自己的 feature 之间的依赖（spec 2.2.1 的 “requires”），返回
@@ -65,6 +78,18 @@ struct virtio_dev_ops {
     /* 可选。设备复位（驱动写 0、整机复位）时调用，持 io_lock，清掉设备类型
      * 自己的状态 */
     void (*reset)(struct virtio_dev *vd);
+    /* 可选。驱动置上 DRIVER_OK、vd->status 已经更新之后调用。出错时设备
+     * 自己调 virtio_device_error */
+    void (*driver_ok)(struct virtio_dev *vd);
+    /* 可选。驱动读写 device-specific configuration，[off, off+len) 落在
+     * transport 给的窗口里，可能越过 config_len（窗口按 4 字节补齐），
+     * 越过的部分读 0、写丢弃。不提供 config_read 时读 vd->config；不提供
+     * config_write 时写被丢弃并记诊断 */
+    void (*config_read)(struct virtio_dev *vd, unsigned off, unsigned len, void *buf);
+    void (*config_write)(struct virtio_dev *vd, unsigned off, unsigned len,
+                         const void *buf);
+    /* 可选。transport 的 queue_irqfd 的结果可能变了 */
+    void (*irq_routing_changed)(struct virtio_dev *vd);
 };
 
 /* transport 提供给本层的服务，都在持 io_lock 时调用 */
@@ -77,6 +102,11 @@ struct virtio_transport_ops {
     bool (*dma_enabled)(struct virtio_dev *vd);
     /* 设备复位：撤销中断，清掉 transport 自己的寄存器 */
     void (*reset)(struct virtio_dev *vd);
+    /* 一个 eventfd，写一次就等于此刻对队列 qi 调一次 notify_queue，并且由
+     * 内核完成、不经过本进程；做不到（中断要经过本进程的状态，例如 INTx
+     * 的 ISR、被屏蔽的向量）时返回 -1。结果会随驱动的配置变化，变化之后
+     * transport 调 virtio_irq_routing_changed */
+    int  (*queue_irqfd)(struct virtio_dev *vd, unsigned qi);
 };
 
 /* 三块环地址寄存器的下标，spec 的名字是 Descriptor / Driver / Device Area */
@@ -108,6 +138,8 @@ struct virtio_dev {
     const void                  *config;
     unsigned                     config_len;
     uint8_t                      config_generation;
+    /* 队列由进程外处理，见文件头 */
+    bool                         offloaded;
 
     /* 由 transport 在 virtio_init 之前填写 */
     const struct virtio_transport_ops *transport;
@@ -160,6 +192,19 @@ bool virtio_queue_live(struct virtio_dev *vd, unsigned qi);
 
 /* vq_flush 之后调用：按通知抑制规则决定要不要发 used buffer 通知 */
 void virtio_queue_notify(struct virtio_dev *vd, unsigned qi);
+
+/* offloaded 的设备转来一次处理方的 used buffer 通知，通知抑制已经由处理方
+ * 判断过。设备不在 DRIVER_OK 或队列没启用时丢弃：那是复位之前的通知 */
+void virtio_queue_raise(struct virtio_dev *vd, unsigned qi);
+
+/* device-specific configuration 变了：加 config_generation，DRIVER_OK 之后
+ * 发配置变更通知 */
+void virtio_config_changed(struct virtio_dev *vd);
+
+/* ---- transport 调用 ---- */
+
+/* queue_irqfd 的结果可能变了，转给设备的 irq_routing_changed */
+void virtio_irq_routing_changed(struct virtio_dev *vd);
 
 /* 设备进入需要复位才能恢复的状态。why 是英文短语。handle_queue 里队列坏掉
  * 不用设备自己调，返回后本层会检查；别的时机访问队列时由设备检查 vq_broken

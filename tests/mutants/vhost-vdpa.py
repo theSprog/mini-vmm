@@ -1,0 +1,206 @@
+# tests/mutants/vhost-vdpa.py — 里程碑 vhost-vdpa 的源码变异体，由
+# tests/mutate.py 读取
+#
+# 判据是内核 drivers/vhost/vdpa.c 对用户态的要求（队列在 DRIVER_OK 之前设置
+# 并启用、status 只能置位或整体清零、复位会丢掉设备手上的 call）、
+# include/vhost/vdpa.h 的契约（IOTLB 里 iova 是 GPA、匿名内存拒绝、
+# ACCESS_PLATFORM 留在本进程和设备之间），以及 PCI 规范第 6.8.3.5 节（被
+# 屏蔽的向量只记 pending）。单元 mutant 由 vdpa_test 挡住。
+#
+# 复位不清 IOTLB 这一条依赖真实内核的行为（模拟器复位时回到恒等映射），
+# 是 e2e mutant（suite=），只在点名运行或带 --e2e 时跑：
+#   tests/mutate.py vhost-vdpa
+
+VDPA = "src/vhost/vdpa.c"
+VIRTIO = "src/virtio/virtio.c"
+PCI_VIRTIO = "src/virtio/pci_transport.c"
+MSI = "src/pci/msi.c"
+T = ["vdpa_test"]
+
+MUTANTS = [
+    dict(
+        name="anon-ram-accepted",
+        breaks="vdpa.h: private anonymous guest RAM is refused before the device is opened",
+        file=VDPA,
+        old="    if (vm->mem.ram_fd < 0) {",
+        new="    if (0) {",
+        tests=T,
+    ),
+    dict(
+        name="iova-is-hva",
+        breaks="vdpa.h: the device sees guest RAM at iova = GPA",
+        file=VDPA,
+        old="iotlb_send(v, VHOST_IOTLB_UPDATE, s->gpa, s->size,",
+        new="iotlb_send(v, VHOST_IOTLB_UPDATE, (uint64_t)(uintptr_t)s->hva, s->size,",
+        tests=T,
+    ),
+    dict(
+        name="persist-optional",
+        breaks="vdpa.h: without IOTLB_PERSIST a reset drops the guest RAM mappings, so it is required",
+        file=VDPA,
+        old="    if ((have & BACKEND_REQUIRED) != BACKEND_REQUIRED) {",
+        new="    if (!(have & BIT(VHOST_BACKEND_F_IOTLB_MSG_V2))) {",
+        tests=T,
+    ),
+    dict(
+        name="ring-features-unfiltered",
+        breaks="only ring features the PCI transport needs no help for are offered to the guest",
+        file=VDPA,
+        old="    vd->dev_features = v->features & (DEVICE_TYPE_BITS | RING_BITS);",
+        new="    vd->dev_features = v->features;",
+        tests=T,
+    ),
+    dict(
+        name="access-platform-dropped",
+        breaks="vdpa.h: ACCESS_PLATFORM is confirmed to a device that offers it",
+        file=VDPA,
+        old="    uint64_t f = features | (v->features & BIT(VIRTIO_F_ACCESS_PLATFORM));",
+        new="    uint64_t f = features;",
+        tests=T,
+    ),
+    dict(
+        name="device-refusal-ignored",
+        breaks="spec 3.1.1: FEATURES_OK reads back 0 when the device does not accept the features",
+        file=VDPA,
+        old="    if (!(get_status(v) & VIRTIO_CONFIG_S_FEATURES_OK)) {",
+        new="    if (0) {",
+        tests=T,
+    ),
+    dict(
+        name="driver-ok-before-queues",
+        breaks="vhost-vdpa: without ENABLE_AFTER_DRIVER_OK queues are set up and enabled before DRIVER_OK",
+        file=VDPA,
+        old="""    for (qi = 0; qi < vd->nr_queues; qi++)
+        if (vd->queues[qi].enabled && queue_start(v, qi) != VMM_OK) {
+            virtio_device_error(vd, "the vDPA device refused a queue");
+            return;
+        }
+    if (set_status(v, STATUS_NEGOTIATED | VIRTIO_CONFIG_S_DRIVER_OK) != VMM_OK) {
+        virtio_device_error(vd, "the vDPA device refused DRIVER_OK");
+        return;
+    }""",
+        new="""    if (set_status(v, STATUS_NEGOTIATED | VIRTIO_CONFIG_S_DRIVER_OK) != VMM_OK) {
+        virtio_device_error(vd, "the vDPA device refused DRIVER_OK");
+        return;
+    }
+    for (qi = 0; qi < vd->nr_queues; qi++)
+        if (vd->queues[qi].enabled && queue_start(v, qi) != VMM_OK) {
+            virtio_device_error(vd, "the vDPA device refused a queue");
+            return;
+        }""",
+        tests=T,
+    ),
+    dict(
+        name="device-not-started-ignored",
+        breaks="spec 2.1.2: a device that fails to start makes the guest reset (NEEDS_RESET)",
+        file=VDPA,
+        old="    if (!(status & VIRTIO_CONFIG_S_DRIVER_OK) ||",
+        new="    if (0 &&",
+        tests=T,
+    ),
+    dict(
+        name="call-not-resent",
+        breaks="a device reset drops the call eventfd, so every queue start hands it over again",
+        file=VDPA,
+        old="""    v->call_given[qi] = -1;
+    call_sync(v, qi);""",
+        new="""    call_sync(v, qi);""",
+        tests=T,
+    ),
+    dict(
+        name="reset-not-forwarded",
+        breaks="vdpa.h: a guest reset resets the vDPA device, so it can be negotiated again",
+        file=VDPA,
+        old="    set_status(to_vdpa(vd), 0);",
+        new="    (void)vd;",
+        tests=T,
+    ),
+    dict(
+        name="routing-change-ignored",
+        breaks="vdpa.h: the device's call eventfd follows MSI-X masking and vector changes",
+        file=VDPA,
+        old="""    for (qi = 0; qi < vd->nr_queues; qi++)
+        call_sync(to_vdpa(vd), qi);""",
+        new="""    (void)qi;""",
+        tests=T,
+    ),
+    dict(
+        name="config-read-unclamped",
+        breaks="vhost-vdpa rejects config reads past the device's config size; the rest of the window reads 0",
+        file=VDPA,
+        old="""    memset(buf, 0, len);
+    if (c.hdr.len == 0 ||""",
+        new="""    memset(buf, 0, len);
+    c.hdr.len = len;
+    if (c.hdr.len == 0 ||""",
+        tests=T,
+    ),
+    dict(
+        name="device-needs-reset-ignored",
+        breaks="spec 2.1.2: a device that needs reset is reported to the guest as NEEDS_RESET",
+        file=VDPA,
+        old="    if (get_status(v) & VIRTIO_CONFIG_S_NEEDS_RESET)",
+        new="    if (0)",
+        tests=T,
+    ),
+    dict(
+        name="core-features-offered",
+        breaks="virtio.h: an offloaded device offers only the features of whoever processes the rings",
+        file=VIRTIO,
+        old="    return vd->offloaded ? vd->dev_features : vd->dev_features | CORE_FEATURES;",
+        new="    return vd->dev_features | CORE_FEATURES;",
+        tests=T,
+    ),
+    dict(
+        name="kick-polled",
+        breaks="virtio.h: kick eventfds of an offloaded device stay out of the event loop (vhost never drains them)",
+        file=VIRTIO,
+        old="""        if (vd->offloaded)
+            continue;""",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="raise-after-reset",
+        breaks="spec 2.1.2: no notification after the driver reset the device",
+        file=VIRTIO,
+        old="    if (device_live(vd) && vd->queues[qi].enabled)",
+        new="    if (1)",
+        tests=T,
+    ),
+    dict(
+        name="vector-write-silent",
+        breaks="a queue vector change reaches the device's call eventfd",
+        file=PCI_VIRTIO,
+        old="""        vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);
+        virtio_irq_routing_changed(vd);""",
+        new="""        vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);""",
+        tests=T,
+    ),
+    dict(
+        name="detach-silent",
+        breaks="pci.h: masking an entry takes its irqfd away from the kernel backend (PCI 6.8.3.5 pending bit)",
+        file=MSI,
+        old="""            d->slot, d->name, n, f->gsi);
+    if (d->msix_irqfd_changed)
+        d->msix_irqfd_changed(d);""",
+        new="""            d->slot, d->name, n, f->gsi);""",
+        tests=T,
+    ),
+    dict(
+        name="stale-irqfd-kept",
+        breaks="pci.h: counts written into a detached irqfd before reset are not injected afterwards",
+        file=MSI,
+        old="        if (d->msix_irqfds[n].fd >= 0 &&",
+        new="        if (0 &&",
+        tests=T,
+    ),
+    dict(
+        name="persist-not-requested",
+        breaks="without IOTLB_PERSIST vdpa_sim drops the mappings on reset, so the device stops working after a reboot",
+        file=VDPA,
+        old="    want = BACKEND_REQUIRED | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));",
+        new="    want = BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));",
+        suite="vhost-vdpa",
+    ),
+]

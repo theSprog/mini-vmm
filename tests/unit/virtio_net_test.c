@@ -29,6 +29,7 @@
 #include "net/netdev.h"
 #include "virtio/net.h"
 #include "virtio/pci_transport.h"
+#include "vhost/vdpa.h"
 #include "harness.h"
 
 int vmm_log_level = -1;
@@ -103,6 +104,12 @@ int  virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     abort();
 }
 void virtio_pci_reset(struct virtio_pci *vp) { (void)vp; abort(); }
+int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
+                   const char *name, struct vmm_vm *vm, struct event_loop *loop)
+{
+    (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop;
+    abort();
+}
 /* create 会调它；ioeventfd=、irqfd= 的解析由 virtio_pci_test 覆盖 */
 int  virtio_pci_get_opts(struct virtio_pci *vp, const struct opts *o)
 {

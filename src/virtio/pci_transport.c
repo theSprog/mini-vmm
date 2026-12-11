@@ -88,6 +88,23 @@ static void vp_reset(struct virtio_dev *vd)
         pci_msix_clear_pending(&vp->pci, i);
 }
 
+/* 只有 MSI-X 打开、队列映射到的那一项此刻挂着 irqfd 时，写 eventfd 才等于
+ * vp_notify_queue；INTx 要置 ISR，被屏蔽的项要记 pending，都得经过本进程 */
+static int vp_queue_irqfd(struct virtio_dev *vd, unsigned qi)
+{
+    struct virtio_pci *vp = to_vp(vd);
+    uint16_t v = vp->queue_vector[qi];
+
+    if (!pci_msix_enabled(&vp->pci) || v == VIRTIO_MSI_NO_VECTOR)
+        return -1;
+    return pci_msix_irqfd(&vp->pci, v);
+}
+
+static void vp_msix_irqfd_changed(struct pci_device *d)
+{
+    virtio_irq_routing_changed(((struct virtio_pci *)d)->vd);
+}
+
 static int vp_map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 {
     struct virtio_pci *vp = opaque;
@@ -100,6 +117,7 @@ static const struct virtio_transport_ops vp_transport_ops = {
     .notify_config = vp_notify_config,
     .dma_enabled   = vp_dma_enabled,
     .reset         = vp_reset,
+    .queue_irqfd   = vp_queue_irqfd,
 };
 
 /* ------------------------------------------------------------------ */
@@ -211,6 +229,7 @@ static void queue_field_write(struct virtio_pci *vp, uint32_t off, uint32_t v)
         return;
     case VIRTIO_PCI_COMMON_Q_MSIX:
         vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);
+        virtio_irq_routing_changed(vd);
         return;
     case VIRTIO_PCI_COMMON_Q_ENABLE:
         /* 停用队列只能靠复位：spec 规定驱动不得写 0，写 1 以外的值没有定义 */
@@ -267,11 +286,15 @@ static uint32_t device_cap_len(const struct virtio_dev *vd)
     return vd->config_len ? (vd->config_len + 3) & ~3u : 4;
 }
 
-static void device_cfg_read(const struct virtio_dev *vd, uint32_t off, uint32_t size,
+static void device_cfg_read(struct virtio_dev *vd, uint32_t off, uint32_t size,
                             void *data)
 {
     uint32_t n = off < vd->config_len ? vd->config_len - off : 0;
 
+    if (vd->ops->config_read) {
+        vd->ops->config_read(vd, off, size, data);
+        return;
+    }
     memset(data, 0, size);
     if (n)
         memcpy(data, (const uint8_t *)vd->config + off, n < size ? n : size);
@@ -326,7 +349,13 @@ static bool region_write(struct virtio_pci *vp, uint32_t off, uint32_t size,
             return false;
         virtio_kick(vp->vd, in / VIRTIO_PCI_NOTIFY_MULT);
         return true;
-    default:    /* ISR 只读；device-specific configuration 目前都是只读的 */
+    case VIRTIO_PCI_DEVICE_OFF:
+        /* 没有可写字段的设备不提供 config_write，写算非法访问 */
+        if (in + size > device_cap_len(vp->vd) || !vp->vd->ops->config_write)
+            return false;
+        vp->vd->ops->config_write(vp->vd, in, size, data);
+        return true;
+    default:    /* ISR 只读 */
         return false;
     }
 }
@@ -522,6 +551,11 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     struct pci_device *d = &vp->pci;
     int r;
 
+    if (device_cap_len(vd) > VIRTIO_PCI_REGION_SIZE) {
+        vmm_err("%s: %u bytes of device configuration do not fit the %u-byte region",
+                vd->name, vd->config_len, VIRTIO_PCI_REGION_SIZE);
+        return VMM_ERR_INVAL;
+    }
     vp->vd = vd;
     vd->transport      = &vp_transport_ops;
     vd->transport_data = vp;
@@ -541,6 +575,7 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     d->msix_vectors     = (uint16_t)(vd->nr_queues + 1);
     d->msix_bar         = VIRTIO_PCI_MSIX_BAR;
     d->msix_irqfd       = vp->irqfd;
+    d->msix_irqfd_changed = vp_msix_irqfd_changed;
     d->bars[VIRTIO_PCI_BAR].type   = PCI_BAR_MEM32;
     d->bars[VIRTIO_PCI_BAR].size   = VIRTIO_PCI_BAR_SIZE;
     d->bars[VIRTIO_PCI_BAR].opaque = vp;

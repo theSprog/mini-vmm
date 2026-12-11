@@ -31,7 +31,7 @@
 
 static uint64_t offered(const struct virtio_dev *vd)
 {
-    return vd->dev_features | CORE_FEATURES;
+    return vd->offloaded ? vd->dev_features : vd->dev_features | CORE_FEATURES;
 }
 
 /* 设备可以碰队列：驱动说了 DRIVER_OK，两边都没有放弃 */
@@ -140,9 +140,12 @@ void virtio_set_status(struct virtio_dev *vd, uint8_t val)
     if (add & VIRTIO_CONFIG_S_DRIVER_OK) {
         vmm_dbg("%s: driver ready, features 0x%llx", vd->name,
                  (unsigned long long)vd->driver_features);
-        /* DRIVER_OK 之前出的错那时不能通知，现在补上 */
+        /* DRIVER_OK 之前出的错那时不能通知，现在补上；已经要求复位的设备
+         * 不再启动，驱动复位之后重来 */
         if (vd->status & VIRTIO_CONFIG_S_NEEDS_RESET)
             vd->transport->notify_config(vd);
+        else if (vd->ops->driver_ok)
+            vd->ops->driver_ok(vd);
     }
 }
 
@@ -272,6 +275,25 @@ void virtio_queue_notify(struct virtio_dev *vd, unsigned qi)
         vd->transport->notify_queue(vd, qi);
 }
 
+void virtio_queue_raise(struct virtio_dev *vd, unsigned qi)
+{
+    if (device_live(vd) && vd->queues[qi].enabled)
+        vd->transport->notify_queue(vd, qi);
+}
+
+void virtio_config_changed(struct virtio_dev *vd)
+{
+    vd->config_generation++;
+    if (vd->status & VIRTIO_CONFIG_S_DRIVER_OK)
+        vd->transport->notify_config(vd);
+}
+
+void virtio_irq_routing_changed(struct virtio_dev *vd)
+{
+    if (vd->ops->irq_routing_changed)
+        vd->ops->irq_routing_changed(vd);
+}
+
 bool virtio_queue_live(struct virtio_dev *vd, unsigned qi)
 {
     const struct virtio_queue *q = &vd->queues[qi];
@@ -340,6 +362,8 @@ int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loo
             vmm_err("%s: eventfd failed: %s", vd->name, strerror(errno));
             return VMM_ERR_SYS;
         }
+        if (vd->offloaded)
+            continue;
         r = evl_add(loop, q->kick_fd, EPOLLIN, queue_on_kick, q);
         if (r != VMM_OK) {
             vmm_err("%s: cannot register the queue %u eventfd with the event loop: %d",

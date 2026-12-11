@@ -121,6 +121,7 @@ src/
   devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
   pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
   virtio/               virtqueue、transport、设备语义
+  vhost/                把 virtqueue 交给内核处理方的前端（vhost ioctl）；vhost-vdpa 后端
   block/  net/          磁盘与网络后端
   io/                   事件循环（I/O 线程）
   gdb/                  gdb 远程协议与 guest 调试

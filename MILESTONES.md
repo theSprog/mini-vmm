@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-vdpa · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
@@ -490,6 +490,7 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 
 - [ ] SRAT 预留可热插拔的地址范围，monitor 命令插入内存后 guest 收到通知并能 online 新的内存块
 - [ ] guest offline 内存块后 monitor 命令拔出，VMM 删除 memslot 并释放 host 内存
+- [ ] 内存插入和拔出时，已经交给内核后端的 guest RAM 映射（vhost 的内存表、vDPA 设备的 IOTLB 这类按 GPA 建的映射）跟着更新：插入的内存后端设备能访问，拔出的内存先撤销映射再释放，否则后端会读写已经还给 host 的页
 
 ---
 
@@ -658,6 +659,7 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 - [ ] monitor 命令调整设备的请求大小，guest 按块 plug 或 unplug 内存，`free` 显示的总内存随之变化
 - [ ] unplug 的块在 host 侧被释放
+- [ ] 内存插入和拔出时，已经交给内核后端的 guest RAM 映射（vhost 的内存表、vDPA 设备的 IOTLB 这类按 GPA 建的映射）跟着更新：插入的内存后端设备能访问，拔出的内存先撤销映射再释放，否则后端会读写已经还给 host 的页
 
 ### virtio-pmem — 持久内存与 DAX
 
@@ -697,10 +699,10 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 vDPA 设备的数据面直接说 virtio 的环格式，控制面由厂商自己定义，内核用 vDPA 总线把它们统一成 vhost 接口。对 VMM 来说它就是一个 vhost 后端：guest 看到的仍是标准的 virtio-net、virtio-blk，环由“硬件”直接处理，VMM 只做配置。vdpa_sim 在内核里模拟这样一块硬件，不需要真实网卡。vhost 协议的前端（内存表、vring 地址、kick/call fd）和 vhost-net 共用一份实现，两者先做哪个，就在哪个里面写出这份实现。
 
-- [ ] `--device virtio-net-pci,vdpa=/dev/vhost-vdpa-N` 和 virtio-blk 的同样形式可用，feature、配置空间从 vDPA 设备读取，guest 侧和用户态后端完全一样
-- [ ] guest RAM 经 `VHOST_IOTLB_UPDATE` 交给 vDPA 设备，guest 内存布局变化时同步更新；vring 地址、kick fd（交给 ioeventfd）、call fd（交给 irqfd）都直接连到 KVM，数据面上没有用户态 exit
-- [ ] 设备状态（`VHOST_VDPA_GET_STATUS`/`SET_STATUS`）和 guest 的复位、feature 协商一致，guest 复位后能重新协商
-- [ ] 同一负载下对比用户态后端和 vhost-vdpa 的 exit 和吞吐，结论写进笔记
+- [x] `--device virtio-net-pci,vdpa=/dev/vhost-vdpa-N` 和 virtio-blk 的同样形式可用，feature、配置空间从 vDPA 设备读取，guest 侧和用户态后端完全一样
+- [x] guest RAM 经 `VHOST_IOTLB_UPDATE` 交给 vDPA 设备，guest 内存布局变化时同步更新；vring 地址、kick fd（交给 ioeventfd）、call fd（交给 irqfd）都直接连到 KVM，数据面上没有用户态 exit
+- [x] 设备状态（`VHOST_VDPA_GET_STATUS`/`SET_STATUS`）和 guest 的复位、feature 协商一致，guest 复位后能重新协商
+- [x] 同一负载下对比用户态后端和 vhost-vdpa 的 exit 和吞吐，结论写进笔记
 
 ### vduse — 用户态进程扮演 vDPA 设备
 
