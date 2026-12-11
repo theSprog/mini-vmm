@@ -27,7 +27,7 @@
 - MSI-X：PCI 核心提供通用的 MSI-X capability，table 和 PBA 放在设备交出的一个 BAR 里，单项屏蔽、Function Mask、pending 和补发都由核心处理；edu 有 4 个向量，guest 驱动以 `irq_mode=msix` 加载
 - `--gdb PORT`：用 gdb 调试 guest 内核，软件断点、硬件断点、单步、Ctrl-C，每个 vCPU 是 gdb 里的一个线程
 
-限制：MSI 只有单向量；MSI 和 MSI-X 每次都由 VMM 经 `KVM_SIGNAL_MSI` 注入，没有 irqfd；MSI-X 最多 64 项且独占一个 BAR，目前只有 edu 用；e1000 只用 INTx；磁盘 I/O 在 vCPU 线程上同步执行，NCQ 命令在设备里实际一次只有一条；PCI 只有总线 0，没有 PCIe 扩展配置空间。
+限制：MSI 只有单向量，每次都由 VMM 经 `KVM_SIGNAL_MSI` 注入，没有 irqfd；MSI-X 最多 64 项且独占一个 BAR；e1000 只用 INTx；磁盘 I/O 在 vCPU 线程上同步执行，NCQ 命令在设备里实际一次只有一条；PCI 只有总线 0，没有 PCIe 扩展配置空间。
 
 ## 构建与运行
 
