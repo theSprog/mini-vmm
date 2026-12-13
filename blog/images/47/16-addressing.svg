@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="266" viewBox="0 0 960 266" role="img" aria-labelledby="title">
+<title id="title">目的 MAC 表达的接收者集合</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="266" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">目的 MAC 表达的接收者集合</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<rect x="28" y="76" width="290" height="155" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="173" y="101" font-size="18" text-anchor="middle" fill="#16263a" font-weight="600">单播 Unicast</text>
+<text x="173" y="125" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">一对一</text>
+<rect x="140" y="139" width="66" height="30" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="173.0" y="159.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">A</text>
+<rect x="41" y="190" width="58" height="30" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="70.0" y="210.1" font-size="15" text-anchor="middle" fill="#607187" font-weight="600">B</text>
+<rect x="110" y="190" width="58" height="30" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="139.0" y="210.1" font-size="15" text-anchor="middle" fill="#607187" font-weight="600">C</text>
+<path d="M173 169 L208 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="179" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="208.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">D</text>
+<rect x="248" y="190" width="58" height="30" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="277.0" y="210.1" font-size="15" text-anchor="middle" fill="#607187" font-weight="600">E</text>
+<rect x="335" y="76" width="290" height="155" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="480" y="101" font-size="18" text-anchor="middle" fill="#16263a" font-weight="600">组播 Multicast</text>
+<text x="480" y="125" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">一对特定群组</text>
+<rect x="447" y="139" width="66" height="30" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="480.0" y="159.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">A</text>
+<path d="M480 169 L377 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="348" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="377.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">B</text>
+<rect x="417" y="190" width="58" height="30" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="446.0" y="210.1" font-size="15" text-anchor="middle" fill="#607187" font-weight="600">C</text>
+<path d="M480 169 L515 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="486" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="515.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">D</text>
+<path d="M480 169 L584 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="555" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="584.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">E</text>
+<rect x="642" y="76" width="290" height="155" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="787" y="101" font-size="18" text-anchor="middle" fill="#16263a" font-weight="600">广播 Broadcast</text>
+<text x="787" y="125" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">同一广播域</text>
+<rect x="754" y="139" width="66" height="30" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="787.0" y="159.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">A</text>
+<path d="M787 169 L684 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="655" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="684.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">B</text>
+<path d="M787 169 L753 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="724" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="753.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">C</text>
+<path d="M787 169 L822 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="793" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="822.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">D</text>
+<path d="M787 169 L891 190" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<rect x="862" y="190" width="58" height="30" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="891.0" y="210.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">E</text>
+<text x="480" y="252" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">图示逻辑接收目标，不表示交换机必然只向这些端口转发。</text>
+</g>
+</svg>

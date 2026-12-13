@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="343" viewBox="0 0 960 343" role="img" aria-labelledby="title">
+<title id="title">TX / RX 的区别只在 Device 对 buffer 的读写方向</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="343" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">TX / RX 的区别只在 Device 对 buffer 的读写方向</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<text x="28" y="114" font-size="21" text-anchor="start" fill="#16263a" font-weight="600">TX</text>
+<rect x="100" y="82" width="240" height="72" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="220.0" y="111.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Driver 提交 avail</text>
+<text x="220.0" y="135.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">有数据的 buffer</text>
+<rect x="620" y="82" width="310" height="72" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="775.0" y="111.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Device 返回 used</text>
+<text x="775.0" y="135.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">Device 读取</text>
+<path d="M340 102 L620 102" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<path d="M620 135 L340 135" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<text x="480" y="97" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">buffer 使用权交给 Device</text>
+<text x="480" y="160" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">完成后归还 Driver</text>
+<text x="28" y="236" font-size="21" text-anchor="start" fill="#16263a" font-weight="600">RX</text>
+<rect x="100" y="204" width="240" height="72" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="220.0" y="233.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">Driver 提交 avail</text>
+<text x="220.0" y="257.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">空 buffer（可写）</text>
+<rect x="620" y="204" width="310" height="72" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="775.0" y="233.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">Device 返回 used</text>
+<text x="775.0" y="257.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">Device 填充</text>
+<path d="M340 224 L620 224" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<path d="M620 257 L340 257" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<text x="480" y="219" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">buffer 使用权交给 Device</text>
+<text x="480" y="282" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">完成后归还 Driver</text>
+<text x="480" y="328" font-size="16" text-anchor="middle" fill="#16263a" font-weight="400">Used 只意味着 Device 完成使用，不等同于远端接收或上层消费。</text>
+</g>
+</svg>

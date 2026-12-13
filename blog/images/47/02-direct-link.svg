@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="290" viewBox="0 0 960 290" role="img" aria-labelledby="title">
+<title id="title">TAP 和 virtio-net 是虚拟链路的两端</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="290" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">TAP 和 virtio-net 是虚拟链路的两端</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<rect x="28" y="75" width="272" height="166" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="164" y="99" font-size="19" text-anchor="middle" fill="#16263a" font-weight="600">Host</text>
+<rect x="46" y="111" width="236" height="42" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="164.0" y="137.78" font-size="17" text-anchor="middle" fill="#607187" font-weight="600">网络协议栈</text>
+<rect x="46" y="169" width="236" height="55" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="164.0" y="190.44" font-size="16" text-anchor="middle" fill="#16794a" font-weight="600">tap0</text>
+<text x="164.0" y="213.44" font-size="16" text-anchor="middle" fill="#42536a" font-weight="400">10.0.2.1/24</text>
+<path d="M164 153 L164 169" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="660" y="75" width="272" height="166" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="796" y="99" font-size="19" text-anchor="middle" fill="#16263a" font-weight="600">Guest</text>
+<rect x="678" y="111" width="236" height="42" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="796.0" y="137.78" font-size="17" text-anchor="middle" fill="#607187" font-weight="600">网络协议栈</text>
+<rect x="678" y="169" width="236" height="55" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="796.0" y="190.44" font-size="16" text-anchor="middle" fill="#16794a" font-weight="600">virtio-net / eth0</text>
+<text x="796.0" y="213.44" font-size="16" text-anchor="middle" fill="#42536a" font-weight="400">10.0.2.15/24</text>
+<path d="M796 153 L796 169" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="400" y="151" width="160" height="84" rx="6" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="480.0" y="186.78" font-size="17" text-anchor="middle" fill="#7154aa" font-weight="600">VMM</text>
+<text x="480.0" y="210.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">搬运以太网帧</text>
+<path d="M282 196 L400 196" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<path d="M560 196 L678 196" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<text x="350" y="145" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">read/write</text>
+<text x="610" y="145" font-size="14" text-anchor="middle" fill="#16263a" font-weight="400">virtqueue</text>
+<text x="480" y="268" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">不需要物理网卡、Bridge 或 IP forwarding</text>
+</g>
+</svg>

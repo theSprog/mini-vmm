@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title">
+<title id="title">分次读取多个字段，可能得到不存在的组合</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="300" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">分次读取多个字段，可能得到不存在的组合</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<text x="28" y="108" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">旧 MAC · generation 7</text>
+<rect x="300" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="347.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">52</text>
+<rect x="401" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="448.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">54</text>
+<rect x="502" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="549.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">00</text>
+<rect x="603" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="650.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">11</text>
+<rect x="704" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="751.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">22</text>
+<rect x="805" y="77" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="852.5" y="105.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">33</text>
+<text x="28" y="174" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">新 MAC · generation 8</text>
+<rect x="300" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="347.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">52</text>
+<rect x="401" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="448.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">54</text>
+<rect x="502" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="549.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">00</text>
+<rect x="603" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="650.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">AA</text>
+<rect x="704" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="751.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">BB</text>
+<rect x="805" y="143" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="852.5" y="171.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">CC</text>
+<text x="28" y="240" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">撕裂读取</text>
+<rect x="300" y="209" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="347.5" y="237.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">52</text>
+<rect x="401" y="209" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="448.5" y="237.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">54</text>
+<rect x="502" y="209" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="549.5" y="237.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">00</text>
+<rect x="603" y="209" width="95" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="650.5" y="237.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">11</text>
+<rect x="704" y="209" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="751.5" y="237.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">BB</text>
+<rect x="805" y="209" width="95" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="852.5" y="237.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">CC</text>
+<text x="480" y="282" font-size="16" text-anchor="middle" fill="#16263a" font-weight="400">读取前后 generation 不同，丢弃该次结果并重读。</text>
+</g>
+</svg>

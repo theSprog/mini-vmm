@@ -1,0 +1,58 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="306" viewBox="0 0 960 306" role="img" aria-labelledby="title">
+<title id="title">队头阻塞与绕行：局部利用率并不等于整体进展</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="306" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">队头阻塞与绕行：局部利用率并不等于整体进展</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<text x="28" y="79" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">FIFO：64 KiB 阻塞后续小包</text>
+<rect x="28" y="93" width="175" height="48" rx="6" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="115.5" y="122.78" font-size="17" text-anchor="middle" fill="#a85a13" font-weight="600">64 KiB</text>
+<rect x="216" y="93" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="257.5" y="122.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="307" y="93" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="348.5" y="122.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="398" y="93" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="439.5" y="122.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="489" y="93" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="530.5" y="122.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="635" y="93" width="297" height="48" rx="6" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="783.5" y="122.44" font-size="16" text-anchor="middle" fill="#a85a13" font-weight="600">RX 可用空间：16 KiB</text>
+<path d="M582 117 L635 117" fill="none" stroke="#a85a13" stroke-width="1.7" marker-end="url(#arr-a)"/>
+<text x="635" y="162" font-size="15" text-anchor="start" fill="#a85a13" font-weight="400">等待整个大包</text>
+<text x="28" y="187" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">允许绕行：小包可能持续消耗新空间</text>
+<rect x="28" y="201" width="175" height="48" rx="6" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="115.5" y="230.78" font-size="17" text-anchor="middle" fill="#a85a13" font-weight="600">64 KiB</text>
+<rect x="216" y="201" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="257.5" y="230.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="307" y="201" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="348.5" y="230.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="398" y="201" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="439.5" y="230.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="489" y="201" width="83" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="530.5" y="230.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1 KiB</text>
+<rect x="635" y="201" width="297" height="48" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="783.5" y="230.44" font-size="16" text-anchor="middle" fill="#16794a" font-weight="600">RX 可用空间：16 KiB</text>
+<path d="M582 225 L635 225" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)"/>
+<text x="635" y="270" font-size="15" text-anchor="start" fill="#16794a" font-weight="400">小包通过；大包可能饥饿</text>
+</g>
+</svg>

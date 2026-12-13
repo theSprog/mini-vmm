@@ -23,7 +23,7 @@
 <text x="815.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">160</text>
 <path d="M920.0 135 V145" fill="none" stroke="#94a3b8" stroke-width="1.2"/>
 <text x="920.0" y="162" font-size="12" text-anchor="middle" fill="#42536a" font-weight="400">170</text>
-<rect x="153.5" y="126" width="31.5" height="12" fill="#fdf3e7" stroke="#a85a13" stroke-width="1"/>
+<rect x="153.5" y="126" width="31.5" height="12" fill="#fff4e6" stroke="#a85a13" stroke-width="1"/>
 <rect x="185.0" y="126" width="672.0" height="12" fill="#eaf3fc" stroke="#2563a6" stroke-width="1"/>
 <text x="153.5" y="118" font-size="12" text-anchor="end" fill="#a85a13" font-weight="600">last_avail 97</text>
 <text x="189.0" y="118" font-size="12" text-anchor="start" fill="#a85a13" font-weight="600">avail.idx 100</text>

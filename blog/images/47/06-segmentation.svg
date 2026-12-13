@@ -1,0 +1,59 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="325" viewBox="0 0 960 325" role="img" aria-labelledby="title">
+<title id="title">TSO / GSO 与 GRO：减少需要独立处理的数据单元</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="325" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">TSO / GSO 与 GRO：减少需要独立处理的数据单元</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<text x="28" y="82" font-size="19" text-anchor="start" fill="#16263a" font-weight="600">TSO / GSO：延迟分段</text>
+<rect x="28" y="103" width="442" height="58" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="249.0" y="137.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Large skb · 5840 B payload</text>
+<rect x="28" y="239" width="106" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="81.0" y="268.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1460 B</text>
+<path d="M249 161 L81 239" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<rect x="140" y="239" width="106" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="193.0" y="268.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1460 B</text>
+<path d="M249 161 L193 239" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<rect x="252" y="239" width="106" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="305.0" y="268.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1460 B</text>
+<path d="M249 161 L305 239" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<rect x="364" y="239" width="106" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="417.0" y="268.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">1460 B</text>
+<path d="M249 161 L417 239" fill="none" stroke="#2563a6" stroke-width="1.7" marker-end="url(#arr-b)"/>
+<text x="490" y="82" font-size="19" text-anchor="start" fill="#16263a" font-weight="600">GRO：接收聚合</text>
+<rect x="490" y="103" width="442" height="58" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="711.0" y="137.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">Large skb · 5840 B payload</text>
+<rect x="490" y="239" width="106" height="48" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="543.0" y="268.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">1460 B</text>
+<path d="M711 161 L543 239" fill="none" stroke="#16794a" stroke-width="1.7" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+<rect x="602" y="239" width="106" height="48" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="655.0" y="268.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">1460 B</text>
+<path d="M711 161 L655 239" fill="none" stroke="#16794a" stroke-width="1.7" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+<rect x="714" y="239" width="106" height="48" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="767.0" y="268.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">1460 B</text>
+<path d="M711 161 L767 239" fill="none" stroke="#16794a" stroke-width="1.7" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+<rect x="826" y="239" width="106" height="48" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="879.0" y="268.1" font-size="15" text-anchor="middle" fill="#16794a" font-weight="600">1460 B</text>
+<path d="M711 161 L879 239" fill="none" stroke="#16794a" stroke-width="1.7" marker-start="url(#arr-g)" marker-end="url(#arr-g)"/>
+<text x="480" y="310" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">示意 payload，不计各段协议头；物理网络 MTU 未改变。</text>
+</g>
+</svg>

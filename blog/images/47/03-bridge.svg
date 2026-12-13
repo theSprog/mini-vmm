@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="385" viewBox="0 0 960 385" role="img" aria-labelledby="title">
+<title id="title">物理网络与 Guest：Bridge 是交换机，VMM 是链路</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="385" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">物理网络与 Guest：Bridge 是交换机，VMM 是链路</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<rect x="350" y="67" width="260" height="42" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="480.0" y="93.78" font-size="17" text-anchor="middle" fill="#607187" font-weight="600">外部物理交换机</text>
+<path d="M480 109 L480 126" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="350" y="126" width="260" height="46" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="480.0" y="154.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">eth0 · MAC A</text>
+<path d="M480 172 L480 190" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="100" y="190" width="760" height="46" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="480.0" y="218.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">Host Linux Bridge（L2）</text>
+<path d="M255 236 L255 253" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<rect x="110" y="253" width="290" height="38" rx="6" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="255.0" y="277.78" font-size="17" text-anchor="middle" fill="#7154aa" font-weight="600">tap0 + VMM 0</text>
+<path d="M255 291 L255 308" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="110" y="308" width="290" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="255.0" y="326.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">Guest 0 · virtio-net</text>
+<text x="255.0" y="348.1" font-size="15" text-anchor="middle" fill="#42536a" font-weight="400">MAC B</text>
+<path d="M705 236 L705 253" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<rect x="560" y="253" width="290" height="38" rx="6" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="705.0" y="277.78" font-size="17" text-anchor="middle" fill="#7154aa" font-weight="600">tap1 + VMM 1</text>
+<path d="M705 291 L705 308" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<rect x="560" y="308" width="290" height="48" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="705.0" y="326.1" font-size="15" text-anchor="middle" fill="#2563a6" font-weight="600">Guest 1 · virtio-net</text>
+<text x="705.0" y="348.1" font-size="15" text-anchor="middle" fill="#42536a" font-weight="400">MAC C</text>
+<text x="480" y="376" font-size="15" text-anchor="middle" fill="#16263a" font-weight="400">物理网卡需要允许 Guest 的目的 MAC；上游交换机仍决定哪些帧到达 Host。</text>
+</g>
+</svg>

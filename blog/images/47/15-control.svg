@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="230" viewBox="0 0 960 230" role="img" aria-labelledby="title">
+<title id="title">Control virtqueue：一条请求中的读写区域</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="230" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">Control virtqueue：一条请求中的读写区域</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<rect x="28" y="82" width="150" height="70" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="103.0" y="110.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Class</text>
+<text x="103.0" y="134.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">1 B</text>
+<rect x="178" y="82" width="170" height="70" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="263.0" y="110.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Command</text>
+<text x="263.0" y="134.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">1 B</text>
+<rect x="348" y="82" width="442" height="70" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="569.0" y="110.78" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Command Data</text>
+<text x="569.0" y="134.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">可变长度</text>
+<rect x="790" y="82" width="142" height="70" rx="6" fill="#eaf7ef" stroke="#16794a" stroke-width="1.3"/>
+<text x="861.0" y="110.78" font-size="17" text-anchor="middle" fill="#16794a" font-weight="600">ACK</text>
+<text x="861.0" y="134.78" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">1 B</text>
+<path d="M28 162 V177 H790 V162" stroke="#2563a6" stroke-width="1.7" fill="none"/>
+<path d="M790 162 V177 H932 V162" stroke="#16794a" stroke-width="1.7" fill="none"/>
+<text x="409" y="203" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">Driver 填写 · Device-readable</text>
+<text x="861" y="203" font-size="16" text-anchor="middle" fill="#16263a" font-weight="400">Device 写</text>
+</g>
+</svg>

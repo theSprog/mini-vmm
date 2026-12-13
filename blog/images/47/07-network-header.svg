@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="300" viewBox="0 0 960 300" role="img" aria-labelledby="title">
+<title id="title">virtio_net_hdr 是元数据，不属于以太网帧</title>
+<defs>
+<marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
+</marker>
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
+</marker>
+<marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#a85a13"/>
+</marker>
+<marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
+</marker>
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
+</marker>
+<marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<path d="M0 0 L7 3.5 L0 7 Z" fill="#7154aa"/>
+</marker>
+</defs>
+<rect width="960" height="300" rx="14" fill="#fff" stroke="#dbe3ec"/>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
+<text x="28" y="36" font-size="22" text-anchor="start" fill="#16263a" font-weight="600">virtio_net_hdr 是元数据，不属于以太网帧</text>
+<path d="M28 50 L932 50" fill="none" stroke="#607187" stroke-width="1.7"/>
+<rect x="28" y="79" width="190" height="65" rx="6" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
+<text x="123.0" y="105.28" font-size="17" text-anchor="middle" fill="#7154aa" font-weight="600">virtio_net_hdr</text>
+<text x="123.0" y="129.28" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">12 B</text>
+<rect x="218" y="79" width="135" height="65" rx="6" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
+<text x="285.5" y="105.28" font-size="17" text-anchor="middle" fill="#a85a13" font-weight="600">Ethernet</text>
+<text x="285.5" y="129.28" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">14 B</text>
+<rect x="353" y="79" width="150" height="65" rx="6" fill="#f1f4f8" stroke="#607187" stroke-width="1.3"/>
+<text x="428.0" y="105.28" font-size="17" text-anchor="middle" fill="#607187" font-weight="600">IPv4</text>
+<text x="428.0" y="129.28" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">20 B</text>
+<rect x="503" y="79" width="190" height="65" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="598.0" y="105.28" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">TCP</text>
+<text x="598.0" y="129.28" font-size="17" text-anchor="middle" fill="#42536a" font-weight="400">20 B</text>
+<rect x="693" y="79" width="239" height="65" rx="6" fill="#eaf3fc" stroke="#2563a6" stroke-width="1.3"/>
+<text x="812.5" y="117.28" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Payload</text>
+<path d="M218 147 L218 180" fill="none" stroke="#607187" stroke-width="1.7"/>
+<path d="M503 147 L503 180" fill="none" stroke="#607187" stroke-width="1.7"/>
+<path d="M218 172 L503 172" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<text x="361" y="195" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">csum_start = 34</text>
+<path d="M503 180 L503 220" fill="none" stroke="#16794a" stroke-width="1.7"/>
+<rect x="654" y="84" width="18" height="54" rx="6" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
+<path d="M663 145 L663 220" fill="none" stroke="#16794a" stroke-width="1.7"/>
+<path d="M503 215 L663 215" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<text x="583" y="238" font-size="16" text-anchor="middle" fill="#16263a" font-weight="400">csum_offset = 16</text>
+<text x="480" y="279" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">hdr_len = 54；gso_size = 1460（示例，无 VLAN 与 options）</text>
+</g>
+</svg>
