@@ -235,7 +235,7 @@ static void test_empty_and_round_trip(void)
     desc(5, BUF_GPA, 64, VQ_DESC_F_WRITE, 0);
     avail_add(&d, 5);
     CHECK_U64(vq_pop(&q, &e), VQ_GOT, "pop");
-    CHECK_U64(e.head, 5, "head");
+    CHECK_U64(e.ref.id, 5, "head");
     CHECK_U64(e.n_out, 0, "n_out");
     CHECK_U64(e.n_in, 1, "n_in");
     CHECK_PTR(e.seg[0].hva, g_mem + BUF_GPA, "hva");
@@ -269,7 +269,7 @@ static void test_chain(void)
     e = new_elem();
     g_zero_len_maps = 0;
     CHECK_U64(vq_pop(&q, &e), VQ_GOT, "pop");
-    CHECK_U64(e.head, 2, "head");
+    CHECK_U64(e.ref.id, 2, "head");
     CHECK_U64(e.n_out, 2, "n_out");
     CHECK_U64(e.n_in, 2, "n_in: the zero-length descriptor takes no segment");
     CHECK_U64(g_zero_len_maps, 0, "zero-length descriptor is never mapped");
@@ -309,7 +309,7 @@ static void test_indirect(void)
     avail_add(&d, 1);
     e = new_elem();
     CHECK_U64(vq_pop(&q, &e), VQ_GOT, "pop");
-    CHECK_U64(e.head, 1, "head is the direct chain head");
+    CHECK_U64(e.ref.id, 1, "head is the direct chain head");
     CHECK_U64(e.n_out, 2, "n_out");
     CHECK_U64(e.n_in, 2, "n_in");
     CHECK_U64(e.seg[0].len, 10, "direct seg");
@@ -347,7 +347,7 @@ static void test_idx_wrap(void)
         desc(head, BUF_GPA + head * 0x100, 8, VQ_DESC_F_WRITE, 0);
         avail_add(&d, head);
         e = new_elem();
-        if (vq_pop(&q, &e) != VQ_GOT || e.head != head) {
+        if (vq_pop(&q, &e) != VQ_GOT || e.ref.id != head) {
             bad++;
             break;
         }
@@ -372,7 +372,7 @@ static void test_idx_wrap(void)
     for (i = 0; i < 4; i++) {
         e = new_elem();
         CHECK_U64(vq_pop(&q, &e), VQ_GOT, "entry %u", i);
-        CHECK_U64(e.head, i, "head %u", i);
+        CHECK_U64(e.ref.id, i, "head %u", i);
     }
     CHECK_U64(vq_pop(&q, &e), VQ_EMPTY, "drained");
 }
@@ -492,6 +492,33 @@ static void test_notify_event_idx(void)
     CHECK(need_event(avail_event(&d), d.avail_idx, (uint16_t)(d.avail_idx - 1)),
           "the driver kicks for the next buffer (avail_event %u, avail idx %u)",
           avail_event(&d), d.avail_idx);
+}
+
+/* vq_rewind 退回 first 和它之后取出的全部 chain，下次从 first 重新取 */
+static void test_rewind(void)
+{
+    struct vq q;
+    struct drv d;
+    struct vq_elem e, first;
+    struct vq_seg s[SEG_CAP];
+
+    T_CASE("rewind gives back the chains from the first one on");
+    start(&q, &d, 8, false, false);
+    for (unsigned i = 0; i < 3; i++) {
+        desc(i, BUF_GPA, 8, VQ_DESC_F_WRITE, 0);
+        avail_add(&d, (uint16_t)i);
+    }
+    e = new_elem();
+    CHECK_U64(vq_pop(&q, &e), VQ_GOT, "first chain");
+    first = (struct vq_elem){ .seg = s, .cap = SEG_CAP };
+    CHECK_U64(vq_pop(&q, &first), VQ_GOT, "second chain");
+    CHECK_U64(vq_pop(&q, &e), VQ_GOT, "third chain");
+    vq_rewind(&q, &first.ref);
+    CHECK_U64(vq_pop(&q, &e), VQ_GOT, "second again");
+    CHECK_U64(e.ref.id, 1, "its head");
+    CHECK_U64(vq_pop(&q, &e), VQ_GOT, "third again");
+    CHECK_U64(e.ref.id, 2, "its head");
+    CHECK_U64(vq_pop(&q, &e), VQ_EMPTY, "then empty");
 }
 
 static void test_fail_elem(void)
@@ -682,7 +709,7 @@ static void test_rejections(void)
     avail_add(&d, 1);
     e = new_elem();
     CHECK_U64(vq_pop(&q, &e), VQ_GOT, "pop after reset");
-    CHECK_U64(e.head, 1, "head");
+    CHECK_U64(e.ref.id, 1, "head");
 }
 
 int main(int argc, char **argv)
@@ -695,6 +722,7 @@ int main(int argc, char **argv)
     test_idx_wrap();
     test_notify_flags();
     test_notify_event_idx();
+    test_rewind();
     test_fail_elem();
     test_rejections();
     return T_SUMMARY();

@@ -31,7 +31,10 @@
 
 static uint64_t offered(const struct virtio_dev *vd)
 {
-    return vd->offloaded ? vd->dev_features : vd->dev_features | CORE_FEATURES;
+    if (vd->offloaded)
+        return vd->dev_features;
+    return vd->dev_features | CORE_FEATURES |
+           (vd->ring_packed ? FEATURE(VIRTIO_F_RING_PACKED) : 0);
 }
 
 /* 设备可以碰队列：驱动说了 DRIVER_OK，两边都没有放弃 */
@@ -190,9 +193,13 @@ void virtio_queue_set_size(struct virtio_dev *vd, unsigned qi, uint16_t size)
 
     if (!queue_configurable(vd, qi, "queue_size"))
         return;
-    if (size == 0 || size > q->max_size || (size & (size - 1))) {
-        virtio_guest_warn(vd, "queue %u: queue_size %u is not a power of 2 in 1..%u, ignored",
-                          qi, size, q->max_size);
+    /* packed 的 Queue Size 不必是 2 的幂（spec 2.8.10.1）。驱动在 FEATURES_OK
+     * 之后才设置队列，这时协商结果已经定了 */
+    bool packed = vd->driver_features & FEATURE(VIRTIO_F_RING_PACKED);
+
+    if (size == 0 || size > q->max_size || (!packed && (size & (size - 1)))) {
+        virtio_guest_warn(vd, "queue %u: queue_size %u is not %s in 1..%u, ignored",
+                          qi, size, packed ? "a value" : "a power of 2", q->max_size);
         return;
     }
     q->size = size;
@@ -222,6 +229,7 @@ void virtio_queue_enable(struct virtio_dev *vd, unsigned qi)
         .used_gpa  = q->addr[VIRTIO_RING_DEVICE],
         .event_idx = vd->driver_features & FEATURE(VIRTIO_RING_F_EVENT_IDX),
         .indirect  = vd->driver_features & FEATURE(VIRTIO_RING_F_INDIRECT_DESC),
+        .packed    = vd->driver_features & FEATURE(VIRTIO_F_RING_PACKED),
     };
 
     if (q->enabled)

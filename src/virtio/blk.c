@@ -391,11 +391,11 @@ static void blk_reset(void *dev)
 }
 
 static const char *const blk_pci_props[] = {
-    "driver", "drive", "num-queues", "vdpa", VIRTIO_PCI_PROPS, NULL
+    "driver", "drive", "num-queues", "vdpa", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const blk_mmio_props[] = {
-    "driver", "drive", "num-queues", "vdpa", VIRTIO_MMIO_PROPS, NULL
+    "driver", "drive", "num-queues", "vdpa", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 const struct vmm_device_type virtio_blk_pci_device_type = {

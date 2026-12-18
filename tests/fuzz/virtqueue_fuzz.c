@@ -1,6 +1,6 @@
-/* tests/fuzz/virtqueue_fuzz.c — split virtqueue 设备侧的 libFuzzer target
+/* tests/fuzz/virtqueue_fuzz.c — virtqueue 设备侧（split 和 packed）的 libFuzzer target
  *
- * 被测是 src/virtio/virtqueue.c：环里的每个字段都由 guest 写，是 VMM 里
+ * 被测是 src/virtio/virtqueue.c 和 virtqueue_packed.c：环里的每个字段都由 guest 写，是 VMM 里
  * guest 能直接控制偏移和长度的地方。输入就是 guest 内存的内容加上一串
  * “驱动在两轮处理之间改写内存”的操作，跑的是 include/virtio/virtqueue.h
  * 里写的标准处理循环。
@@ -16,8 +16,9 @@
  * “跨 slot”“落进 hole”的 buffer 都是真实的越界，map 漏检时 ASan 会报。
  *
  * 输入格式（不够长的部分按 0 处理）：
- *   [0]      Queue Size = 1 << (b % 5)
- *   [1]      bit0 EVENT_IDX，bit1 INDIRECT_DESC
+ *   [0]      Queue Size：split 是 1 << (b % 5)，packed 是 1 + b % 16
+ *            （packed 的大小不必是 2 的幂）
+ *   [1]      bit0 EVENT_IDX，bit1 INDIRECT_DESC，bit2 RING_PACKED
  *   [2]      cap = 1 + (b & 15)
  *   [3..]    slot A 的内容（SLOT_A_SIZE 字节），然后 slot B 的内容
  *   之后     每 4 字节一个操作：小端 u16 偏移（对 slot A 取模）、u16 值，
@@ -40,7 +41,8 @@ void vmm_log(int level, const char *file, int line, const char *fmt, ...)
 
 /* 内存刻意很小：输入里要带着整块镜像，镜像越大 libFuzzer 越难把变异落到
  * 环上。Queue Size 最大 16，环放在 slot A 开头：desc 0x100 字节，avail
- * 38 字节，used 134 字节。布局改了要同步 tests/fuzz/mkseeds.py */
+ * 38 字节，used 134 字节；packed 用同样的三个地址，两块 event suppression
+ * 结构各 4 字节。布局改了要同步 tests/fuzz/mkseeds.py */
 #define SLOT_A_GPA  0x0000u
 #define SLOT_A_SIZE 0x0800u
 #define SLOT_B_GPA  0x1000u     /* [0x800, 0x1000) 是 hole */
@@ -156,9 +158,10 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     data += n; size -= n;
 
     cfg = (struct vq_config){
-        .index = 0, .num = (uint16_t)(1u << (hdr[0] % 5)),
+        .index = 0,
+        .num = (uint16_t)(hdr[1] & 4 ? 1u + hdr[0] % 16 : 1u << (hdr[0] % 5)),
         .desc_gpa = DESC_GPA, .avail_gpa = AVAIL_GPA, .used_gpa = USED_GPA,
-        .event_idx = hdr[1] & 1, .indirect = hdr[1] & 2,
+        .event_idx = hdr[1] & 1, .indirect = hdr[1] & 2, .packed = hdr[1] & 4,
     };
     zero_len_maps = 0;
     if (vq_enable(&q, &cfg, &mem) == 0) {

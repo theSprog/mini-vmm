@@ -100,7 +100,7 @@ struct virtio_net {
     struct iovec             iov[VIRTIO_NET_QUEUE_SIZE + 1];
     /* 接收一帧用到的各个 buffer，push 之前先记下来；num_buffers 在第一个
      * buffer 里的两个字节，帧放完才知道它的值 */
-    uint16_t                 rx_head[VIRTIO_NET_QUEUE_SIZE];
+    struct vq_ref            rx_ref[VIRTIO_NET_QUEUE_SIZE];
     uint32_t                 rx_len[VIRTIO_NET_QUEUE_SIZE];
     uint8_t                 *rx_nbuf[2];
     /* guest 不接受部分校验和时，帧拷到这里补算 */

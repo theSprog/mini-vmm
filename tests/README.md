@@ -46,7 +46,7 @@ tests/
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
 ├── e2e/            需要 /dev/kvm，多数还需要 guest 内核；一个里程碑一个 suite，以里程碑 ID 命名
-│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  ioeventfd-irqfd.sh  mem-backend.sh  vhost-vdpa.sh  virtio-mmio.sh  arch-distro.sh
+│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  ioeventfd-irqfd.sh  mem-backend.sh  vhost-vdpa.sh  virtio-mmio.sh  virtqueue-packed.sh  arch-distro.sh
 ├── unit/           C 单元测试源码
 │   ├── harness.h           最小断言框架
 │   ├── mutants.h           negative control 的接口定义
@@ -77,14 +77,15 @@ tests/
 │   ├── acpi_pm_test.c      ACPI PM1 寄存器（ACPI 6.5 4.8.3）：上电值、PWRBTN_STS 只由硬件置位且写 1 清、SCI = STS & EN 只在电平变化时通知、先按后使能也拉起 SCI、未实现位读 0、GBL_EN 能写进去且不发 SCI、高低字节单独访问、PM1_CNT 的 SCI_EN 恒 1 和只写位、三种写法的 S5 请求、复位落下 SCI
 │   ├── kvm_stats_test.c    KVM_GET_STATS_FD 文件解析：乱序布局、不对齐、损坏文件
 │   ├── virtqueue_test.c    split virtqueue 设备侧（合成的 guest 内存扮演驱动）：chain 展开成先读后写的段、indirect table、used 条目与发布时机、idx 越过 65535 回绕、EVENT_IDX 与 flags 两套通知抑制、关通知期间到达的 buffer 由复查拿到；每类违规让队列 broken、只留一条带 queue/desc/flags/len/GPA 的诊断
+│   ├── virtqueue_packed_test.c  packed virtqueue 设备侧（合成的 guest 内存扮演驱动）：AVAIL/USED 与双方 wrap counter 判断可用和已用、非 2 的幂的环上跨环尾的 chain 和多圈、buffer ID 取自 chain 最后一项、乱序完成按完成顺序写 used 并按 buffer 占的项数前进、一批里第一个最后发布、跨圈回退、indirect 表项只认 WRITE、driver event suppression 的 ENABLE/DISABLE/DESC 与 off_wrap 的圈、device event suppression 与复查；每类畸形环让队列 broken；同一批请求经 split 和 packed 交给设备的段完全相同
 │   ├── virtio_mmio_test.c  virtio MMIO transport（真实的 io_bus.c 和设备层，中断线与 KVM_IOEVENTFD 是记录）：窗口与中断线按挂载顺序和发现方式分配、设备个数上限、QueueNotify 按队列号 datamatch、只接受对齐的 32 位控制寄存器访问、feature 选择字、QueueReady 写 0 在空闲队列上不算错、环地址高低半、InterruptACK 只清写入的位且留下的位重新给出边沿、配置窗口越界、共享内存区读回全 1、复位、真实熵设备
-│   ├── virtio_pci_test.c   virtio 设备层、PCI transport 和熵设备（真实的 pci.c 与 io_bus.c，事件循环由用例手动驱动）：五个 capability 的布局、每队列的 MSI-X 向量与 NO_VECTOR、ISR 与 INTx 电平、通知抑制、复位撤销中断和 pending、kick 与复位的确定次序、配置访问窗口没有目标时无副作用、一批处理不完时自己续上、io_lock 的让出、ioeventfd 每队列一个 2 字节注册并跟着 BAR0 的 decode 和基址走
+│   ├── virtio_pci_test.c   virtio 设备层、PCI transport 和熵设备（真实的 pci.c 与 io_bus.c，事件循环由用例手动驱动）：五个 capability 的布局、每队列的 MSI-X 向量与 NO_VECTOR、ISR 与 INTx 电平、通知抑制、复位撤销中断和 pending、kick 与复位的确定次序、配置访问窗口没有目标时无副作用、一批处理不完时自己续上、io_lock 的让出、ioeventfd 每队列一个 2 字节注册并跟着 BAR0 的 decode 和基址走、`packed=on` 才提供 VIRTIO_F_RING_PACKED 且协商后 Queue Size 可以不是 2 的幂、队列按 packed 布局读写
 │   └── virtio_blk_test.c   virtio 磁盘（真实的 virtio.c、virtqueue.c、blockdev.c，transport 是桩，fdatasync 和 fallocate 是替身）：feature 与配置空间布局，请求头、数据、状态字节的任意切分，非法请求的状态字节和数据清零，FLUSH 协商与否的落盘时机，只读盘，discard 和 write zeroes 的检查与执行，分批与通知，多队列
 └── fuzz/           libFuzzer target
     ├── fuzz_common.h   两个加载器 target 的公共桩：guest RAM、memfd 输入
     ├── elf_loader_fuzz.c
     ├── bzimage_fuzz.c
-    ├── virtqueue_fuzz.c 输入是 guest 内存镜像加驱动的改写序列，跑标准处理循环
+    ├── virtqueue_fuzz.c 输入是 guest 内存镜像加驱动的改写序列，跑标准处理循环，split 和 packed 由输入头选
     ├── mkseeds.py      生成种子语料
     └── regress/        曾经崩过的输入，修好后留下来当回归
 ```
@@ -126,6 +127,7 @@ tests/
 | `mem-backend` | 是 | 部分（裸 payload 用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；hugetlb 的 Linux 用例要求大页池有足够空闲页，不够时 SKIP 并给出 `sysctl vm.nr_hugepages` 的值） | lock：`prlimit` 把 RLIMIT_MEMLOCK 软限制设成正好等于 RAM 时 anon 和 memfd 都能启动，少一页时启动失败并报出限制值；hugetlb：`--mem` 不是大页整数倍、要的大页比池里可用的多一页时启动报错；memfd：guest 往 tmpfs 写一页标记，`tests/mem_peer.py` 经 `/proc/PID/fd` 映射 guest RAM 找到唯一一页并改写，guest 读回改写后的内容，不预分配时 VMM 的 RssShmem 小于 guest RAM，`prealloc=on` 时不小于；hugetlb memfd：`Total - Free + Rsvd` 的增量正好是 guest RAM 的大页数，共享同样成立 |
 | `vhost-vdpa` | 是 | 部分（命令行用例不需要 guest 内核和 vDPA 设备；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；vDPA 模拟设备不在或当前用户打不开时 SKIP 并给出 `sudo tools/setup_vdpa.sh`，host 内核要有 `CONFIG_VHOST_VDPA`、`CONFIG_VDPA_SIM_NET`、`CONFIG_VDPA_SIM_BLOCK`） | `vdpa=` 和本地后端属性互斥，guest RAM 不是 memfd、设备节点打不开、设备类型和前端不符时启动报错；vdpa_sim 磁盘：容量与 `vdpa dev config show` 一致，写随机数据后 direct I/O 读回一致，`reboot -f` 之后重新协商、读回同一份数据；`irqfd=on` 时 VMM 自己发的 MSI-X 消息为 0、bar0 写 exit 远少于完成中断，`irqfd=off` 时消息数等于两次启动的完成中断之和；vdpa_sim 网卡：MAC 来自设备，`ethloop`（`tools/guest/`）发出的帧全部原样收回，重启后再来一遍，VMM 自己发的 MSI-X 消息为 0 |
 | `virtio-mmio` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；vDPA 用例在 vDPA 模拟设备不在或当前用户打不开时 SKIP 并给出 `sudo tools/setup_vdpa.sh`） | `discovery=` 只认 acpi 和 cmdline，`irqfd=` 不属于 MMIO 设备，第 5 个 virtio-mmio 设备启动前报错；两种 irqchip 模式下 ACPI 和命令行发现的 virtio-blk-mmio、virtio-rng-mmio 与 virtio-blk-pci 并存，guest 在 `/proc/interrupts` 里看到 ACPI 设备是 GSI 20 起的电平中断、命令行设备是 ISA IRQ 上的边沿中断，磁盘按各自的总线路径（ACPI 设备、`virtio-mmio.N` 平台设备、PCI）出现，三块盘写随机数据后 direct I/O 读回一致，熵设备出数；`ioeventfd=on` 时 MMIO 写 exit 扣掉中断里的 ACK 之后远少于完成中断，`off` 时不少于；`reboot -f` 之后两种发现方式都重新探测、读回复位前写的数据；virtio-net-mmio 两种发现方式各自与 TAP 互相 ping 通、两个方向传随机数据一致；`vdpa=` 的磁盘挂在 MMIO 上读写一致 |
+| `virtqueue-packed` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；网卡用例需要非特权 user namespace） | `packed=` 是布尔属性，`vdpa=` 的设备带 `packed=on` 在打开 vDPA 设备之前报错；两种 irqchip 模式下 PCI 与 MMIO 上 `packed=on` 的磁盘和熵设备协商到 VIRTIO_F_RING_PACKED、`packed=off` 的盘没有，三块盘写随机数据后 direct I/O 读回一致、host 上的镜像与 guest 写的相同，几千个单页请求让环绕过很多圈，`reboot -f` 之后重新协商、读回复位前写的数据；PCI 与 MMIO 上 `packed=on` 的网卡与 TAP 互相 ping 通、两个方向传随机数据一致 |
 | `arch-distro` | 是 | 否，用 `tools/build_arch_image.sh` 生成的 Arch 镜像 | 官方 linux 包的内核和 initramfs 直启，systemd 自己报告 `running`、`systemctl --failed` 为空，dmesg 没有超时、err/warn 只有已查明与 VMM 无关的几条；e1000 经 DHCP 上网，pacman 从本地仓库装包并校验签名；`systemctl reboot` 后 boot_id 变了、再次 `running`、systemd-fsck 报 clean；`systemctl poweroff` 经 ACPI S5 退出，host 上 `e2fsck -fn` 无错；两次关机各在 30 秒内完成 |
 
 `linux-boot` / `smp` / `legacy-devices` / `guest-memory` / `event-loop` / `exit-stats` / `pci-bus` / `emu-net` / `emu-blk` / `pci-msi` / `gdbstub` / `system-reset` / `monitor` / `split-irqchip` / `acpi-events` / `pvpanic` 需要 guest 内核。没设 `VMLINUX=`、`BZIMAGE=` 时用 `tools/build_guest_kernel.sh` 构建在 `guest-kernel/` 里的 vmlinux 和 bzImage，那里也没有时相关用例 SKIP。Linux 模式必须带 `--initrd`，各 suite 经 `lib.sh` 的 `initrd_ready` 使用 `build/initramfs.cpio.gz`：它不存在，或者比 `tools/build_initramfs.sh`、`tools/guest/*.c` 里任何一个旧时，先调 `tools/build_initramfs.sh` 重新生成；打包失败（例如没有静态 busybox）时相关用例 SKIP。

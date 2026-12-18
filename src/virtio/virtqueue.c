@@ -1,7 +1,8 @@
-/* src/virtio/virtqueue.c — split virtqueue 的设备侧，接口和约定见
- * include/virtio/virtqueue.h
+/* src/virtio/virtqueue.c — virtqueue 的公共接口和 split 格式，接口和约定见
+ * include/virtio/virtqueue.h；packed 格式在 virtqueue_packed.c
  *
- * guest 内存里的环随时可能被 vCPU 并发改写，所以这里对环的读取遵守两条：
+ * guest 内存里的环随时可能被 vCPU 并发改写，所以对环的读取遵守两条（packed
+ * 一侧同样遵守，同步字段换成描述符的 flags）：
  *   - 每个字段只读一次，读进局部变量后只用局部变量。否则检查时读到的值和
  *     使用时读到的值可以不同（TOCTOU），越界检查就形同虚设。descriptor
  *     整条拷进局部再加编译器屏障，防止编译器把对局部的使用改回重读源地址。
@@ -14,7 +15,7 @@
 #include <string.h>
 
 #include "vmm.h"
-#include "virtio/virtqueue.h"
+#include "virtio/virtqueue_impl.h"
 
 /* 三块环在 guest 内存里的布局，来自 spec 的 Split Virtqueues 一章 */
 struct vq_ring_desc {
@@ -44,22 +45,6 @@ struct vq_ring_used {
 _Static_assert(sizeof(struct vq_ring_desc) == 16, "descriptor layout");
 _Static_assert(sizeof(struct vq_ring_used_elem) == 8, "used element layout");
 
-#define barrier() __asm__ __volatile__("" ::: "memory")
-
-static uint16_t ld16(const uint16_t *p)
-{
-    return le16toh(__atomic_load_n(p, __ATOMIC_RELAXED));
-}
-
-static void st16(uint16_t *p, uint16_t v)
-{
-    __atomic_store_n(p, htole16(v), __ATOMIC_RELAXED);
-}
-
-static void st32(uint32_t *p, uint32_t v)
-{
-    __atomic_store_n(p, htole32(v), __ATOMIC_RELAXED);
-}
 
 /* indirect table 的地址 spec 没有要求对齐，不能按字段做原子读，也不能
  * 把它当 struct vq_ring_desc 指针用（未对齐的结构体指针本身就是未定义
@@ -68,7 +53,7 @@ static void st32(uint32_t *p, uint32_t v)
 static void load_desc(struct vq_ring_desc *d, const unsigned char *src)
 {
     memcpy(d, src, sizeof(*d));
-    barrier();
+    vq_barrier();
     d->addr  = le64toh(d->addr);
     d->len   = le32toh(d->len);
     d->flags = le16toh(d->flags);
@@ -77,20 +62,20 @@ static void load_desc(struct vq_ring_desc *d, const unsigned char *src)
 
 static uint16_t *used_event(const struct vq *q)
 {
-    return &q->avail->ring[q->cfg.num];
+    return &q->split.avail->ring[q->cfg.num];
 }
 
 static uint16_t *avail_event(const struct vq *q)
 {
-    return (uint16_t *)&q->used->ring[q->cfg.num];
+    return (uint16_t *)&q->split.used->ring[q->cfg.num];
 }
 
 /* ------------------------------------------------------------------ */
 /* 启用与复位                                                          */
 /* ------------------------------------------------------------------ */
 
-static int map_ring(struct vq *q, const char *name, uint64_t gpa,
-                    uint64_t len, uint64_t align, void **hva)
+int vq_map_ring(struct vq *q, const char *name, uint64_t gpa,
+                uint64_t len, uint64_t align, void **hva)
 {
     if (gpa & (align - 1)) {
         vmm_guest_warn("virtqueue %u: %s ring at GPA 0x%" PRIx64
@@ -116,6 +101,14 @@ int vq_enable(struct vq *q, const struct vq_config *cfg,
     q->cfg = *cfg;
     q->mem = *mem;
 
+    if (cfg->packed) {
+        if (vqp_enable(q) != 0) {
+            q->broken = true;
+            return VMM_ERR_GUEST;
+        }
+        q->enabled = true;
+        return 0;
+    }
     if (n == 0 || n > VQ_MAX_SIZE || (n & (n - 1))) {
         vmm_guest_warn("virtqueue %u: queue size %u is not a power of 2 in 1..%u",
                        cfg->index, cfg->num, VQ_MAX_SIZE);
@@ -125,17 +118,17 @@ int vq_enable(struct vq *q, const struct vq_config *cfg,
 
     /* 各块环的大小和对齐来自 spec。avail 和 used 末尾的 used_event /
      * avail_event 不论是否协商 EVENT_IDX 都计入，spec 给出的大小就包含它们 */
-    if (map_ring(q, "descriptor", cfg->desc_gpa, 16 * n, 16, &desc) ||
-        map_ring(q, "avail", cfg->avail_gpa, 6 + 2 * n, 2, &avail) ||
-        map_ring(q, "used", cfg->used_gpa, 6 + 8 * n, 4, &used)) {
+    if (vq_map_ring(q, "descriptor", cfg->desc_gpa, 16 * n, 16, &desc) ||
+        vq_map_ring(q, "avail", cfg->avail_gpa, 6 + 2 * n, 2, &avail) ||
+        vq_map_ring(q, "used", cfg->used_gpa, 6 + 8 * n, 4, &used)) {
         q->broken = true;
         return VMM_ERR_GUEST;
     }
 
-    q->desc    = desc;
-    q->avail   = avail;
-    q->used    = used;
-    q->enabled = true;
+    q->split.desc  = desc;
+    q->split.avail = avail;
+    q->split.used  = used;
+    q->enabled     = true;
     return 0;
 }
 
@@ -210,42 +203,48 @@ static enum vq_pop_result enter_indirect(struct vq *q, struct walk *w,
     return VQ_GOT;
 }
 
-/* 把一条普通 descriptor 追加成 e 的一段。检查的顺序有讲究：长度溢出和段数
- * 先于映射，这两类错误才不会被“映射不了”掩盖，诊断说的是真正的原因 */
-static enum vq_pop_result add_seg(struct vq *q, struct walk *w,
-                                  struct vq_elem *e,
-                                  const struct vq_ring_desc *d)
+const char *vq_add_buf(struct vq *q, struct vq_elem *e, uint64_t *total, const struct vq_buf *b)
 {
     struct vq_seg *s;
     unsigned n;
     void *hva;
 
-    if (!(d->flags & VQ_DESC_F_WRITE) && e->n_in)
-        return bad_desc(q, w, d,
-                        "device-readable descriptor after a device-writable one");
-
-    w->total += d->len;
-    if (w->total > UINT32_MAX)
-        return bad_desc(q, w, d, "chain length exceeds 4 GiB");
-    if (d->len == 0)
-        return VQ_GOT;
+    if (!b->write && e->n_in)
+        return "device-readable descriptor after a device-writable one";
+    *total += b->len;
+    if (*total > UINT32_MAX)
+        return "chain length exceeds 4 GiB";
+    if (b->len == 0)
+        return NULL;
 
     n = (unsigned)e->n_out + e->n_in;
     if (n >= e->cap)
-        return bad_desc(q, w, d,
-                        "chain has more segments than the device accepts");
-    if (q->mem.map(q->mem.opaque, d->addr, d->len, &hva))
-        return bad_desc(q, w, d, "buffer is not guest RAM");
+        return "chain has more segments than the device accepts";
+    if (q->mem.map(q->mem.opaque, b->addr, b->len, &hva))
+        return "buffer is not guest RAM";
 
     s = &e->seg[n];
     s->hva = hva;
-    s->gpa = d->addr;
-    s->len = d->len;
-    if (d->flags & VQ_DESC_F_WRITE)
+    s->gpa = b->addr;
+    s->len = b->len;
+    if (b->write)
         e->n_in++;
     else
         e->n_out++;
-    return VQ_GOT;
+    return NULL;
+}
+
+/* 把一条普通 descriptor 追加成 e 的一段 */
+static enum vq_pop_result add_seg(struct vq *q, struct walk *w,
+                                  struct vq_elem *e,
+                                  const struct vq_ring_desc *d)
+{
+    const struct vq_buf b = {
+        .addr = d->addr, .len = d->len, .write = d->flags & VQ_DESC_F_WRITE,
+    };
+    const char *why = vq_add_buf(q, e, &w->total, &b);
+
+    return why ? bad_desc(q, w, d, why) : VQ_GOT;
 }
 
 /* 从 head 开始展开整条 chain 填进 e */
@@ -254,14 +253,14 @@ static enum vq_pop_result read_chain(struct vq *q, struct vq_elem *e,
 {
     struct walk w = {
         .head  = head,
-        .table = (const unsigned char *)q->desc,
+        .table = (const unsigned char *)q->split.desc,
         .size  = q->cfg.num,
         .idx   = head,
     };
     struct vq_ring_desc d = {0};
     enum vq_pop_result r;
 
-    e->head = head;
+    e->ref = (struct vq_ref){ .id = head, .cursor = q->split.last_avail };
     e->n_out = e->n_in = 0;
 
     for (;;) {
@@ -302,25 +301,27 @@ enum vq_pop_result vq_pop(struct vq *q, struct vq_elem *e)
         return VQ_BROKEN;
     if (!q->enabled)
         return VQ_EMPTY;
+    if (q->cfg.packed)
+        return vqp_pop(q, e);
 
     /* acquire：驱动先写 avail ring 和 descriptor 再 release 写 idx，
      * 这里读到新 idx 之后，后面对它们的读取才能看到驱动写的内容 */
-    avail_idx = le16toh(__atomic_load_n(&q->avail->idx, __ATOMIC_ACQUIRE));
-    pending = (uint16_t)(avail_idx - q->last_avail);
+    avail_idx = vq_ld16_acquire(&q->split.avail->idx);
+    pending = (uint16_t)(avail_idx - q->split.last_avail);
     if (pending == 0)
         return VQ_EMPTY;
     if (pending > q->cfg.num) {
         vmm_guest_warn("virtqueue %u: avail idx %u is %u entries ahead of "
                        "last_avail %u, more than queue size %u",
-                       q->cfg.index, avail_idx, pending, q->last_avail, q->cfg.num);
+                       q->cfg.index, avail_idx, pending, q->split.last_avail, q->cfg.num);
         q->broken = true;
         return VQ_BROKEN;
     }
 
-    head = ld16(&q->avail->ring[q->last_avail & (q->cfg.num - 1)]);
+    head = vq_ld16(&q->split.avail->ring[q->split.last_avail & (q->cfg.num - 1)]);
     if (head >= q->cfg.num) {
         vmm_guest_warn("virtqueue %u: avail ring entry %u holds head %u, "
-                       "queue size %u", q->cfg.index, q->last_avail, head,
+                       "queue size %u", q->cfg.index, q->split.last_avail, head,
                        q->cfg.num);
         q->broken = true;
         return VQ_BROKEN;
@@ -328,7 +329,7 @@ enum vq_pop_result vq_pop(struct vq *q, struct vq_elem *e)
 
     r = read_chain(q, e, head);
     if (r == VQ_GOT)
-        q->last_avail++;
+        q->split.last_avail++;
     return r;
 }
 
@@ -336,8 +337,9 @@ void vq_fail_elem(struct vq *q, const struct vq_elem *e, const char *why)
 {
     unsigned i;
 
-    vmm_guest_warn("virtqueue %u: %s: head %u, %u out + %u in segments",
-                   q->cfg.index, why, e->head, e->n_out, e->n_in);
+    vmm_guest_warn("virtqueue %u: %s: %s %u, %u out + %u in segments",
+                   q->cfg.index, why, q->cfg.packed ? "buffer id" : "head", e->ref.id,
+                   e->n_out, e->n_in);
     for (i = 0; i < (unsigned)e->n_out + e->n_in; i++)
         vmm_guest_warn("virtqueue %u:   seg %u %s GPA 0x%" PRIx64 " len %" PRIu32,
                        q->cfg.index, i, i < e->n_out ? "out" : "in",
@@ -355,10 +357,14 @@ void vq_push(struct vq *q, const struct vq_elem *e, uint32_t written)
 
     if (!q->enabled || q->broken)
         return;
-    u = &q->used->ring[q->used_idx & (q->cfg.num - 1)];
-    st32(&u->id, e->head);
-    st32(&u->len, written);
-    q->used_idx++;
+    if (q->cfg.packed) {
+        vqp_push(q, e, written);
+        return;
+    }
+    u = &q->split.used->ring[q->split.used_idx & (q->cfg.num - 1)];
+    vq_st32(&u->id, e->ref.id);
+    vq_st32(&u->len, written);
+    q->split.used_idx++;
     q->pushed = true;
 }
 
@@ -366,8 +372,12 @@ void vq_flush(struct vq *q)
 {
     if (!q->enabled)
         return;
+    if (q->cfg.packed) {
+        vqp_flush(q);
+        return;
+    }
     /* release：上面写的 used 条目先于新 idx 对驱动可见 */
-    __atomic_store_n(&q->used->idx, htole16(q->used_idx), __ATOMIC_RELEASE);
+    __atomic_store_n(&q->split.used->idx, htole16(q->split.used_idx), __ATOMIC_RELEASE);
 }
 
 /* spec 的 vring_need_event：驱动要求设备写完下标为 event 的 used 条目
@@ -379,22 +389,25 @@ static bool need_event(uint16_t event, uint16_t new_idx, uint16_t old)
 
 bool vq_should_interrupt(struct vq *q)
 {
-    uint16_t old = q->signalled_used;
+    uint16_t old;
 
     if (!q->enabled || !q->pushed)
         return false;
+    if (q->cfg.packed)
+        return vqp_should_interrupt(q);
+    old = q->split.signalled_used;
 
     /* 全屏障：used.idx 的写必须先于对 used_event / avail.flags 的读。
      * 否则可能读到驱动更新前的旧值而跳过通知，同时驱动看到的又是旧的
      * used.idx，以为还没完成，双方互相等待 */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 
-    q->signalled_used = q->used_idx;
+    q->split.signalled_used = q->split.used_idx;
     q->pushed = false;
 
     if (q->cfg.event_idx)
-        return need_event(ld16(used_event(q)), q->used_idx, old);
-    return !(ld16(&q->avail->flags) & VQ_AVAIL_F_NO_INTERRUPT);
+        return need_event(vq_ld16(used_event(q)), q->split.used_idx, old);
+    return !(vq_ld16(&q->split.avail->flags) & VQ_AVAIL_F_NO_INTERRUPT);
 }
 
 uint64_t vq_seg_len(const struct vq_seg *s, unsigned n)
@@ -437,22 +450,29 @@ void vq_iov_copy_out(void *dst, const struct iovec *iov, int n)
         memcpy(d, iov->iov_base, iov->iov_len);
         d += iov->iov_len;
     }
-    __asm__ __volatile__("" ::: "memory");
+    vq_barrier();
 }
 
-void vq_rewind(struct vq *q, uint16_t n)
+void vq_rewind(struct vq *q, const struct vq_ref *first)
 {
-    q->last_avail = (uint16_t)(q->last_avail - n);
+    if (q->cfg.packed)
+        vqp_rewind(q, first);
+    else
+        q->split.last_avail = first->cursor;
 }
 
 void vq_kick_disable(struct vq *q)
 {
     if (!q->enabled || q->broken)
         return;
+    if (q->cfg.packed) {
+        vqp_kick_disable(q);
+        return;
+    }
     /* EVENT_IDX 时驱动只在 avail idx 越过 avail_event 时 kick，不更新
      * avail_event 就等于不再请求 kick；flags 此时由 spec 规定设备不用 */
     if (!q->cfg.event_idx)
-        st16(&q->used->flags, VQ_USED_F_NO_NOTIFY);
+        vq_st16(&q->split.used->flags, VQ_USED_F_NO_NOTIFY);
 }
 
 bool vq_kick_enable(struct vq *q)
@@ -461,19 +481,21 @@ bool vq_kick_enable(struct vq *q)
 
     if (!q->enabled || q->broken)
         return false;
+    if (q->cfg.packed)
+        return vqp_kick_enable(q);
     /* EVENT_IDX 时请求的是“驱动已发布的之后的下一个 buffer”的 kick，所以
      * avail_event 写驱动当前的 avail.idx，而不是 last_avail。两者只在设备
      * 留着已发布的 buffer 不取时不同（virtio-net 接收时剩下的 buffer 放不下
      * 一个大帧）：写 last_avail 的话它落在驱动下次发布前的旧 idx 后面，
      * 驱动按 vring_need_event 判断永远不会再 kick */
     if (q->cfg.event_idx)
-        st16(avail_event(q), le16toh(__atomic_load_n(&q->avail->idx, __ATOMIC_ACQUIRE)));
+        vq_st16(avail_event(q), vq_ld16_acquire(&q->split.avail->idx));
     else
-        st16(&q->used->flags, 0);
+        vq_st16(&q->split.used->flags, 0);
 
     /* 全屏障：先让驱动看到“请 kick”，再复查 avail.idx。顺序反过来时，
      * 驱动可能恰好在复查之后放入 buffer、却在看到请求之前决定不 kick */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
-    avail_idx = le16toh(__atomic_load_n(&q->avail->idx, __ATOMIC_ACQUIRE));
-    return avail_idx != q->last_avail;
+    avail_idx = vq_ld16_acquire(&q->split.avail->idx);
+    return avail_idx != q->split.last_avail;
 }

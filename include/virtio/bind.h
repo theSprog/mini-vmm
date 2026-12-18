@@ -1,9 +1,14 @@
-/* include/virtio/bind.h — --device 胶水里和 transport 有关的部分
+/* include/virtio/bind.h — --device 胶水里和设备类型无关的部分
  *
  * 同一个设备类型有 virtio-<设备>-pci 和 virtio-<设备>-mmio 两个 --device
  * 类型，差别只在挂到哪个 transport 上、接受哪些 transport 属性。设备的
  * 胶水对象里放一个 struct virtio_bind，create、attach、reset 经它转给选定
  * 的 transport，于是每个设备只写一份胶水。
+ *
+ * 所有 virtio 设备都有的属性也在这里读：packed=on|off（默认 off）决定是否
+ * 提供 VIRTIO_F_RING_PACKED。默认关，现有的测试和对照都建立在 split 上；
+ * 提供之后 Linux 驱动总会选它。vdpa= 的设备不接受这个属性，ring 格式由
+ * vDPA 设备自己决定。
  */
 #ifndef VMM_VIRTIO_BIND_H
 #define VMM_VIRTIO_BIND_H
@@ -13,9 +18,13 @@
 
 enum virtio_bind_kind { VIRTIO_BIND_PCI, VIRTIO_BIND_MMIO };
 
+/* 每个 virtio --device 类型的属性表都要带上 */
+#define VIRTIO_BIND_PROPS "packed"
+
 struct virtio_bind {
     enum virtio_bind_kind kind;
     const char           *name;     /* --device 类型名，日志和报错用 */
+    bool                  packed;
     union {
         struct virtio_pci  pci;
         struct virtio_mmio mmio;

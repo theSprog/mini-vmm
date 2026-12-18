@@ -147,8 +147,8 @@ MUTANTS = [
         name="core-features-offered",
         breaks="virtio.h: an offloaded device offers only the features of whoever processes the rings",
         file=VIRTIO,
-        old="    return vd->offloaded ? vd->dev_features : vd->dev_features | CORE_FEATURES;",
-        new="    return vd->dev_features | CORE_FEATURES;",
+        old="    if (vd->offloaded)\n        return vd->dev_features;\n",
+        new="",
         tests=T,
     ),
     dict(

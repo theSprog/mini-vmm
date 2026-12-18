@@ -26,7 +26,7 @@ MUTANTS = [
         name="mrg-partial-not-rewound",
         breaks="buffers taken for a frame that does not fit go back to the driver unseen",
         file=NET,
-        old="        case VQ_EMPTY:\n            vq_rewind(q, (uint16_t)nb);\n",
+        old="        case VQ_EMPTY:\n            if (nb)\n                vq_rewind(q, &n->rx_ref[0]);\n",
         new="        case VQ_EMPTY:\n",
         tests=T,
     ),

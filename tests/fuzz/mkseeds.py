@@ -9,7 +9,8 @@
   2. 真 vmlinux / bzImage 的头部切片（如果找得到）。真镜像的 header
      字段组合是手写不出来的，切片保留了它们，又不会让语料变成几十 MB。
 
-virtqueue 的种子是几条合法的 chain（direct、indirect、EVENT_IDX、满队列），
+virtqueue 的种子是几条合法的 chain（split 的 direct、indirect、EVENT_IDX、满队列，
+packed 的 chain、indirect 和跨 wrap），
 fuzz 从合法输入出发，变异一两个字段就能走到各条拒绝路径。
 
 用法：mkseeds.py <输出目录>          可选 VMLINUX= / BZIMAGE= 环境变量
@@ -118,6 +119,26 @@ def vq_image(log2num, descs, heads, event_idx=False, indirect=False,
     return hdr + bytes(a) + b + tail
 
 
+VQ_P_AVAIL, VQ_P_USED = 1 << 7, 1 << 15
+
+
+def vq_packed_image(num, descs, event_idx=False, indirect=False, cap=8,
+                    tables=(), slot_b=b"", ops=()):
+    """packed 环：descs: {index: (addr, len, id, flags)}，flags 里自己带 AVAIL；
+    driver 区（VQ_AVAIL）全 0 即 ENABLE。tables、ops 同 vq_image"""
+    a = bytearray(VQ_SLOT_A)
+    for i, d in descs.items():
+        struct.pack_into("<QIHH", a, VQ_DESC + 16 * i, *d)
+    for gpa, entries in tables:
+        for i, d in enumerate(entries):
+            struct.pack_into("<QIHH", a, gpa + 16 * i, *d)
+    hdr = bytes([num - 1, (1 if event_idx else 0) | (2 if indirect else 0) | 4,
+                 cap - 1])
+    b = bytes(slot_b).ljust(VQ_SLOT_B, b"\0")
+    tail = b"".join(struct.pack("<HH", off, v) for off, v in ops)
+    return hdr + bytes(a) + b + tail
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -193,6 +214,21 @@ def main():
     seeds[os.path.join(vq_dir, "full_queue")] = vq_image(
         4, {i: (0x400 + 16 * i, 16, VQ_F_WRITE, 0) for i in range(16)},
         list(range(16)), ops=[(VQ_AVAIL + 2, 20)])
+
+    # packed：out + in 两段的 chain，buffer ID 在最后一个描述符
+    seeds[os.path.join(vq_dir, "packed_chain")] = vq_packed_image(
+        5, {0: (0x400, 16, 0, VQ_P_AVAIL | VQ_F_NEXT),
+            1: (0x1000, 64, 9, VQ_P_AVAIL | VQ_F_WRITE)})
+    # packed indirect，表项的 flags 只认 WRITE
+    seeds[os.path.join(vq_dir, "packed_indirect")] = vq_packed_image(
+        3, {0: (0x600, 32, 4, VQ_P_AVAIL | VQ_F_INDIRECT)}, indirect=True,
+        tables=[(0x600, [(0x480, 8, 0, 0), (0x1100, 16, 0, VQ_F_WRITE)])])
+    # 填满大小为 7 的环后驱动翻转 wrap 再放一个：第二圈的 AVAIL 是 0、USED 是 1
+    seeds[os.path.join(vq_dir, "packed_wrap")] = vq_packed_image(
+        7, {i: (0x400 + 16 * i, 16, i, VQ_P_AVAIL | VQ_F_WRITE) for i in range(7)},
+        event_idx=True,
+        ops=[(VQ_DESC + 4, 16), (VQ_DESC + 12, VQ_P_USED | VQ_F_WRITE),
+             (VQ_AVAIL, 1 | 1 << 15), (VQ_AVAIL + 2, 2)])
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
     here = os.path.dirname(os.path.abspath(__file__))

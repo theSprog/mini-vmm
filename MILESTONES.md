@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
@@ -574,10 +574,10 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 
 依赖: virtio-blk · 参考: OASIS VirtIO Spec（Packed Virtqueues）
 
-- [ ] 实现 packed ring：descriptor ring 上的 avail/used 标志位与 wrap counter、driver/device event suppression
-- [ ] 协商 `VIRTIO_F_RING_PACKED` 后 virtio-blk 正常工作，设备代码不感知 ring 格式
-- [ ] 越界、环绕、wrap counter 不一致的输入都被拒绝，单元测试和 fuzz 覆盖
-- [ ] 同一负载下和 split ring 对比 guest 与 VMM 之间的缓存行访问模式和吞吐，结论写进笔记
+- [x] 实现 packed ring：descriptor ring 上的 avail/used 标志位与 wrap counter、driver/device event suppression
+- [x] 协商 `VIRTIO_F_RING_PACKED` 后 virtio-blk 正常工作，设备代码不感知 ring 格式
+- [x] 越界、环绕、wrap counter 不一致的输入都被拒绝，单元测试和 fuzz 覆盖
+- [x] 同一负载下和 split ring 对比 guest 与 VMM 之间的缓存行访问模式和吞吐，结论写进笔记
 
 ### virtio-console — 多端口控制台
 

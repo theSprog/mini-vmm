@@ -120,7 +120,7 @@ src/
   boot/                 payload 与 Linux 装载器、boot_params/E820、MP table、ACPI 表、页表
   devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
   pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
-  virtio/               virtqueue、transport、设备语义
+  virtio/               virtqueue（split、packed）、transport、设备语义
   vhost/                把 virtqueue 交给内核处理方的前端（vhost ioctl）；vhost-vdpa 后端
   block/  net/          磁盘与网络后端
   io/                   事件循环（I/O 线程）

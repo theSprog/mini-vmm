@@ -147,7 +147,7 @@ end_case
 run_case "irqfd= 不属于 MMIO 设备" \
     "$VMM" --mode linux --device virtio-rng-mmio,irqfd=on --initrd "$ROOT/Makefile" "$ROOT/Makefile"
 expect_rc 1
-expect_has "unknown property 'irqfd' (valid: driver, ioeventfd, discovery)"
+expect_has "unknown property 'irqfd' (valid: driver, ioeventfd, discovery, packed)"
 end_case
 
 run_case "最多 4 个 virtio-mmio 设备，第 5 个在启动前报错" \

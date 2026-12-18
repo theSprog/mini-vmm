@@ -135,8 +135,8 @@ static void rng_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-static const char *const rng_pci_props[] = { "driver", VIRTIO_PCI_PROPS, NULL };
-static const char *const rng_mmio_props[] = { "driver", VIRTIO_MMIO_PROPS, NULL };
+static const char *const rng_pci_props[] = { "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL };
+static const char *const rng_mmio_props[] = { "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL };
 
 const struct vmm_device_type virtio_rng_pci_device_type = {
     .name   = "virtio-rng-pci",

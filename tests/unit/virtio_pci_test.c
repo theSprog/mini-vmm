@@ -291,7 +291,7 @@ static void queue_setup(unsigned qi)
     CHECK_U64(r(VIRTIO_PCI_COMMON_Q_ENABLE, 2), 1, "queue enabled");
 }
 
-static void negotiate(uint32_t lo)
+static void negotiate_hi(uint32_t lo, uint32_t hi)
 {
     w(STATUS, 1, 0);
     memset(g_ram, 0, sizeof(g_ram));
@@ -300,9 +300,14 @@ static void negotiate(uint32_t lo)
     w(VIRTIO_PCI_COMMON_GFSELECT, 4, 0);
     w(VIRTIO_PCI_COMMON_GF, 4, lo);
     w(VIRTIO_PCI_COMMON_GFSELECT, 4, 1);
-    w(VIRTIO_PCI_COMMON_GF, 4, 1);
+    w(VIRTIO_PCI_COMMON_GF, 4, hi);
     w(STATUS, 1, 0xB);
     CHECK_U64(r(STATUS, 1), 0xB, "features accepted");
+}
+
+static void negotiate(uint32_t lo)
+{
+    negotiate_hi(lo, 1);
 }
 
 static void driver_start(uint32_t lo, unsigned queues)
@@ -620,6 +625,44 @@ static void case_suppression(void)
     CHECK(!strcmp(g_irq_log, "1"), "used_event reached, got \"%s\"", g_irq_log);
 }
 
+/* 判据：spec 2.8 节。设备打开 ring_packed 才提供 VIRTIO_F_RING_PACKED（第 34
+ * 位）；协商了它，Queue Size 可以不是 2 的幂（2.8.10.1），环按 packed 布局读写：
+ * 设备把描述符改写成 used，flags 的 AVAIL 和 USED 都等于设备的 wrap 计数（初值 1），
+ * id 原样写回。没协商时非 2 的幂的大小被忽略，保持原值。 */
+static void case_packed(void)
+{
+    struct { uint64_t addr; uint32_t len; uint16_t id, flags; } d =
+        { BUF, 16, 7, 1u << 7 | 2 };     /* AVAIL、WRITE */
+
+    T_CASE("packed ring: offered on request, non-power-of-2 size, used in place");
+    fresh(TOY_SLOT);
+    negotiate(0);
+    w(VIRTIO_PCI_COMMON_Q_SELECT, 2, 0);
+    w(VIRTIO_PCI_COMMON_Q_SIZE, 2, 3);
+    CHECK_U64(r(VIRTIO_PCI_COMMON_Q_SIZE, 2), 64, "split ignores a size that is not a power of 2");
+
+    g_toy.ring_packed = true;
+    fresh(TOY_SLOT);
+    w(VIRTIO_PCI_COMMON_DFSELECT, 4, 1);
+    CHECK_U64(r(VIRTIO_PCI_COMMON_DF, 4), 1 | 1u << 2, "VERSION_1 and RING_PACKED");
+    negotiate_hi(0, 1 | 1u << 2);
+    w(VIRTIO_PCI_COMMON_Q_SELECT, 2, 0);
+    w(VIRTIO_PCI_COMMON_Q_SIZE, 2, 3);
+    CHECK_U64(r(VIRTIO_PCI_COMMON_Q_SIZE, 2), 3, "packed takes any size");
+    queue_setup(0);
+    w(STATUS, 1, S_OK);
+    CHECK_U64(r(STATUS, 1), S_OK, "DRIVER_OK");
+    memcpy(g_ram + RING(0, 0), &d, sizeof(d));
+    kick(0);
+    io_run();
+    memcpy(&d, g_ram + RING(0, 0), sizeof(d));
+    CHECK_U64(d.flags, 1u << 7 | 1u << 15, "AVAIL and USED set: used with wrap 1");
+    CHECK_U64(d.id, 7, "buffer id written back");
+    CHECK_U64(d.len, 0, "written length");
+    CHECK(!strcmp(g_irq_log, "1"), "used buffer notification, got \"%s\"", g_irq_log);
+    g_toy.ring_packed = false;
+}
+
 static void case_reset(void)
 {
     T_CASE("reset: INTx, ISR, vectors, queues, features and selectors return to initial");
@@ -828,6 +871,7 @@ int main(int argc, char **argv)
     case_no_vector();
     case_intx();
     case_suppression();
+    case_packed();
     case_reset();
     case_reset_pending();
     case_reset_before_io();

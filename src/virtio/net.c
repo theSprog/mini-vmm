@@ -223,7 +223,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
 
     while (pos < total) {
         if (nb == limit) {
-            vq_rewind(q, (uint16_t)nb);
+            vq_rewind(q, &n->rx_ref[0]);
             vmm_guest_warn("%s: dropped a %zu-byte frame, %u receive buffer%s cannot hold it",
                            n->vd.name, len, nb, nb > 1 ? "s" : "");
             return NETDEV_RX_DROPPED;
@@ -232,7 +232,8 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
         case VQ_BROKEN:
             return rx_broken(n, NULL, NULL);
         case VQ_EMPTY:
-            vq_rewind(q, (uint16_t)nb);
+            if (nb)
+                vq_rewind(q, &n->rx_ref[0]);
             return NETDEV_RX_FULL;
         case VQ_GOT:
             break;
@@ -245,7 +246,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
             n->rx_nbuf[0] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers));
             n->rx_nbuf[1] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers) + 1);
         }
-        n->rx_head[nb] = e.head;
+        n->rx_ref[nb] = e.ref;
         n->rx_len[nb]  = (uint32_t)rx_fill(&e, h, data, total, pos);
         pos += n->rx_len[nb++];
     }
@@ -255,7 +256,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
     memcpy(n->rx_nbuf[0], &nbuf, 1);
     memcpy(n->rx_nbuf[1], (uint8_t *)&nbuf + 1, 1);
     for (i = 0; i < nb; i++) {
-        struct vq_elem used = { .head = n->rx_head[i] };
+        struct vq_elem used = { .ref = n->rx_ref[i] };
 
         vq_push(q, &used, n->rx_len[i]);
     }
@@ -761,11 +762,11 @@ static void net_glue_reset(void *dev)
 }
 
 static const char *const net_pci_props[] = {
-    "driver", "netdev", "mac", "vdpa", VIRTIO_PCI_PROPS, NULL
+    "driver", "netdev", "mac", "vdpa", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const net_mmio_props[] = {
-    "driver", "netdev", "mac", "vdpa", VIRTIO_MMIO_PROPS, NULL
+    "driver", "netdev", "mac", "vdpa", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 const struct vmm_device_type virtio_net_pci_device_type = {

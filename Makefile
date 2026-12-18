@@ -78,6 +78,7 @@ SRCS := \
 	src/monitor.c \
 	src/monitor_cmds.c \
 	src/virtio/virtqueue.c \
+	src/virtio/virtqueue_packed.c \
 	src/virtio/virtio.c \
 	src/virtio/pci_transport.c \
 	src/virtio/mmio_transport.c \
@@ -246,6 +247,9 @@ FUZZ_CFLAGS := -Wall -Wextra -Wno-unused-parameter -O1 -g -std=gnu11 \
                -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
                -fno-omit-frame-pointer
 
+# virtqueue 的两种 ring 格式在同一个接口后面，用到 virtqueue 的测试两个都要链
+VQ_SRCS := src/virtio/virtqueue.c src/virtio/virtqueue_packed.c
+
 UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/boot_tables_test_noalign \
              $(BUILD)/tests/mem_test \
@@ -272,6 +276,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/pit_test \
              $(BUILD)/tests/acpi_pm_test \
              $(BUILD)/tests/virtqueue_test \
+             $(BUILD)/tests/virtqueue_packed_test \
              $(BUILD)/tests/virtio_pci_test \
              $(BUILD)/tests/virtio_mmio_test \
              $(BUILD)/tests/virtio_blk_test \
@@ -414,7 +419,7 @@ $(BUILD)/tests/gsi_route_test: tests/unit/gsi_route_test.c src/devices/gsi_route
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/pci/msi.c src/io_bus.c \
-                                src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
+                                src/io_lock.c src/virtio/virtio.c $(VQ_SRCS) \
                                 src/virtio/pci_transport.c src/virtio/mmio_transport.c \
                                 src/virtio/bind.c src/virtio/rng.c src/opts.c
 	@mkdir -p $(dir $@)
@@ -423,34 +428,38 @@ $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/p
 $(BUILD)/tests/virtio_mmio_test: tests/unit/virtio_mmio_test.c src/virtio/mmio_transport.c \
                                  src/virtio/bind.c src/virtio/pci_transport.c src/pci/pci.c \
                                  src/pci/msi.c src/io_bus.c src/io_lock.c src/virtio/virtio.c \
-                                 src/virtio/virtqueue.c src/virtio/rng.c src/opts.c
+                                 $(VQ_SRCS) src/virtio/rng.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
-                                src/virtio/virtio.c src/virtio/virtqueue.c \
+                                src/virtio/virtio.c $(VQ_SRCS) \
                                 src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/virtio_net_test: tests/unit/virtio_net_test.c src/virtio/net.c \
-                                src/virtio/virtio.c src/virtio/virtqueue.c \
+                                src/virtio/virtio.c $(VQ_SRCS) \
                                 src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread -Wl,--wrap=vq_kick_enable
 
 $(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhost.c \
                          src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
-                         src/virtio/virtio.c src/virtio/virtqueue.c src/virtio/pci_transport.c \
+                         src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
                          src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
-$(BUILD)/tests/virtqueue_test: tests/unit/virtqueue_test.c src/virtio/virtqueue.c
+$(BUILD)/tests/virtqueue_test: tests/unit/virtqueue_test.c $(VQ_SRCS)
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
-$(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c src/virtio/virtqueue.c
+$(BUILD)/tests/virtqueue_packed_test: tests/unit/virtqueue_packed_test.c $(VQ_SRCS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c $(VQ_SRCS)
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^)
 

@@ -140,6 +140,9 @@ struct virtio_dev {
     uint8_t                      config_generation;
     /* 队列由进程外处理，见文件头 */
     bool                         offloaded;
+    /* 提供 VIRTIO_F_RING_PACKED。设备代码不用管它，ring 格式只有 virtqueue
+     * 知道；offloaded 时 ring 格式由进程外的处理方决定，这里不起作用 */
+    bool                         ring_packed;
 
     /* 由 transport 在 virtio_init 之前填写 */
     const struct virtio_transport_ops *transport;
