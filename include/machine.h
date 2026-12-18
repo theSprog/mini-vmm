@@ -23,7 +23,7 @@
 
 #include <stdbool.h>
 
-#include "boot/acpi.h"
+#include "boot/boot_devices.h"
 #include "devices/serial8250.h"
 #include "pci/pci.h"
 
@@ -35,7 +35,7 @@ struct machine {
     struct event_loop *loop;       /* 还没启动的事件循环，后端在这里登记 fd */
     struct serial8250  com1;
     struct pci_bus     pci;        /* 只有 PC 平台初始化 */
-    struct acpi_devices acpi;      /* 设备 attach 时登记，生成 DSDT 用 */
+    struct boot_devices boot;      /* 设备 attach 时登记，装载 Linux 时用 */
     bool               console;    /* host stdin 已接到 COM1，退出时要恢复终端 */
 };
 

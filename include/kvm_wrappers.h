@@ -31,6 +31,10 @@ int  kvm_set_identity_map_addr(int vm_fd, uint64_t addr);
  * KVM 直接写 eventfd fd（不比较写入的值）。assign=0 时撤销，参数要和注册时
  * 一致。失败日志带地址、长度和 fd */
 int  kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign);
+/* 同上，但只有写入的值等于 data 时才写 eventfd，其余的写照常退出到用户态。
+ * 同一地址可以按不同的 data 各注册一个 */
+int  kvm_ioeventfd_match(int vm_fd, uint64_t addr, uint32_t len, uint64_t data, int fd,
+                         int assign);
 
 /* ---- vCPU 级（vcpu_fd） ---- */
 struct kvm_run *kvm_mmap_run(int vcpu_fd, size_t size);

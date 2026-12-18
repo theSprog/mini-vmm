@@ -95,22 +95,37 @@ int kvm_set_identity_map_addr(int vm_fd, uint64_t addr)
            ? VMM_ERR_SYS : VMM_OK;
 }
 
-int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
+static int ioeventfd(int vm_fd, struct kvm_ioeventfd *io, int assign)
 {
-    struct kvm_ioeventfd io;
-
-    memset(&io, 0, sizeof(io));
-    io.addr  = addr;
-    io.len   = len;
-    io.fd    = fd;
-    io.flags = assign ? 0 : KVM_IOEVENTFD_FLAG_DEASSIGN;
-    if (ioctl(vm_fd, KVM_IOEVENTFD, &io) < 0) {
-        vmm_err("ioctl(KVM_IOEVENTFD %s mmio 0x%llx len %u eventfd %d) failed: %s",
-                assign ? "assign" : "deassign", (unsigned long long)addr, len, fd,
+    if (!assign)
+        io->flags |= KVM_IOEVENTFD_FLAG_DEASSIGN;
+    if (ioctl(vm_fd, KVM_IOEVENTFD, io) < 0) {
+        vmm_err("ioctl(KVM_IOEVENTFD %s mmio 0x%llx len %u data 0x%llx%s eventfd %d) failed: %s",
+                assign ? "assign" : "deassign", (unsigned long long)io->addr, io->len,
+                (unsigned long long)io->datamatch,
+                io->flags & KVM_IOEVENTFD_FLAG_DATAMATCH ? "" : " (any)", io->fd,
                 strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;
+}
+
+int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
+{
+    struct kvm_ioeventfd io = { .addr = addr, .len = len, .fd = fd };
+
+    return ioeventfd(vm_fd, &io, assign);
+}
+
+int kvm_ioeventfd_match(int vm_fd, uint64_t addr, uint32_t len, uint64_t data, int fd,
+                        int assign)
+{
+    struct kvm_ioeventfd io = {
+        .addr = addr, .len = len, .fd = fd, .datamatch = data,
+        .flags = KVM_IOEVENTFD_FLAG_DATAMATCH,
+    };
+
+    return ioeventfd(vm_fd, &io, assign);
 }
 
 struct kvm_run *kvm_mmap_run(int vcpu_fd, size_t size)

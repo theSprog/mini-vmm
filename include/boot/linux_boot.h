@@ -13,9 +13,9 @@
 
 struct vmm_vm;
 struct pci_bus;
-struct acpi_devices;
+struct boot_devices;
 
 int linux_boot_load(struct vmm_vm *vm, const struct pci_bus *pci,
-                    const struct acpi_devices *acpi);
+                    const struct boot_devices *devs);
 
 #endif

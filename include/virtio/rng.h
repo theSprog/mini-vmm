@@ -1,4 +1,4 @@
-/* include/virtio/rng.h — virtio 熵设备（--device virtio-rng-pci）
+/* include/virtio/rng.h — virtio 熵设备（--device virtio-rng-pci / virtio-rng-mmio）
  *
  * 一个队列（requestq），驱动放设备可写的 buffer，设备填随机字节后还回来。
  * 没有自己的 feature，也没有 device-specific configuration。随机数来自 host
@@ -32,5 +32,6 @@ struct virtio_rng {
 void virtio_rng_init(struct virtio_rng *rng, const char *name);
 
 extern const struct vmm_device_type virtio_rng_pci_device_type;
+extern const struct vmm_device_type virtio_rng_mmio_device_type;
 
 #endif /* VMM_VIRTIO_RNG_H */

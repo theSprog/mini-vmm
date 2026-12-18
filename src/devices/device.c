@@ -21,8 +21,11 @@ static const struct vmm_device_type *const device_types[] = {
     &pci_test_device_type,
     &pvpanic_device_type,
     &virtio_blk_pci_device_type,
+    &virtio_blk_mmio_device_type,
     &virtio_net_pci_device_type,
+    &virtio_net_mmio_device_type,
     &virtio_rng_pci_device_type,
+    &virtio_rng_mmio_device_type,
 };
 
 #define NR_DEVICE_TYPES  (sizeof(device_types) / sizeof(device_types[0]))

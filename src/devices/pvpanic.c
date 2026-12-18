@@ -5,7 +5,7 @@
 
 #include "vmm.h"
 #include "devices/device.h"
-#include "boot/acpi.h"
+#include "boot/boot_devices.h"
 #include "devices/pvpanic.h"
 
 /* 日志里把事件位写成名字，"events 0x03: PANICKED|CRASH_LOADED" */
@@ -76,7 +76,7 @@ static int pvpanic_attach(const struct vmm_device *d,
     int r;
 
     (void)d;
-    if (ctx->acpi->pvpanic) {
+    if (ctx->boot->pvpanic) {
         vmm_err("--device pvpanic: only one pvpanic device (port 0x%x) is supported",
                 PVPANIC_PORT);
         return VMM_ERR_INVAL;
@@ -90,7 +90,7 @@ static int pvpanic_attach(const struct vmm_device *d,
     dev.write  = pvpanic_write;
     r = vmm_register_pio(vm, &dev);
     if (r == VMM_OK)
-        ctx->acpi->pvpanic = true;
+        ctx->boot->pvpanic = true;
     return r;
 }
 

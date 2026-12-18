@@ -111,6 +111,14 @@ int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
     return VMM_OK;
 }
 
+/* virtio-rng 的胶水经 bind.c 也链进了 MMIO transport，这里只挂 PCI 设备 */
+int kvm_ioeventfd_match(int vm_fd, uint64_t addr, uint32_t len, uint64_t data, int fd,
+                        int assign)
+{
+    (void)vm_fd; (void)addr; (void)len; (void)data; (void)fd; (void)assign;
+    abort();
+}
+
 #define RAM_SIZE 0x80000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 

@@ -9,7 +9,7 @@
 #include "block/blockdev.h"
 #include "vhost/vdpa.h"
 #include "virtio/blk.h"
-#include "virtio/pci_transport.h"
+#include "virtio/bind.h"
 
 #define SECTOR_SIZE    512u
 #define FEATURE(bit)   (1ULL << (bit))
@@ -309,28 +309,29 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
 }
 
 /* ------------------------------------------------------------------ */
-/* --device virtio-blk-pci                                             */
+/* --device virtio-blk-pci / virtio-blk-mmio                           */
 /* ------------------------------------------------------------------ */
 
 /* vdpa= 时磁盘整个由 vDPA 设备提供（vhost/vdpa.h），blk 不用 */
-struct virtio_blk_pci {
-    struct virtio_pci vp;
-    struct virtio_blk blk;
-    unsigned          nr_queues;     /* 0 表示没写，attach 时取 vCPU 数 */
-    char             *vdpa_path;
-    struct vdpa_dev   vdpa;
+struct blk_glue {
+    struct virtio_bind bind;
+    struct virtio_blk  blk;
+    unsigned           nr_queues;     /* 0 表示没写，attach 时取 vCPU 数 */
+    char              *vdpa_path;
+    struct vdpa_dev    vdpa;
 };
 
-static int blk_pci_create(const struct opts *o, void **dev)
+static int blk_create(const struct opts *o, void **dev, enum virtio_bind_kind kind,
+                      const char *name)
 {
     const char *vdpa = opts_get(o, "vdpa");
-    struct virtio_blk_pci *d;
+    struct blk_glue *d;
     unsigned nr;
 
     /* 存储和队列数都由 vDPA 设备决定 */
     if (vdpa && (opts_get(o, "drive") || opts_get(o, "num-queues"))) {
-        vmm_err("virtio-blk-pci: vdpa= takes the disk from the vDPA device, "
-                "drive= and num-queues= do not apply");
+        vmm_err("%s: vdpa= takes the disk from the vDPA device, "
+                "drive= and num-queues= do not apply", name);
         return VMM_ERR_INVAL;
     }
     if ((!vdpa && !opts_require(o, "drive")) ||
@@ -339,7 +340,7 @@ static int blk_pci_create(const struct opts *o, void **dev)
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
-    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK ||
+    if (virtio_bind_get_opts(&d->bind, kind, name, o) != VMM_OK ||
         (vdpa && !(d->vdpa_path = strdup(vdpa)))) {
         free(d);
         return VMM_ERR_INVAL;
@@ -349,18 +350,28 @@ static int blk_pci_create(const struct opts *o, void **dev)
     return VMM_OK;
 }
 
-static int blk_pci_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
+static int blk_pci_create(const struct opts *o, void **dev)
 {
-    struct virtio_blk_pci *d = dev->dev;
+    return blk_create(o, dev, VIRTIO_BIND_PCI, "virtio-blk-pci");
+}
+
+static int blk_mmio_create(const struct opts *o, void **dev)
+{
+    return blk_create(o, dev, VIRTIO_BIND_MMIO, "virtio-blk-mmio");
+}
+
+static int blk_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
+{
+    struct blk_glue *d = dev->dev;
     struct blockdev *blk = dev->blk;
     int r;
 
     if (d->vdpa_path) {
-        r = vdpa_dev_open(&d->vdpa, d->vdpa_path, VIRTIO_ID_BLOCK, "virtio-blk-pci",
+        r = vdpa_dev_open(&d->vdpa, d->vdpa_path, VIRTIO_ID_BLOCK, d->bind.name,
                           ctx->vm, ctx->loop);
-        return r != VMM_OK ? r : virtio_pci_attach(&d->vp, &d->vdpa.vd, ctx);
+        return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->vdpa.vd, ctx);
     }
-    virtio_blk_init(&d->blk, "virtio-blk-pci", blk,
+    virtio_blk_init(&d->blk, d->bind.name, blk,
                     d->nr_queues ? d->nr_queues : (unsigned)ctx->vm->nr_vcpus);
     vmm_info("virtio-blk: drive %s (%llu sectors%s), %u queues", blk->id,
              (unsigned long long)d->blk.sectors, blk->read_only ? ", read-only" : "",
@@ -369,18 +380,22 @@ static int blk_pci_attach(const struct vmm_device *dev, const struct vmm_attach_
         vmm_warn("virtio-blk: drive %s: size %llu is not a multiple of %u, the last %llu bytes are not addressable",
                  blk->id, (unsigned long long)blk->size, SECTOR_SIZE,
                  (unsigned long long)(blk->size % SECTOR_SIZE));
-    return virtio_pci_attach(&d->vp, &d->blk.vd, ctx);
+    return virtio_bind_attach(&d->bind, &d->blk.vd, ctx);
 }
 
-static void blk_pci_reset(void *dev)
+static void blk_reset(void *dev)
 {
-    struct virtio_blk_pci *d = dev;
+    struct blk_glue *d = dev;
 
-    virtio_pci_reset(&d->vp);
+    virtio_bind_reset(&d->bind);
 }
 
 static const char *const blk_pci_props[] = {
     "driver", "drive", "num-queues", "vdpa", VIRTIO_PCI_PROPS, NULL
+};
+
+static const char *const blk_mmio_props[] = {
+    "driver", "drive", "num-queues", "vdpa", VIRTIO_MMIO_PROPS, NULL
 };
 
 const struct vmm_device_type virtio_blk_pci_device_type = {
@@ -388,6 +403,15 @@ const struct vmm_device_type virtio_blk_pci_device_type = {
     .desc   = "virtio disk (modern virtio-pci) on drive= (num-queues= defaults to the vCPU count) or vdpa=/dev/vhost-vdpa-N, ioeventfd=/irqfd= default on",
     .props  = blk_pci_props,
     .create = blk_pci_create,
-    .attach = blk_pci_attach,
-    .reset  = blk_pci_reset,
+    .attach = blk_attach,
+    .reset  = blk_reset,
+};
+
+const struct vmm_device_type virtio_blk_mmio_device_type = {
+    .name   = "virtio-blk-mmio",
+    .desc   = "virtio disk (virtio-mmio) on drive= (num-queues= defaults to the vCPU count) or vdpa=/dev/vhost-vdpa-N, discovery=acpi|cmdline (default acpi), ioeventfd= default on",
+    .props  = blk_mmio_props,
+    .create = blk_mmio_create,
+    .attach = blk_attach,
+    .reset  = blk_reset,
 };

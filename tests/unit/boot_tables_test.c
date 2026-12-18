@@ -22,6 +22,7 @@
 #include "vmm.h"
 #include "memory.h"
 #include "boot/acpi.h"
+#include "boot/boot_devices.h"
 #include "boot/mptable.h"
 #include "boot/zeropage.h"
 #include "pci/pci.h"
@@ -115,7 +116,7 @@ struct platform {
  * 覆盖 pin 不是 A、slot 不连续的情况。 */
 static struct pci_device g_pci_devs[3];
 static struct pci_bus g_pci;
-static struct acpi_devices g_acpi;
+static struct boot_devices g_acpi;
 
 static void fake_pci_setup(void)
 {
@@ -851,6 +852,46 @@ static void dump_tables(const char *dir, uint64_t rsdp_gpa)
  * IO 描述符 0x47、_DEC=1、_MIN/_MAX 小端、_ALN、_LEN（6.4.2.5 Table 6.33），
  * 后面紧跟 End Tag 0x79 0x00（6.4.2.9）。没挂设备时 DSDT 里不能出现这个 ID，
  * 否则 guest 驱动会去写一个没人响应的端口。 */
+/* 经 ACPI 描述的 virtio-mmio 设备在 DSDT 里有 _HID "LNRO0005" 和窗口、中断两个
+ * 资源（ACPI 6.5 6.4.3.4 Memory32Fixed、6.4.3.6 Extended Interrupt：消费者、
+ * 电平、高有效、独占）；经命令行描述的不在 DSDT 里 */
+static void check_virtio_mmio(const struct platform *acpi, const struct boot_devices *devs)
+{
+    const uint8_t *aml = acpi->dsdt_aml;
+    size_t len = acpi->dsdt_aml_len;
+    unsigned i, want = 0, got = 0;
+    const uint8_t *p = aml;
+
+    if (!aml)
+        return;
+    while ((p = memmem(p, len - (size_t)(p - aml), "LNRO0005", 8)) != NULL) {
+        got++;
+        p += 8;
+    }
+    for (i = 0; i < devs->nr_virtio_mmio; i++) {
+        const struct boot_virtio_mmio *m = &devs->virtio_mmio[i];
+        uint8_t crs[9 + 3 + 6 + 3] = { 0x86, 0x09, 0x00, 0x01 };
+
+        memcpy(crs + 4, &(uint32_t){ (uint32_t)m->base }, 4);
+        memcpy(crs + 8, &m->size, 4);
+        crs[12] = 0x89;
+        crs[13] = 0x06;
+        crs[15] = 0x01;
+        crs[16] = 0x01;
+        memcpy(crs + 17, &(uint32_t){ m->gsi }, 4);
+        if (m->cmdline) {
+            CHECK(!memmem(aml, len, crs + 4, 4),
+                  "virtio-mmio %u is on the command line but its window is in the DSDT", i);
+            continue;
+        }
+        want++;
+        CHECK(memmem(aml, len, crs, sizeof(crs)) != NULL,
+              "virtio-mmio %u: DSDT has no Memory32Fixed(0x%llx, 0x%x) + Interrupt(level, high) {%u}",
+              i, (unsigned long long)m->base, m->size, m->gsi);
+    }
+    CHECK(got == want, "DSDT has %u LNRO0005 devices, expected %u", got, want);
+}
+
 static void check_pvpanic(const struct platform *acpi, bool want)
 {
     static const uint8_t hid[] = {
@@ -906,13 +947,18 @@ int main(int argc, char **argv)
         printf("nr_cpus = %d\n", n);
         g_ctx = "build";
         /* 1 个 CPU 的那轮不挂 pvpanic，其余挂上；--dump 取 4 个 CPU 那轮，
-         * iasl 往返检查因此也覆盖 pvpanic 的 Device */
+         * iasl 往返检查因此也覆盖 pvpanic 和 virtio-mmio 的 Device */
         g_acpi.pvpanic = n > 1;
+        /* 同样只在挂了设备的轮次登记两个 virtio-mmio：一个经 ACPI、一个经命令行 */
+        g_acpi.nr_virtio_mmio = n > 1 ? 2 : 0;
+        g_acpi.virtio_mmio[0] = (struct boot_virtio_mmio){ 0xFEB00000, 0x1000, 20, false };
+        g_acpi.virtio_mmio[1] = (struct boot_virtio_mmio){ 0xFEB01000, 0x1000, 6, true };
         CHECK(build_all(&vm, n, cmdline, &rsdp) == 0, "builders failed");
         check_mptable(n, &mp);
         check_acpi(rsdp, n, &acpi);
         check_consistency(&mp, &acpi, n);
         check_pvpanic(&acpi, g_acpi.pvpanic);
+        check_virtio_mmio(&acpi, &g_acpi);
         check_boot_params(&vm, rsdp, cmdline);
         if (dump_dir && n == 4)
             dump_tables(dump_dir, rsdp);

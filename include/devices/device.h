@@ -17,7 +17,7 @@
 
 #include <stdio.h>
 
-struct acpi_devices;
+struct boot_devices;
 struct blockdev;
 struct event_loop;
 struct netdev;
@@ -34,8 +34,8 @@ struct vmm_attach_ctx {
     /* 还没启动的事件循环，设备要在 I/O 线程上做事（例如异步完成命令）时
      * 在这里登记自己的 fd */
     struct event_loop *loop;
-    /* 要在 ACPI DSDT 里描述自己的设备在这里登记，装载 Linux 时生成 DSDT */
-    struct acpi_devices *acpi;
+    /* 不在可枚举总线上、要由装载器告诉 guest 的设备在这里登记 */
+    struct boot_devices *boot;
 };
 
 struct vmm_device_type {

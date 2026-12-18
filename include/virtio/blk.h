@@ -1,4 +1,4 @@
-/* include/virtio/blk.h — virtio 磁盘（--device virtio-blk-pci,drive=ID[,num-queues=N]）
+/* include/virtio/blk.h — virtio 磁盘（--device virtio-blk-pci|virtio-blk-mmio,drive=ID[,num-queues=N]）
  *
  * 前端只管请求的格式和检查，数据由 block/blockdev.h 的后端读写，和 AHCI 用的是
  * 同一个后端。一个请求是一条 chain：16 字节的请求头（type、sector）、数据、最后
@@ -74,5 +74,6 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
                      unsigned nr_queues);
 
 extern const struct vmm_device_type virtio_blk_pci_device_type;
+extern const struct vmm_device_type virtio_blk_mmio_device_type;
 
 #endif /* VMM_VIRTIO_BLK_H */

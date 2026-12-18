@@ -28,7 +28,7 @@
 #include "io/event_loop.h"
 #include "net/netdev.h"
 #include "virtio/net.h"
-#include "virtio/pci_transport.h"
+#include "virtio/bind.h"
 #include "vhost/vdpa.h"
 #include "harness.h"
 
@@ -97,23 +97,27 @@ static void io_drain(void)
         ;
 }
 
-int  virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
-                       const struct vmm_attach_ctx *ctx)
+/* 设备的 --device 胶水经 virtio/bind.h 挂到 transport 上，这里不经过 transport */
+int  virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
+                        const struct vmm_attach_ctx *ctx)
 {
-    (void)vp; (void)vd; (void)ctx;
+    (void)b; (void)vd; (void)ctx;
     abort();
 }
-void virtio_pci_reset(struct virtio_pci *vp) { (void)vp; abort(); }
+void virtio_bind_reset(struct virtio_bind *b) { (void)b; abort(); }
 int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
                    const char *name, struct vmm_vm *vm, struct event_loop *loop)
 {
     (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop;
     abort();
 }
-/* create 会调它；ioeventfd=、irqfd= 的解析由 virtio_pci_test 覆盖 */
-int  virtio_pci_get_opts(struct virtio_pci *vp, const struct opts *o)
+/* create 会调它；transport 属性的解析由 virtio_pci_test、virtio_mmio_test 覆盖 */
+int  virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
+                          const struct opts *o)
 {
-    (void)vp; (void)o;
+    (void)o;
+    b->kind = kind;
+    b->name = name;
     return VMM_OK;
 }
 

@@ -183,6 +183,17 @@ void virtio_queue_enable(struct virtio_dev *vd, unsigned qi);
 /* 驱动发来 available buffer 通知 */
 void virtio_kick(struct virtio_dev *vd, unsigned qi);
 
+/* device-specific configuration 的窗口长度：config_len 补齐到 4 字节；没有
+ * configuration 的设备也给一个 dword 的空窗口，这样窗口的形状不随设备类型
+ * 变（PCI 的 capability 长度里允许带填充）。transport 只把落在
+ * [0, 窗口长度) 里的访问交给下面两个函数 */
+unsigned virtio_config_window(const struct virtio_dev *vd);
+void     virtio_config_read(struct virtio_dev *vd, unsigned off, unsigned len, void *buf);
+/* 设备没有可写的字段（不提供 config_write）时返回 false，transport 按非法
+ * 访问处理 */
+bool     virtio_config_write(struct virtio_dev *vd, unsigned off, unsigned len,
+                             const void *buf);
+
 /* ---- 设备语义调用 ---- */
 
 /* 队列 qi 此刻能不能处理：设备处于 DRIVER_OK 且没有要求复位，队列已启用、

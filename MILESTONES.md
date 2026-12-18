@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-fault-inject · virtio-mmio · virtqueue-packed · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
@@ -565,8 +565,8 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 
 依赖: virtio-blk · 参考: OASIS VirtIO Spec（MMIO transport）、`linux/virtio_mmio.h`
 
-- [ ] 同一个 virtio-blk 设备挂到 MMIO transport 上，设备代码一行不改
-- [ ] guest 通过内核命令行或 ACPI 发现设备并正常读写
+- [x] 同一个 virtio-blk 设备挂到 MMIO transport 上，设备代码一行不改
+- [x] guest 通过内核命令行或 ACPI 发现设备并正常读写
 
 这个里程碑证明 transport 和设备的分层是真的，而不是只在 PCI 上碰巧成立。
 

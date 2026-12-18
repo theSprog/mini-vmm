@@ -45,7 +45,7 @@ static int pc_attach(struct machine *m)
     struct vmm_vm *vm = m->vm;
     const struct vmm_config *cfg = &vm->cfg;
     struct vmm_attach_ctx ctx = {
-        .vm = vm, .pci = &m->pci, .loop = m->loop, .acpi = &m->acpi,
+        .vm = vm, .pci = &m->pci, .loop = m->loop, .boot = &m->boot,
     };
     int i, r;
 
@@ -111,7 +111,7 @@ int machine_boot(struct machine *m)
     r = pc_attach(m);
     if (r != VMM_OK)
         return r;
-    r = linux_boot_load(vm, &m->pci, &m->acpi);
+    r = linux_boot_load(vm, &m->pci, &m->boot);
     if (r != VMM_OK)
         return r;
     r = console_start(vm, &m->com1, m->loop);
@@ -127,7 +127,7 @@ int machine_reload(void *opaque)
 {
     struct machine *m = opaque;
 
-    return linux_boot_load(m->vm, &m->pci, &m->acpi);
+    return linux_boot_load(m->vm, &m->pci, &m->boot);
 }
 
 void machine_stop(struct machine *m)

@@ -7,7 +7,7 @@
 
 #include "vmm.h"
 #include "opts.h"
-#include "virtio/pci_transport.h"
+#include "virtio/bind.h"
 #include "virtio/rng.h"
 
 /* 往 e 的 in 段里写随机字节，返回写了多少。返回 0 表示 host 一个字节都给
@@ -86,52 +86,72 @@ void virtio_rng_init(struct virtio_rng *rng, const char *name)
 }
 
 /* ------------------------------------------------------------------ */
-/* --device virtio-rng-pci                                             */
+/* --device virtio-rng-pci / virtio-rng-mmio                           */
 /* ------------------------------------------------------------------ */
 
-struct virtio_rng_pci {
-    struct virtio_pci vp;
-    struct virtio_rng rng;
+struct rng_glue {
+    struct virtio_bind bind;
+    struct virtio_rng  rng;
 };
 
-static int rng_pci_create(const struct opts *o, void **dev)
+static int rng_create(const struct opts *o, void **dev, enum virtio_bind_kind kind,
+                      const char *name)
 {
-    struct virtio_rng_pci *d;
+    struct rng_glue *d;
 
     d = calloc(1, sizeof(*d));
     if (!d)
         return VMM_ERR_NOMEM;
-    if (virtio_pci_get_opts(&d->vp, o) != VMM_OK) {
+    if (virtio_bind_get_opts(&d->bind, kind, name, o) != VMM_OK) {
         free(d);
         return VMM_ERR_INVAL;
     }
-    virtio_rng_init(&d->rng, "virtio-rng-pci");
+    virtio_rng_init(&d->rng, name);
     *dev = d;
     return VMM_OK;
 }
 
-static int rng_pci_attach(const struct vmm_device *dev,
-                          const struct vmm_attach_ctx *ctx)
+static int rng_pci_create(const struct opts *o, void **dev)
 {
-    struct virtio_rng_pci *d = dev->dev;
-
-    return virtio_pci_attach(&d->vp, &d->rng.vd, ctx);
+    return rng_create(o, dev, VIRTIO_BIND_PCI, "virtio-rng-pci");
 }
 
-static void rng_pci_reset(void *dev)
+static int rng_mmio_create(const struct opts *o, void **dev)
 {
-    struct virtio_rng_pci *d = dev;
+    return rng_create(o, dev, VIRTIO_BIND_MMIO, "virtio-rng-mmio");
+}
 
-    virtio_pci_reset(&d->vp);
+static int rng_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
+{
+    struct rng_glue *d = dev->dev;
+
+    return virtio_bind_attach(&d->bind, &d->rng.vd, ctx);
+}
+
+static void rng_reset(void *dev)
+{
+    struct rng_glue *d = dev;
+
+    virtio_bind_reset(&d->bind);
 }
 
 static const char *const rng_pci_props[] = { "driver", VIRTIO_PCI_PROPS, NULL };
+static const char *const rng_mmio_props[] = { "driver", VIRTIO_MMIO_PROPS, NULL };
 
 const struct vmm_device_type virtio_rng_pci_device_type = {
     .name   = "virtio-rng-pci",
     .desc   = "virtio entropy device (modern virtio-pci), fed by the host's getrandom, ioeventfd=/irqfd= default on",
     .props  = rng_pci_props,
     .create = rng_pci_create,
-    .attach = rng_pci_attach,
-    .reset  = rng_pci_reset,
+    .attach = rng_attach,
+    .reset  = rng_reset,
+};
+
+const struct vmm_device_type virtio_rng_mmio_device_type = {
+    .name   = "virtio-rng-mmio",
+    .desc   = "virtio entropy device (virtio-mmio), fed by the host's getrandom, discovery=acpi|cmdline (default acpi), ioeventfd= default on",
+    .props  = rng_mmio_props,
+    .create = rng_mmio_create,
+    .attach = rng_attach,
+    .reset  = rng_reset,
 };

@@ -279,27 +279,6 @@ static void common_write(struct virtio_pci *vp, uint32_t off, uint32_t v)
 /* BAR0 分发                                                           */
 /* ------------------------------------------------------------------ */
 
-static uint32_t device_cap_len(const struct virtio_dev *vd)
-{
-    /* 没有 device-specific configuration 的设备也给一个 dword 的空窗口：spec
-     * 允许长度里带填充，capability 的形状就不随设备类型变 */
-    return vd->config_len ? (vd->config_len + 3) & ~3u : 4;
-}
-
-static void device_cfg_read(struct virtio_dev *vd, uint32_t off, uint32_t size,
-                            void *data)
-{
-    uint32_t n = off < vd->config_len ? vd->config_len - off : 0;
-
-    if (vd->ops->config_read) {
-        vd->ops->config_read(vd, off, size, data);
-        return;
-    }
-    memset(data, 0, size);
-    if (n)
-        memcpy(data, (const uint8_t *)vd->config + off, n < size ? n : size);
-}
-
 /* 读 off 处的 size 字节。off + size 不超过 BAR 大小。访问合法返回 true */
 static bool region_read(struct virtio_pci *vp, uint32_t off, uint32_t size, void *data)
 {
@@ -320,9 +299,9 @@ static bool region_read(struct virtio_pci *vp, uint32_t off, uint32_t size, void
         isr_set(vp, 0);
         return true;
     case VIRTIO_PCI_DEVICE_OFF:
-        if (in + size > device_cap_len(vp->vd))
+        if (in + size > virtio_config_window(vp->vd))
             return false;
-        device_cfg_read(vp->vd, in, size, data);
+        virtio_config_read(vp->vd, in, size, data);
         return true;
     default:    /* 通知地址只写 */
         return false;
@@ -350,11 +329,8 @@ static bool region_write(struct virtio_pci *vp, uint32_t off, uint32_t size,
         virtio_kick(vp->vd, in / VIRTIO_PCI_NOTIFY_MULT);
         return true;
     case VIRTIO_PCI_DEVICE_OFF:
-        /* 没有可写字段的设备不提供 config_write，写算非法访问 */
-        if (in + size > device_cap_len(vp->vd) || !vp->vd->ops->config_write)
-            return false;
-        vp->vd->ops->config_write(vp->vd, in, size, data);
-        return true;
+        return in + size <= virtio_config_window(vp->vd) &&
+               virtio_config_write(vp->vd, in, size, data);
     default:    /* ISR 只读 */
         return false;
     }
@@ -456,7 +432,7 @@ static void caps_setup(struct virtio_pci *vp)
              sizeof(struct virtio_pci_common_cfg));
     cap_fill(&c[1], VIRTIO_PCI_CAP_ISR_CFG, VIRTIO_PCI_ISR_OFF, 4);
     cap_fill(&c[2], VIRTIO_PCI_CAP_DEVICE_CFG, VIRTIO_PCI_DEVICE_OFF,
-             device_cap_len(vp->vd));
+             virtio_config_window(vp->vd));
     cap_fill(&c[3], VIRTIO_PCI_CAP_NOTIFY_CFG, VIRTIO_PCI_NOTIFY_OFF,
              vp->vd->nr_queues * VIRTIO_PCI_NOTIFY_MULT);
     c[3].len = sizeof(struct virtio_pci_notify_cap);
@@ -551,7 +527,7 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     struct pci_device *d = &vp->pci;
     int r;
 
-    if (device_cap_len(vd) > VIRTIO_PCI_REGION_SIZE) {
+    if (virtio_config_window(vd) > VIRTIO_PCI_REGION_SIZE) {
         vmm_err("%s: %u bytes of device configuration do not fit the %u-byte region",
                 vd->name, vd->config_len, VIRTIO_PCI_REGION_SIZE);
         return VMM_ERR_INVAL;

@@ -150,13 +150,14 @@ struct vmm_vm;
 /* host bridge 向下转发的地址窗口，DSDT 的 _CRS 和 BAR 分配共用。
  *
  * MMIO 窗口就是 guest-memory 留出的 3G-4G 空洞去掉顶上的平台设备：
- * 0xFEC00000 起依次是 IOAPIC、HPET、LAPIC 和固件区，这些地址不经过 PCI。
+ * 板上 MMIO 设备区（memory.h），然后 0xFEC00000 起依次是 IOAPIC、HPET、
+ * LAPIC 和固件区，这些地址不经过 PCI。
  *
  * IO 窗口覆盖整个 64K 端口空间，只挖掉 conf1 自己的 0xCF8-0xCFF：传统 ISA
  * 设备（串口、i8042、ACPI PM）在真实机器上也挂在 host bridge 下面，由
  * PCI-ISA 桥做减法译码，所以它们的端口本来就落在根总线窗口里。 */
 #define PCI_MMIO_WINDOW_START  VMM_MEM_HOLE_START
-#define PCI_MMIO_WINDOW_END    0xFEC00000ULL          /* 不含 */
+#define PCI_MMIO_WINDOW_END    VMM_BOARD_MMIO_START   /* 不含 */
 #define PCI_IO_WINDOW_END      0x10000U               /* 不含 */
 
 /* VMM 分配 IO BAR 时从这里开始：0x1000 以下是 ISA 时代的固定端口，

@@ -80,6 +80,8 @@ SRCS := \
 	src/virtio/virtqueue.c \
 	src/virtio/virtio.c \
 	src/virtio/pci_transport.c \
+	src/virtio/mmio_transport.c \
+	src/virtio/bind.c \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
 	src/virtio/net.c \
@@ -271,6 +273,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/acpi_pm_test \
              $(BUILD)/tests/virtqueue_test \
              $(BUILD)/tests/virtio_pci_test \
+             $(BUILD)/tests/virtio_mmio_test \
              $(BUILD)/tests/virtio_blk_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/vdpa_test
@@ -412,7 +415,15 @@ $(BUILD)/tests/gsi_route_test: tests/unit/gsi_route_test.c src/devices/gsi_route
 
 $(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/pci/msi.c src/io_bus.c \
                                 src/io_lock.c src/virtio/virtio.c src/virtio/virtqueue.c \
-                                src/virtio/pci_transport.c src/virtio/rng.c src/opts.c
+                                src/virtio/pci_transport.c src/virtio/mmio_transport.c \
+                                src/virtio/bind.c src/virtio/rng.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/virtio_mmio_test: tests/unit/virtio_mmio_test.c src/virtio/mmio_transport.c \
+                                 src/virtio/bind.c src/virtio/pci_transport.c src/pci/pci.c \
+                                 src/pci/msi.c src/io_bus.c src/io_lock.c src/virtio/virtio.c \
+                                 src/virtio/virtqueue.c src/virtio/rng.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

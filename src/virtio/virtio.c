@@ -281,6 +281,32 @@ void virtio_queue_raise(struct virtio_dev *vd, unsigned qi)
         vd->transport->notify_queue(vd, qi);
 }
 
+unsigned virtio_config_window(const struct virtio_dev *vd)
+{
+    return vd->config_len ? (vd->config_len + 3) & ~3u : 4;
+}
+
+void virtio_config_read(struct virtio_dev *vd, unsigned off, unsigned len, void *buf)
+{
+    unsigned n = off < vd->config_len ? vd->config_len - off : 0;
+
+    if (vd->ops->config_read) {
+        vd->ops->config_read(vd, off, len, buf);
+        return;
+    }
+    memset(buf, 0, len);
+    if (n)
+        memcpy(buf, (const uint8_t *)vd->config + off, n < len ? n : len);
+}
+
+bool virtio_config_write(struct virtio_dev *vd, unsigned off, unsigned len, const void *buf)
+{
+    if (!vd->ops->config_write)
+        return false;
+    vd->ops->config_write(vd, off, len, buf);
+    return true;
+}
+
 void virtio_config_changed(struct virtio_dev *vd)
 {
     vd->config_generation++;

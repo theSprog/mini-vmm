@@ -19,8 +19,8 @@ struct vmm_vm;
 /* guest 物理地址布局。
  *
  *   [0, low)                 RAM，slot 0，low = min(ram_size, 3GiB)
- *   [3GiB, 4GiB)             32 位 MMIO hole：IOAPIC 0xfec00000、LAPIC 0xfee00000、
- *                            以后的 32 位 PCI BAR 都在这里
+ *   [3GiB, 4GiB)             32 位 MMIO hole：32 位 PCI BAR、板上 MMIO 设备、
+ *                            IOAPIC 0xfec00000、LAPIC 0xfee00000 都在这里
  *   [4GiB, 4GiB + 剩余部分)  RAM，slot 1，只在 ram_size > 3GiB 时存在
  *
  * hole 必须在 4GiB 以下，因为只有 32 位地址能力的设备 BAR 和固定的平台设备
@@ -29,6 +29,12 @@ struct vmm_vm;
  * e820_search_gap() 把 4GiB 以下最大的未描述空隙交给 PCI 分配 BAR，
  * 标成 reserved 反而会让它找不到这段空间。 */
 #define VMM_MEM_HOLE_START  0xC0000000ULL
+
+/* hole 里紧挨 IOAPIC 下面的 1MiB 给不在 PCI 上、地址由 VMM 分配的 MMIO
+ * 设备（例如 virtio-mmio）。它们不能落在 PCI 窗口里：guest 内核会在窗口里
+ * 给 BAR 重新分配地址，可能压到它们身上 */
+#define VMM_BOARD_MMIO_START 0xFEB00000ULL
+#define VMM_BOARD_MMIO_END   0xFEC00000ULL     /* 不含 */
 #define VMM_MEM_HIGH_START  0x100000000ULL
 
 /* 一个 slot 对应一次 KVM_SET_USER_MEMORY_REGION。 */

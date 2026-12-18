@@ -1,4 +1,4 @@
-/* include/virtio/net.h — virtio 网卡（--device virtio-net-pci,netdev=ID[,mac=MAC]）
+/* include/virtio/net.h — virtio 网卡（--device virtio-net-pci|virtio-net-mmio,netdev=ID[,mac=MAC]）
  *
  * 三个队列：0 接收、1 发送、2 控制。只有一对收发队列：所有队列都在同一个 I/O
  * 线程上依次处理，多队列在这里带不来并行。
@@ -116,5 +116,6 @@ enum netdev_rx_result virtio_net_receive(void *opaque, const uint8_t *frame, siz
 void virtio_net_rx_batch_end(void *opaque);
 
 extern const struct vmm_device_type virtio_net_pci_device_type;
+extern const struct vmm_device_type virtio_net_mmio_device_type;
 
 #endif /* VMM_VIRTIO_NET_H */

@@ -8,11 +8,13 @@
  * power.c 和 devices/acpi_pm.c 实现。
  */
 #include <stddef.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "vmm.h"
 #include "memory.h"
 #include "boot/acpi.h"
+#include "boot/boot_devices.h"
 #include "boot/mptable.h"
 #include "devices/i8042.h"
 #include "devices/acpi_pm.h"
@@ -226,6 +228,10 @@ _Static_assert(sizeof(struct acpi_facs) == 64, "facs size");
 #define RES_DWORD_ADDRESS    0x87    /* DWord Address Space Descriptor */
 #define RES_END_TAG          0x79    /* 小型描述符，类型 0xF，长度 1 */
 #define RES_IO_PORT          0x47    /* 小型描述符，类型 0x8，长度 7（6.4.2.5） */
+#define RES_MEM32_FIXED      0x86    /* 32-Bit Fixed Memory Range Descriptor（6.4.3.4） */
+#define RES_EXT_IRQ          0x89    /* Extended Interrupt Descriptor（6.4.3.6） */
+#define RES_MEM32_FIXED_LEN  9
+#define RES_EXT_IRQ_LEN      6
 #define RES_IO_DECODE16      0x01    /* _DEC = 1：译码全部 16 位地址 */
 #define RES_WORD_LEN         13
 #define RES_DWORD_LEN        23
@@ -364,6 +370,53 @@ static void build_pvpanic(struct aml *a)
     aml_close(a, dev);
 }
 
+/* virtio-mmio（virtio/mmio_transport.h），第 n 个设备：
+ *   Device (VRnn) {
+ *     Name (_HID, "LNRO0005")
+ *     Name (_UID, n)
+ *     Name (_CRS, ResourceTemplate () {
+ *       Memory32Fixed (ReadWrite, base, size)
+ *       Interrupt (ResourceConsumer, Level, ActiveHigh, Exclusive) { gsi }
+ *     })
+ *   }
+ * Linux 的 virtio_mmio 驱动按 _HID 绑定，窗口和中断都从 _CRS 取。中断用
+ * Extended Interrupt 描述符而不是 IRQ 描述符：后者只能表示 0-15，而这里
+ * 的 GSI 在 15 以上；描述符里的触发方式让 guest 把 IOAPIC 那一脚设成电平
+ * 触发。 */
+static void build_virtio_mmio(struct aml *a, unsigned n, const struct boot_virtio_mmio *m)
+{
+    char name[5];
+    uint8_t buf[32];
+    struct aml r;
+    size_t dev;
+
+    aml_init(&r, buf, sizeof(buf));
+    aml_byte(&r, RES_MEM32_FIXED);
+    aml_word(&r, RES_MEM32_FIXED_LEN);
+    aml_byte(&r, 1);                        /* bit 0：可读写 */
+    aml_dword(&r, (uint32_t)m->base);
+    aml_dword(&r, m->size);
+    aml_byte(&r, RES_EXT_IRQ);
+    aml_word(&r, RES_EXT_IRQ_LEN);
+    /* bit 0 = 1 ResourceConsumer；bit 1 _HE = 0 电平；bit 2 _LL = 0 高有效；
+     * bit 3 _SHR = 0 独占 */
+    aml_byte(&r, 0x01);
+    aml_byte(&r, 1);                        /* 中断个数 */
+    aml_dword(&r, m->gsi);
+    aml_byte(&r, RES_END_TAG);
+    aml_byte(&r, 0);
+
+    snprintf(name, sizeof(name), "VR%02u", n);
+    dev = aml_device(a, name);
+    aml_name_decl(a, "_HID");
+    aml_string(a, "LNRO0005");
+    aml_name_decl(a, "_UID");
+    aml_int(a, n);
+    aml_name_decl(a, "_CRS");
+    aml_buffer(a, r.buf, r.len);
+    aml_close(a, dev);
+}
+
 /* DSDT：
  *   Name (_S5, Package () { 5, 5, 0, 0 })
  *   Scope (\_SB) {
@@ -374,16 +427,18 @@ static void build_pvpanic(struct aml *a)
  *       Name (_PRT, Package () { ... })
  *     }
  *     Device (PEVT) { ... }               挂了 pvpanic 时才有
+ *     Device (VRnn) { ... }               每个经 ACPI 描述的 virtio-mmio 设备
  *   }
  * Linux poweroff 时查 \_S5 拿 SLP_TYP，然后写 PM1a_CNT = SLP_TYP<<10 | SLP_EN。
  * 找到 PNP0A03 后 Linux 的 acpi_pci_root 驱动接管 bus 0 的枚举，资源窗口
  * 取自 _CRS，INTx 路由取自 _PRT。 */
-static int build_dsdt_aml(const struct acpi_devices *devs, uint8_t *out,
+static int build_dsdt_aml(const struct boot_devices *devs, uint8_t *out,
                           size_t cap, size_t *len)
 {
     static uint8_t buf[DSDT_AML_MAX];
     struct aml a;
     size_t pkg, sb, dev;
+    unsigned i;
 
     aml_init(&a, buf, sizeof(buf));
 
@@ -406,6 +461,9 @@ static int build_dsdt_aml(const struct acpi_devices *devs, uint8_t *out,
     aml_close(&a, dev);
     if (devs->pvpanic)
         build_pvpanic(&a);
+    for (i = 0; i < devs->nr_virtio_mmio; i++)
+        if (!devs->virtio_mmio[i].cmdline)
+            build_virtio_mmio(&a, i, &devs->virtio_mmio[i]);
     aml_close(&a, sb);
 
     if (a.overflow || a.len > cap) {
@@ -458,7 +516,7 @@ static struct acpi_gas gas_io8(uint16_t port)
 
 /* DSDT = 表头 + build_dsdt_aml 生成的 AML，*len 返回整张表的长度 */
 static int build_dsdt(struct acpi_header *h, size_t cap,
-                      const struct acpi_devices *devs, size_t *len)
+                      const struct boot_devices *devs, size_t *len)
 {
     size_t aml_len;
     int r;
@@ -606,7 +664,7 @@ struct acpi_layout {
 };
 
 int acpi_setup(struct vmm_vm *vm, int nr_cpus,
-               const struct acpi_devices *devs, uint64_t *rsdp_gpa)
+               const struct boot_devices *devs, uint64_t *rsdp_gpa)
 {
     struct acpi_layout at;
     enum gpa_status gs;

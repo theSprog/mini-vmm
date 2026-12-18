@@ -46,9 +46,9 @@ MUTANTS = [
     ),
     dict(
         name="attach-flag-not-set",
-        breaks="acpi.c describes the device only when acpi_devices.pvpanic is set",
+        breaks="acpi.c describes the device only when boot_devices.pvpanic is set",
         file=DEV,
-        old="    if (r == VMM_OK)\n        ctx->acpi->pvpanic = true;\n",
+        old="    if (r == VMM_OK)\n        ctx->boot->pvpanic = true;\n",
         new="",
         suite="pvpanic",
     ),
