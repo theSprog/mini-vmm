@@ -73,6 +73,8 @@ EXAMPLE
   tests/mutate.py pci-msi                  run one set
   tests/mutate.py pci-msi/ahci-no-msi-cap  run one mutant
   tests/mutate.py --list                   list sets, mutants and what each breaks
+  tests/mutate.py --stale                  only check that every mutant's old text
+                                           still matches the source (seconds, no build)
   tests/mutate.py system-reset             run one set, e2e mutants included
   tests/mutate.py --e2e                    run every mutant, e2e ones included
   tests/mutate.py --keep pci-msi/ahci-no-msi-cap
@@ -86,6 +88,9 @@ NOTE
   compile) or BAD-RED (a test failed without an assertion FAIL line, or an
   e2e suite exited non-zero without its PASS/FAIL/SKIP summary).
   Only CAUGHT counts as success; any other status makes the exit code 1.
+  With --stale only STALE lines are printed and nothing is built or run; the
+  exit code is 1 when any mutant is STALE. Run it after editing source that
+  mutants quote, so an out-of-date set shows up before a full negctl run.
   A mutant with `suite` is an e2e mutant. E2e mutants run only when their
   set or name is given on the command line, or with --e2e; otherwise only
   their old text is checked, and a STALE one is still reported and fails.
@@ -221,7 +226,7 @@ def check_anchor(m: Mutant, tree: Path) -> Result | None:
 
 
 def anchor_only(m: Mutant) -> Result | None:
-    """STALE result for an e2e mutant that is not run, None if its text matches."""
+    """STALE result if m's old text is not exactly once in the working tree, else None."""
     path = ROOT / m.file
     if not path.is_file():
         return Result("STALE", f"{m.file} does not exist")
@@ -366,8 +371,11 @@ def main() -> Exit:
         formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("targets", nargs="*", metavar="SET[/MUTANT]",
                     help="sets or single mutants to run (default: all)")
-    ap.add_argument("--list", action="store_true",
-                    help="list mutants as <set>/<name>\\t<tests>\\t<breaks> and exit")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true",
+                      help="list mutants as <set>/<name>\\t<tests>\\t<breaks> and exit")
+    mode.add_argument("--stale", action="store_true",
+                      help="only report mutants whose old text no longer matches, and exit")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
                     help="mutants built in parallel (default: CPU count)")
     ap.add_argument("--keep", action="store_true",
@@ -388,6 +396,16 @@ def main() -> Exit:
             what = f"e2e:{m.suite}" if m.e2e else ",".join(m.tests)
             print(f"{m.id}\t{what}\t{m.breaks}")
         return Exit.OK
+
+    if args.stale:
+        n_stale = 0
+        for m in mutants:
+            if r := anchor_only(m):
+                n_stale += 1
+                print(f"{r.status}\t{m.id}\t{m.breaks}\t{r.detail}")
+        sys.stdout.flush()
+        print(f"{n_stale}/{len(mutants)} mutants stale", file=sys.stderr)
+        return Exit.FAIL if n_stale else Exit.OK
 
     # 没点名又没带 --e2e 时 e2e mutant 只查 old 文字，过期的照样报 STALE
     run_e2e = args.e2e or bool(args.targets)
