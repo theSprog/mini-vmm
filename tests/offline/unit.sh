@@ -6,7 +6,7 @@
 # 所以任何越界或未定义行为都会让进程直接非零退出，不会只打一行警告。
 #
 # 每个二进制自己打印 "<name>: N checks in C cases, M failed"，
-# 这里断言退出码为 0 且摘要里是 "0 failed"。
+# 这里断言退出码为 0 且摘要里是 "0 failed"。另外检查 make test 认得每个 suite 名。
 #
 # 用法：./tests/offline/unit.sh [-a]      （-a 只是为了和其它 suite 对齐）
 
@@ -42,6 +42,18 @@ for u in $UNITS; do
     # sanitizer 触发时进程会打这两行之一，退出码可能仍是 1，单独断言更醒目
     expect_not "AddressSanitizer"
     expect_not "runtime error:"
+    end_case
+done
+
+
+# suite 名只在 tests/run.sh 里维护；make 要知道哪些 goal 是 suite 名才会把
+# 它们转给 run.sh，认错时 run.sh 收不到参数，就跑全部 suite
+head1 "make test 把每个 suite 名转给 tests/run.sh"
+
+local s
+for s in $("$ROOT/tests/run.sh" --names); do
+    run_case "make test $s" make -n -s --no-print-directory -C "$ROOT" test "$s"
+    expect_re "^\./tests/run\.sh $s\$"
     end_case
 done
 

@@ -215,12 +215,12 @@ clean:
 # tests/ 负责“判断产物对不对”。所以这里只有构建规则和一次转发，
 # 断言逻辑一行都不放在 Makefile 里。
 
-TEST_SUITES := all offline e2e unit negctl tables gshell milestones kbump fuzz \
-               kvm-basics linux-boot smp legacy-devices guest-memory \
-               event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub \
-               system-reset arch-distro monitor split-irqchip \
-               acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk \
-               virtio-net ioeventfd-irqfd
+# suite 名只在 tests/run.sh 里维护，这里向它要：Makefile 另抄一份的话，新
+# suite 漏抄时 `make test X` 把 X 当成别的 goal，run.sh 收不到参数就跑全部
+# suite。只在命令行里有 test 时才问，别的 make 调用不多起一个 shell。
+ifneq ($(filter test,$(MAKECMDGOALS)),)
+TEST_SUITES := $(shell ./tests/run.sh --names)
+endif
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话
 # 会报 "No rule to make target 'smp'"。all 例外——它是真实目标。

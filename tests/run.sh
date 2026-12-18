@@ -119,6 +119,8 @@ SELECTED=""
 while [ $# -gt 0 ]; do
     case "$1" in
     --list|-l)   usage; exit 0 ;;
+    # Makefile 用它认出 `make test X` 里哪些 goal 是 suite 名
+    --names)     echo "all offline e2e $ALL_SUITES"; exit 0 ;;
     --manual|-m) MODE="-m" ;;
     --auto|-a)   MODE="-a" ;;
     -h|--help)   usage; exit 0 ;;
