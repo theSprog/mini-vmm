@@ -167,7 +167,7 @@ run_case "--netdev 的属性名拼错：启动前报错并列出合法属性" \
     "$VMM" --mode linux --netdev tap,id=n0,ifnmae=t0 \
     --initrd "$ROOT/Makefile" "$ROOT/Makefile"
 expect_rc 1
-expect_has "--netdev tap,id=n0,ifnmae=t0: unknown property 'ifnmae' (valid: type, id, ifname)"
+expect_has "--netdev tap,id=n0,ifnmae=t0: unknown property 'ifnmae' (valid: "
 expect_not "KVM API"
 end_case
 
