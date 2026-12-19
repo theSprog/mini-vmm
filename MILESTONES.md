@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-net-mq · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
@@ -559,9 +559,9 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 
 块设备的请求都由 guest 发起，从哪个队列来就回哪个队列，多队列只是多开几个队列。网卡的接收是外面主动送来的，设备得自己决定一个包进哪个接收队列，所以网卡的多队列带着自己的规则：队列按收发对组织，guest 用控制命令决定用几对，同一条流的收发要落在同号的一对上。分流由多队列 TAP 在 host 内核里完成，设备只要让 TAP 队列和 virtqueue 一一对应。
 
-- [ ] `--netdev tap,queues=N` 以多队列模式打开 TAP，virtio-net 提供 `VIRTIO_NET_F_MQ`，`max_virtqueue_pairs` 为 N；N=1 时 guest 看到的设备不变
-- [ ] 控制队列的位置跟随协商结果（协商了 MQ 在 2N，没协商在 2）；复位后只用第一对队列，`VQ_PAIRS_SET` 改变对数时 TAP 队列跟着挂上或摘下
-- [ ] guest 在某个发送队列上发出一条流之后，这条流的回包进入同号的接收队列；多条流同时传输时各队列都有中断
+- [x] `--netdev tap,queues=N` 以多队列模式打开 TAP，virtio-net 提供 `VIRTIO_NET_F_MQ`，`max_virtqueue_pairs` 为 N；N=1 时 guest 看到的设备不变
+- [x] 控制队列的位置跟随协商结果（协商了 MQ 在 2N，没协商在 2）；复位后只用第一对队列，`VQ_PAIRS_SET` 改变对数时 TAP 队列跟着挂上或摘下
+- [x] guest 在某个发送队列上发出一条流之后，这条流的回包进入同号的接收队列；多条流同时传输时各队列都有中断
 
 ### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
 

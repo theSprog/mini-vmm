@@ -21,6 +21,7 @@
 _Static_assert(offsetof(struct virtio_net, vd) == 0, "vd is cast back to struct virtio_net");
 _Static_assert(sizeof(struct virtio_net_hdr_v1) == NETDEV_VNET_HDR_LEN, "header layout");
 _Static_assert(VIRTIO_NET_CONFIG_LEN == 8, "config layout");
+_Static_assert(VIRTIO_NET_CONFIG_LEN_MQ == 10, "config layout with max_virtqueue_pairs");
 
 #define OFFERED                                                               \
     (FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |          \
@@ -199,11 +200,11 @@ static uint8_t *in_byte(const struct vq_elem *e, size_t pos)
 }
 
 /* 接收队列坏了：buffer 不符合 spec，设备要求复位 */
-static enum netdev_rx_result rx_broken(struct virtio_net *n, const struct vq_elem *e,
-                                       const char *why)
+static enum netdev_rx_result rx_broken(struct virtio_net *n, struct vq *q,
+                                       const struct vq_elem *e, const char *why)
 {
     if (e)
-        vq_fail_elem(queue(n, VIRTIO_NET_RXQ), e, why);
+        vq_fail_elem(q, e, why);
     virtio_device_error(&n->vd, "a virtqueue is broken");
     return NETDEV_RX_DROPPED;
 }
@@ -212,10 +213,11 @@ static enum netdev_rx_result rx_broken(struct virtio_net *n, const struct vq_ele
  * 全部取够、写好，最后一起 push：中途发现不够时退回已经取出的 buffer，驱动
  * 看不出设备取过它们。返回 NETDEV_RX_FULL 表示环里的 buffer 不够，DROPPED
  * 表示这一帧永远放不下（或者队列坏了） */
-static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_net_hdr_v1 *h,
+static enum netdev_rx_result rx_put(struct virtio_net *n, unsigned pair,
+                                    const struct virtio_net_hdr_v1 *h,
                                     const uint8_t *data, size_t len)
 {
-    struct vq *q = queue(n, VIRTIO_NET_RXQ);
+    struct vq *q = queue(n, 2 * pair);
     struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
     size_t total = HDR_LEN + len, pos = 0;
     unsigned nb = 0, limit = n->mrg_rxbuf ? q->cfg.num : 1, i;
@@ -230,7 +232,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
         }
         switch (vq_pop(q, &e)) {
         case VQ_BROKEN:
-            return rx_broken(n, NULL, NULL);
+            return rx_broken(n, q, NULL, NULL);
         case VQ_EMPTY:
             if (nb)
                 vq_rewind(q, &n->rx_ref[0]);
@@ -239,9 +241,10 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
             break;
         }
         if (e.n_out)
-            return rx_broken(n, &e, "receive buffer has device-readable descriptors");
+            return rx_broken(n, q, &e, "receive buffer has device-readable descriptors");
         if (n->mrg_rxbuf && vq_seg_len(e.seg, e.n_in) < HDR_LEN)
-            return rx_broken(n, &e, "mergeable receive buffer shorter than the virtio net header");
+            return rx_broken(n, q, &e,
+                             "mergeable receive buffer shorter than the virtio net header");
         if (nb == 0) {
             n->rx_nbuf[0] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers));
             n->rx_nbuf[1] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers) + 1);
@@ -260,11 +263,12 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, const struct virtio_ne
 
         vq_push(q, &used, n->rx_len[i]);
     }
-    n->rx_pushed = true;
+    n->rx_pushed[pair] = true;
     return NETDEV_RX_DONE;
 }
 
-enum netdev_rx_result virtio_net_receive(void *opaque, const uint8_t *frame, size_t len)
+enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
+                                         const uint8_t *frame, size_t len)
 {
     struct virtio_net *n = opaque;
     struct virtio_net_hdr_v1 h;
@@ -273,18 +277,24 @@ enum netdev_rx_result virtio_net_receive(void *opaque, const uint8_t *frame, siz
     bool fixed;
 
     pthread_mutex_lock(&n->vd.vm->io_lock);
-    if (len < HDR_LEN + ETH_HLEN || !virtio_queue_live(&n->vd, VIRTIO_NET_RXQ) ||
+    /* 不在用的那几对：TAP 队列摘下之前读出来的帧，见 virtio/net.h */
+    if (qi >= n->pairs) {
+        vmm_dbg("%s: dropped a frame from TAP queue %u, %u queue pairs in use",
+                n->vd.name, qi, n->pairs);
+        goto out;
+    }
+    if (len < HDR_LEN + ETH_HLEN || !virtio_queue_live(&n->vd, 2 * qi) ||
         !rx_accept(n, data))
         goto out;
     len -= HDR_LEN;
     memcpy(&h, frame, HDR_LEN);
     if (!rx_fix_header(n, &h, &data, len, &fixed))
         goto out;
-    r = rx_put(n, &h, data, len);
+    r = rx_put(n, qi, &h, data, len);
     /* 环里不够时请驱动补充后 kick，再看一眼：请求生效之前驱动可能刚好补了，
      * 那次补充不会有 kick。之后补充的一定会 kick（net_handle_queue） */
-    if (r == NETDEV_RX_FULL && vq_kick_enable(queue(n, VIRTIO_NET_RXQ)))
-        r = rx_put(n, &h, data, len);
+    if (r == NETDEV_RX_FULL && vq_kick_enable(queue(n, 2 * qi)))
+        r = rx_put(n, qi, &h, data, len);
     if (r == NETDEV_RX_DONE && fixed)
         n->stats.rx_csum_fixed++;
 out:
@@ -292,15 +302,15 @@ out:
     return r;
 }
 
-void virtio_net_rx_batch_end(void *opaque)
+void virtio_net_rx_batch_end(void *opaque, unsigned qi)
 {
     struct virtio_net *n = opaque;
 
     pthread_mutex_lock(&n->vd.vm->io_lock);
-    if (n->rx_pushed) {
-        n->rx_pushed = false;
-        vq_flush(queue(n, VIRTIO_NET_RXQ));
-        virtio_queue_notify(&n->vd, VIRTIO_NET_RXQ);
+    if (n->rx_pushed[qi]) {
+        n->rx_pushed[qi] = false;
+        vq_flush(queue(n, 2 * qi));
+        virtio_queue_notify(&n->vd, 2 * qi);
     }
     pthread_mutex_unlock(&n->vd.vm->io_lock);
 }
@@ -333,10 +343,11 @@ static bool tx_header_ok(const struct virtio_net *n, const struct virtio_net_hdr
     return true;
 }
 
-/* 发送一条 chain 并还回去。chain 不符合 spec 时返回 false，队列已 broken */
-static bool tx_one(struct virtio_net *n, struct vq_elem *e)
+/* 从第 pair 对发送一条 chain 并还回去。chain 不符合 spec 时返回 false，队列
+ * 已 broken */
+static bool tx_one(struct virtio_net *n, unsigned pair, struct vq_elem *e)
 {
-    struct vq *q = queue(n, VIRTIO_NET_TXQ);
+    struct vq *q = queue(n, 2 * pair + 1);
     uint64_t out = vq_seg_len(e->seg, e->n_out);
     struct virtio_net_hdr_v1 h;
     int k;
@@ -357,7 +368,7 @@ static bool tx_one(struct virtio_net *n, struct vq_elem *e)
         h.num_buffers = 0;
         n->iov[0] = (struct iovec){ .iov_base = &h, .iov_len = HDR_LEN };
         k = vq_seg_slice(n->iov + 1, e->seg, e->n_out, HDR_LEN, out - HDR_LEN);
-        netdev_send(n->net, n->iov, k + 1);
+        netdev_send(n->net, pair, n->iov, k + 1);
     } else {
         n->stats.tx_dropped++;
     }
@@ -367,18 +378,18 @@ static bool tx_one(struct virtio_net *n, struct vq_elem *e)
 
 /* 处理一批（VIRTIO_NET_TX_BATCH 帧），每批发布一次、判断一次中断。返回 true
  * 表示额度用完、队列里可能还有 */
-static bool tx_run(struct virtio_net *n)
+static bool tx_run(struct virtio_net *n, unsigned pair)
 {
-    struct vq *q = queue(n, VIRTIO_NET_TXQ);
+    struct vq *q = queue(n, 2 * pair + 1);
     struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
     unsigned left = VIRTIO_NET_TX_BATCH;
 
     do {
         vq_kick_disable(q);
-        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, &e))
+        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, pair, &e))
             left--;
         vq_flush(q);
-        virtio_queue_notify(&n->vd, VIRTIO_NET_TXQ);
+        virtio_queue_notify(&n->vd, 2 * pair + 1);
         /* 通知还关着就返回：下一轮由 virtio 层重新写 eventfd 触发 */
         if (vq_broken(q) || !left)
             return !vq_broken(q);
@@ -519,6 +530,28 @@ static uint8_t ctrl_offloads(struct virtio_net *n, uint8_t cmd, struct ctrl_read
     return set_guest_offloads(n, v) == VMM_OK ? VIRTIO_NET_OK : VIRTIO_NET_ERR;
 }
 
+/* VQ_PAIRS_SET（spec 5.1.6.5.6）。TAP 先跟上，再改 pairs：pairs 一变，接收就
+ * 只往前 pairs 对放，TAP 改不了时命令失败、两边都保持原来的对数 */
+static uint8_t ctrl_mq(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
+{
+    uint16_t v;
+
+    if (cmd != VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET)
+        return ctrl_err(n, "MQ command %u needs RSS or hash reporting", cmd);
+    if (r->left != sizeof(v) || !ctrl_read(r, &v, sizeof(v)))
+        return ctrl_err(n, "VQ_PAIRS_SET needs exactly 2 bytes of data");
+    v = le16toh(v);
+    if (v < VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN || v > n->max_pairs)
+        return ctrl_err(n, "VQ_PAIRS_SET %u outside 1..%u", v, n->max_pairs);
+    if (netdev_set_queues(n->net, v) != VMM_OK) {
+        netdev_set_queues(n->net, n->pairs);
+        return VIRTIO_NET_ERR;
+    }
+    vmm_dbg("%s: %u queue pairs", n->vd.name, v);
+    n->pairs = v;
+    return VIRTIO_NET_OK;
+}
+
 static uint8_t ctrl_exec(struct virtio_net *n, uint8_t cls, uint8_t cmd, struct ctrl_reader *r)
 {
     switch (cls) {
@@ -532,15 +565,18 @@ static uint8_t ctrl_exec(struct virtio_net *n, uint8_t cls, uint8_t cmd, struct 
         if (!negotiated(n, VIRTIO_NET_F_CTRL_GUEST_OFFLOADS))
             return ctrl_err(n, "class %u needs VIRTIO_NET_F_CTRL_GUEST_OFFLOADS", cls);
         return ctrl_offloads(n, cmd, r);
+    case VIRTIO_NET_CTRL_MQ:
+        if (!n->mq)
+            return ctrl_err(n, "class %u needs VIRTIO_NET_F_MQ", cls);
+        return ctrl_mq(n, cmd, r);
     default:
         return ctrl_err(n, "unsupported class %u command %u", cls, cmd);
     }
 }
 
 /* 执行一条命令并还回去。没有地方写 ack 时返回 false，队列已 broken */
-static bool ctrl_one(struct virtio_net *n, struct vq_elem *e)
+static bool ctrl_one(struct virtio_net *n, struct vq *q, struct vq_elem *e)
 {
-    struct vq *q = queue(n, VIRTIO_NET_CTRLQ);
     uint64_t out = vq_seg_len(e->seg, e->n_out);
     struct ctrl_reader r;
     uint8_t c[2], ack;
@@ -563,18 +599,18 @@ static bool ctrl_one(struct virtio_net *n, struct vq_elem *e)
     return true;
 }
 
-static bool ctrl_run(struct virtio_net *n)
+static bool ctrl_run(struct virtio_net *n, unsigned qi)
 {
-    struct vq *q = queue(n, VIRTIO_NET_CTRLQ);
+    struct vq *q = queue(n, qi);
     struct vq_elem e = { .seg = n->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
     unsigned left = VIRTIO_NET_TX_BATCH;
 
     do {
         vq_kick_disable(q);
-        while (left && vq_pop(q, &e) == VQ_GOT && ctrl_one(n, &e))
+        while (left && vq_pop(q, &e) == VQ_GOT && ctrl_one(n, q, &e))
             left--;
         vq_flush(q);
-        virtio_queue_notify(&n->vd, VIRTIO_NET_CTRLQ);
+        virtio_queue_notify(&n->vd, qi);
         if (vq_broken(q) || !left)
             return !vq_broken(q);
     } while (vq_kick_enable(q));
@@ -585,22 +621,32 @@ static bool ctrl_run(struct virtio_net *n)
 /* 设备                                                                */
 /* ------------------------------------------------------------------ */
 
+/* 控制队列的位置跟随协商结果（spec 5.1.2）：协商了 MQ 在所有收发对之后，
+ * 没协商在第一对之后 */
+static unsigned ctrl_index(const struct virtio_net *n)
+{
+    return n->mq ? 2 * n->max_pairs : VIRTIO_NET_CTRLQ;
+}
+
 static bool net_handle_queue(struct virtio_dev *vd, unsigned qi)
 {
     struct virtio_net *n = (struct virtio_net *)vd;
+    unsigned ctrl = ctrl_index(n);
 
-    switch (qi) {
-    case VIRTIO_NET_RXQ:
-        /* 驱动补充了接收缓冲。平时不需要它 kick（帧到达时设备自己去取），
-         * 只有环满暂停期间才打开（virtio_net_receive），所以收到一次就关掉 */
-        vq_kick_disable(queue(n, VIRTIO_NET_RXQ));
-        netdev_rx_resume(n->net);
+    if (qi == ctrl)
+        return ctrl_run(n, qi);
+    if (qi > ctrl) {
+        /* 没协商 MQ 时 3..2N 不是任何队列，驱动本不该启用它们 */
+        virtio_guest_warn(vd, "queue %u is not used without VIRTIO_NET_F_MQ", qi);
         return false;
-    case VIRTIO_NET_TXQ:
-        return tx_run(n);
-    default:
-        return ctrl_run(n);
     }
+    if (qi & 1)
+        return tx_run(n, qi / 2);
+    /* 驱动补充了接收缓冲。平时不需要它 kick（帧到达时设备自己去取），只有环满
+     * 暂停期间才打开（virtio_net_receive），所以收到一次就关掉 */
+    vq_kick_disable(queue(n, qi));
+    netdev_rx_resume(n->net, qi / 2);
+    return false;
 }
 
 /* spec 5.1.3.1 的 feature 依赖，只列提供了的 feature */
@@ -612,6 +658,7 @@ static const struct { uint8_t feature, requires; } feature_deps[] = {
     { VIRTIO_NET_F_CTRL_RX,              VIRTIO_NET_F_CTRL_VQ },
     { VIRTIO_NET_F_CTRL_MAC_ADDR,        VIRTIO_NET_F_CTRL_VQ },
     { VIRTIO_NET_F_CTRL_GUEST_OFFLOADS,  VIRTIO_NET_F_CTRL_VQ },
+    { VIRTIO_NET_F_MQ,                   VIRTIO_NET_F_CTRL_VQ },
 };
 
 static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
@@ -630,6 +677,7 @@ static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
     if (set_guest_offloads(n, f & VIRTIO_NET_GUEST_OFFLOADS) != VMM_OK)
         return false;
     n->mrg_rxbuf = f & FEATURE(VIRTIO_NET_F_MRG_RXBUF);
+    n->mq = f & FEATURE(VIRTIO_NET_F_MQ);
     return true;
 }
 
@@ -644,7 +692,12 @@ static void net_reset(struct virtio_dev *vd)
     n->mrg_rxbuf = false;
     memset(&n->filter, 0, sizeof(n->filter));
     n->filter.promisc = true;
-    n->rx_pushed = false;
+    memset(n->rx_pushed, 0, sizeof(n->rx_pushed));
+    /* 复位后只用第一对（spec 5.1.6.5.6.1）。TAP 摘不下时接收照样只往第一对放，
+     * 别的队列来的帧丢弃（virtio_net_receive） */
+    n->mq = false;
+    n->pairs = 1;
+    netdev_set_queues(n->net, 1);
     /* TAP 关不掉时 guest_offloads 照样清零：每一帧都按它检查，guest 不会收到
      * 它没协商的帧 */
     if (n->guest_offloads)
@@ -664,19 +717,23 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
     struct virtio_dev *vd = &n->vd;
 
     n->net = net;
+    n->max_pairs = net->nr_queues;
+    n->pairs = 1;
     memcpy(n->perm_mac, mac, ETH_ALEN);
     memcpy(n->cfg.mac, mac, ETH_ALEN);
     n->cfg.status = htole16(VIRTIO_NET_S_LINK_UP);
+    n->cfg.max_virtqueue_pairs = htole16((uint16_t)n->max_pairs);
     n->filter.promisc = true;
 
     vd->name         = name;
     vd->device_id    = VIRTIO_ID_NET;
     vd->ops          = &net_ops;
-    vd->nr_queues    = VIRTIO_NET_NR_QUEUES;
+    vd->nr_queues    = 2 * n->max_pairs + 1;
     vd->queue_size   = VIRTIO_NET_QUEUE_SIZE;
     vd->config       = &n->cfg;
-    vd->config_len   = VIRTIO_NET_CONFIG_LEN;
-    vd->dev_features = OFFERED;
+    /* 单队列时不提供 MQ，配置空间里也就没有 max_virtqueue_pairs（spec 5.1.4） */
+    vd->config_len   = n->max_pairs > 1 ? VIRTIO_NET_CONFIG_LEN_MQ : VIRTIO_NET_CONFIG_LEN;
+    vd->dev_features = OFFERED | (n->max_pairs > 1 ? FEATURE(VIRTIO_NET_F_MQ) : 0);
 }
 
 /* ------------------------------------------------------------------ */
@@ -747,8 +804,15 @@ static int net_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
                           ctx->vm, ctx->loop);
         return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->vdpa.vd, ctx);
     }
+    if (dev->net->nr_queues > VIRTIO_NET_MAX_PAIRS) {
+        vmm_err("%s: netdev %s has %u queues, at most %u queue pairs fit", d->bind.name,
+                dev->net->id, dev->net->nr_queues, VIRTIO_NET_MAX_PAIRS);
+        return VMM_ERR_INVAL;
+    }
     virtio_net_init(&d->net, d->bind.name, dev->net, d->mac);
     netdev_set_frontend(dev->net, &net_frontend, &d->net);
+    /* 复位状态只用第一对，TAP 打开时就只挂第一个队列 */
+    netdev_set_queues(dev->net, 1);
     vmm_info("virtio-net: mac %02x:%02x:%02x:%02x:%02x:%02x, netdev %s", d->mac[0],
              d->mac[1], d->mac[2], d->mac[3], d->mac[4], d->mac[5], dev->net->id);
     return virtio_bind_attach(&d->bind, &d->net.vd, ctx);

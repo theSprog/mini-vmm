@@ -92,15 +92,17 @@ static uint8_t  g_tx[MAX_FRAMES][16384];
 static uint32_t g_tx_len[MAX_FRAMES];
 static int      g_ntx;
 static int      g_resumes;
-static enum netdev_rx_result (*g_rx_fn)(void *, const uint8_t *, size_t);
+static enum netdev_rx_result (*g_rx_fn)(void *, unsigned, const uint8_t *, size_t);
 static void    *g_rx_opaque;
 
-int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
+int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
 {
     uint32_t off = 0;
     int i;
 
     (void)nd;
+    if (qi != 0)
+        return VMM_ERR_INVAL;
     if (g_ntx == MAX_FRAMES)
         return VMM_ERR_SYS;
     for (i = 0; i < iovcnt; i++) {
@@ -111,7 +113,7 @@ int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
     return VMM_OK;
 }
 
-void netdev_rx_resume(struct netdev *nd) { (void)nd; g_resumes++; }
+void netdev_rx_resume(struct netdev *nd, unsigned qi) { (void)nd; (void)qi; g_resumes++; }
 
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
                          void *opaque)
@@ -724,7 +726,7 @@ static void rx_setup(uint32_t extra_rctl)
 
 static enum netdev_rx_result rx(const uint8_t *f, uint32_t len)
 {
-    return g_rx_fn(g_rx_opaque, f, len);
+    return g_rx_fn(g_rx_opaque, 0, f, len);
 }
 
 static uint32_t frame(uint8_t *f, const uint8_t *dst, uint32_t len)

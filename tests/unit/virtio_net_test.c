@@ -51,7 +51,7 @@ void vmm_log(int level, const char *file, int line, const char *fmt, ...)
 /* 桩和替身                                                            */
 /* ------------------------------------------------------------------ */
 
-#define RAM_SIZE   0x400000u
+#define RAM_SIZE   0x800000u
 #define QSZ        VIRTIO_NET_QUEUE_SIZE
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 
@@ -97,12 +97,14 @@ static void io_drain(void)
         ;
 }
 
-/* 设备的 --device 胶水经 virtio/bind.h 挂到 transport 上，这里不经过 transport */
+/* 设备的 --device 胶水经 virtio/bind.h 挂到 transport 上，这里不经过 transport。
+ * attach 用例只看 attach 在挂载之前的检查，走到这里说明检查放过了，返回一个
+ * 用例不会接受的错误 */
 int  virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
                         const struct vmm_attach_ctx *ctx)
 {
     (void)b; (void)vd; (void)ctx;
-    abort();
+    return VMM_ERR_SYS;
 }
 void virtio_bind_reset(struct virtio_bind *b) { (void)b; abort(); }
 int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
@@ -140,13 +142,20 @@ static unsigned g_tun_flags = ~0u;  /* 最后一次 TUNSETOFFLOAD 的值 */
 static unsigned g_offload_calls;
 static bool     g_offload_fail;
 static unsigned g_resumes;
+static unsigned g_resumed_q;        /* 最后一次 netdev_rx_resume 的队列 */
+static unsigned g_tx_q[TX_KEEP];    /* 每一帧从哪个 TAP 队列发出 */
+static unsigned g_tap_queues;       /* 最后一次 netdev_set_queues 的值 */
+static unsigned g_setq_calls;
+static bool     g_setq_fail;
 
-int netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt)
+int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
 {
     size_t off = 0;
     int i;
 
     (void)nd;
+    if (g_ntx < TX_KEEP)
+        g_tx_q[g_ntx] = qi;
     for (i = 0; i < iovcnt; i++) {
         if (g_ntx < TX_KEEP && off + iov[i].iov_len <= sizeof(g_tx[0]))
             memcpy(g_tx[g_ntx] + off, iov[i].iov_base, iov[i].iov_len);
@@ -168,12 +177,26 @@ int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
     return VMM_OK;
 }
 
-void netdev_rx_resume(struct netdev *nd) { (void)nd; g_resumes++; }
+void netdev_rx_resume(struct netdev *nd, unsigned qi)
+{
+    (void)nd;
+    g_resumes++;
+    g_resumed_q = qi;
+}
+
+int netdev_set_queues(struct netdev *nd, unsigned n)
+{
+    (void)nd;
+    g_setq_calls++;
+    if (g_setq_fail)
+        return VMM_ERR_SYS;
+    g_tap_queues = n;
+    return VMM_OK;
+}
 
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
 {
     (void)nd; (void)fe; (void)opaque;
-    abort();
 }
 
 /* ------------------------------------------------------------------ */
@@ -183,10 +206,10 @@ void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, vo
 #define F(b)        (1ULL << (b))
 #define RXQ         VIRTIO_NET_RXQ
 #define TXQ         VIRTIO_NET_TXQ
-#define CTRLQ       VIRTIO_NET_CTRLQ
+#define CTRLQ       g_ctrlq
 /* 每个队列的三块环各占 4 KiB 之后的一段：描述符表 4 KiB，avail 和 used 各 4 KiB */
 #define RING(qi, p) (0x4000u * (qi) + 0x1000u * (p) + 0x1000u)
-#define BUF         0x20000u
+#define BUF         RING(VIRTIO_MAX_QUEUES, 0)
 #define HDR         12
 
 static const uint8_t MAC[6]   = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x57 };
@@ -207,9 +230,11 @@ static const uint8_t MCAST[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0xfb };
 static struct vmm_vm     g_vm;
 static struct virtio_net g_n;
 static struct netdev     g_nd;
+static unsigned          g_pairs = 1;           /* 下一次 device() 的 netdev 队列数 */
+static unsigned          g_ctrlq = VIRTIO_NET_CTRLQ;    /* 这次协商下控制队列的位置 */
 static uint32_t          g_buf;                 /* 下一个 buffer 的 GPA */
-static unsigned          g_desc[3];             /* 每个队列下一个空闲描述符 */
-static unsigned          g_qsz[3];              /* 每个队列的 Queue Size */
+static unsigned          g_desc[VIRTIO_MAX_QUEUES];     /* 每个队列下一个空闲描述符 */
+static unsigned          g_qsz[VIRTIO_MAX_QUEUES];      /* 每个队列的 Queue Size */
 static bool              g_have_spare;          /* rx_one 留下的 buffer 还在环里 */
 
 static uint16_t *avail(unsigned qi) { return (uint16_t *)(g_ram + RING(qi, 1)); }
@@ -231,6 +256,7 @@ static void device(void)
         close(g_evl[i].fd);
     g_nr_evl = 0;
     memset(&g_n, 0, sizeof(g_n));
+    g_nd.nr_queues = g_pairs;
     virtio_net_init(&g_n, "net", &g_nd, MAC);
     g_n.vd.transport = &t_ops;
     g_n.vd.mem.map = map;
@@ -249,11 +275,13 @@ static void negotiate(uint64_t features)
     virtio_set_status(vd, 0xB);
 }
 
-/* 复位、协商、启用三个队列（接收队列大小 rxq_size），DRIVER_OK */
+/* 复位、协商、启用驱动会用的队列（接收队列大小 rxq_size），DRIVER_OK。协商了
+ * MQ 时是全部 2N+1 个，否则是前三个（Linux virtnet_find_vqs 的做法） */
 static void start_sized(uint64_t features, uint16_t rxq_size)
 {
     struct virtio_dev *vd = &g_n.vd;
-    unsigned i, p;
+    bool mq = features & F(VIRTIO_NET_F_MQ);
+    unsigned i, p, nq = mq ? 2 * g_pairs + 1 : 3;
 
     virtio_set_status(vd, 0);
     io_drain();
@@ -264,13 +292,15 @@ static void start_sized(uint64_t features, uint16_t rxq_size)
     g_buf = BUF;
     g_ntx = 0;
     g_resumes = 0;
-    g_qsz[RXQ] = rxq_size;
     g_have_spare = false;
-    g_qsz[TXQ] = g_qsz[CTRLQ] = QSZ;
+    g_ctrlq = mq ? 2 * g_pairs : VIRTIO_NET_CTRLQ;
+    for (i = 0; i < VIRTIO_MAX_QUEUES; i++)
+        g_qsz[i] = QSZ;
+    g_qsz[RXQ] = rxq_size;
     negotiate(features);
     CHECK_U64(vd->status, 0xB, "features accepted");
     virtio_queue_set_size(vd, RXQ, rxq_size);
-    for (i = 0; i < VIRTIO_NET_NR_QUEUES; i++) {
+    for (i = 0; i < nq; i++) {
         for (p = 0; p < 3; p++)
             virtio_queue_set_addr(vd, i, (enum virtio_ring_part)p, false, RING(i, p));
         virtio_queue_enable(vd, i);
@@ -389,18 +419,24 @@ static size_t frame(const uint8_t *dst, size_t len)
     return len;
 }
 
-/* 后端交来的一帧：网络头 h（NULL 表示全 0）加 g_frame 的前 len 字节 */
-static enum netdev_rx_result rx(const struct virtio_net_hdr_v1 *h, size_t len)
+/* 后端从 TAP 队列 qi 交来的一帧：网络头 h（NULL 表示全 0）加 g_frame 的前
+ * len 字节 */
+static enum netdev_rx_result rx_q(unsigned qi, const struct virtio_net_hdr_v1 *h, size_t len)
 {
     static uint8_t buf[sizeof(g_frame) + HDR];
     struct virtio_net_hdr_v1 zero = { 0 };
 
     memcpy(buf, h ? h : &zero, HDR);
     memcpy(buf + HDR, g_frame, len);
-    return virtio_net_receive(&g_n, buf, HDR + len);
+    return virtio_net_receive(&g_n, qi, buf, HDR + len);
 }
 
-static void rx_end(void) { virtio_net_rx_batch_end(&g_n); }
+static enum netdev_rx_result rx(const struct virtio_net_hdr_v1 *h, size_t len)
+{
+    return rx_q(0, h, len);
+}
+
+static void rx_end(void) { virtio_net_rx_batch_end(&g_n, 0); }
 
 static uint8_t vd_status(void) { return g_n.vd.status; }
 
@@ -1137,6 +1173,163 @@ static void case_ctrl(void)
     CHECK(vd_status() & NEEDS_RESET, "a command without an ack byte breaks the queue");
 }
 
+/* ------------------------------------------------------------------ */
+/* 多队列                                                              */
+/* ------------------------------------------------------------------ */
+
+#define F_MQ   (F_ALL | F(VIRTIO_NET_F_MQ))
+
+static uint8_t pairs_set(uint16_t n)
+{
+    uint16_t v = htole16(n);
+
+    return ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET, &v, sizeof(v));
+}
+
+static struct chain rx_post_q(unsigned pair, const char *spec)
+{
+    struct chain c = chain(2 * pair, spec);
+
+    post(2 * pair, &c);
+    return c;
+}
+
+static void case_mq_config(void)
+{
+    struct virtio_dev *vd = &g_n.vd;
+    const uint8_t *cfg;
+    uint64_t offered;
+
+    T_CASE("multiqueue: N pairs offer MQ and max_virtqueue_pairs, 2N+1 queues, MQ needs CTRL_VQ");
+    g_pairs = 4;
+    g_setq_calls = 0;
+    device();
+    cfg = vd->config;
+    CHECK_U64(vd->nr_queues, 9, "4 pairs and a control queue");
+    CHECK_U64(vd->config_len, 10, "config ends after max_virtqueue_pairs");
+    CHECK_U64(cfg[8] | cfg[9] << 8, 4, "max_virtqueue_pairs");
+    offered = virtio_get_device_features(vd, 0) | (uint64_t)virtio_get_device_features(vd, 1) << 32;
+    CHECK(offered & F(VIRTIO_NET_F_MQ), "MQ offered");
+    CHECK_U64(g_n.pairs, 1, "one pair before the driver asks for more");
+    negotiate(F(VIRTIO_NET_F_MQ));
+    CHECK(!(vd->status & VIRTIO_CONFIG_S_FEATURES_OK), "MQ without CTRL_VQ refused");
+    virtio_set_status(vd, 0);
+    negotiate(F_MQ);
+    CHECK_U64(vd->status, 0xB, "MQ with CTRL_VQ accepted");
+    virtio_set_status(vd, 0);
+    g_pairs = 1;
+}
+
+static void case_mq_ctrl(void)
+{
+    uint8_t one = 1, off = 0;
+    unsigned calls;
+
+    T_CASE("multiqueue: the control queue moves to 2N with MQ, VQ_PAIRS_SET moves the TAP queues");
+    g_pairs = 4;
+    device();
+    start(F_MQ);
+    CHECK_U64(CTRLQ, 8, "control queue index");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1), VIRTIO_NET_OK,
+              "a command on queue 8");
+    CHECK_U64(pairs_set(4), VIRTIO_NET_OK, "4 pairs");
+    CHECK_U64(g_n.pairs, 4, "pairs");
+    CHECK_U64(g_tap_queues, 4, "TAP queues");
+    CHECK_U64(pairs_set(2), VIRTIO_NET_OK, "2 pairs");
+    CHECK_U64(g_tap_queues, 2, "TAP queues follow");
+    CHECK_U64(pairs_set(0), VIRTIO_NET_ERR, "0 pairs");
+    CHECK_U64(pairs_set(5), VIRTIO_NET_ERR, "more than max_virtqueue_pairs");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET, &one, 1), VIRTIO_NET_ERR,
+              "one byte of data");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_RSS_CONFIG, &one, 1), VIRTIO_NET_ERR,
+              "RSS was not offered");
+    CHECK_U64(g_n.pairs, 2, "refused commands change nothing");
+    CHECK_U64(g_tap_queues, 2, "TAP unchanged");
+
+    g_setq_fail = true;
+    calls = g_setq_calls;
+    CHECK_U64(pairs_set(3), VIRTIO_NET_ERR, "the TAP refuses");
+    g_setq_fail = false;
+    CHECK_U64(g_n.pairs, 2, "pairs unchanged");
+    CHECK_U64(g_setq_calls - calls, 2, "the TAP is put back to the old count");
+    CHECK_U64(vd_status(), 0xF, "device still running");
+
+    virtio_set_status(&g_n.vd, 0);
+    CHECK_U64(g_n.pairs, 1, "reset: one pair");
+    CHECK_U64(g_tap_queues, 1, "reset: one TAP queue");
+
+    T_CASE("multiqueue: without MQ the control queue stays at 2 and VQ_PAIRS_SET is refused");
+    start(F_ALL);
+    CHECK_U64(CTRLQ, 2, "control queue index");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_RX, VIRTIO_NET_CTRL_RX_PROMISC, &off, 1), VIRTIO_NET_OK,
+              "a command on queue 2");
+    CHECK_U64(pairs_set(2), VIRTIO_NET_ERR, "VQ_PAIRS_SET needs MQ");
+    CHECK_U64(g_n.pairs, 1, "still one pair");
+    g_pairs = 1;
+}
+
+static void case_mq_datapath(void)
+{
+    struct chain c[4];
+    unsigned k, notified;
+
+    T_CASE("multiqueue: TX queue k leaves on TAP queue k, TAP queue k fills RX queue k");
+    g_pairs = 4;
+    device();
+    start(F_MQ);
+    for (k = 0; k < 4; k++)
+        c[k] = rx_post_q(k, "i1600");
+    frame(MAC, 60);
+    CHECK_U64(rx_q(1, NULL, 60), NETDEV_RX_DROPPED, "after reset only the first pair receives");
+    CHECK_U64(pairs_set(4), VIRTIO_NET_OK, "4 pairs");
+    for (k = 0; k < 4; k++) {
+        struct virtio_net_hdr_v1 h = { 0 };
+        struct chain t = chain(2 * k + 1, "o12 o60");
+
+        frame(BCAST, 60);
+        put(&t, 0, &h, HDR);
+        put(&t, HDR, g_frame, 60);
+        post(2 * k + 1, &t);
+        kick(2 * k + 1);
+        CHECK_U64(g_tx_q[k], k, "frame from TX queue %u", 2 * k + 1);
+        CHECK_U64(used(2 * k + 1)[1], 1, "TX queue %u returned the buffer", 2 * k + 1);
+    }
+    memset(g_notify, 0, sizeof(g_notify));
+    frame(MAC, 60);
+    CHECK_U64(rx_q(2, NULL, 60), NETDEV_RX_DONE, "a frame from TAP queue 2");
+    virtio_net_rx_batch_end(&g_n, 2);
+    for (k = 0, notified = 0; k < 4; k++)
+        notified |= (used(2 * k)[1] ? 1u : 0u) << k | (g_notify[2 * k] ? 0x10u : 0u) << k;
+    CHECK_U64(notified, 0x44, "only RX queue 4 used and notified");
+    CHECK_U64(used_id(4, 0), c[2].head, "the buffer of RX queue 4");
+
+    T_CASE("multiqueue: after VQ_PAIRS_SET frames for unused pairs are dropped, TX still drains");
+    CHECK_U64(pairs_set(2), VIRTIO_NET_OK, "2 pairs");
+    CHECK_U64(rx_q(3, NULL, 60), NETDEV_RX_DROPPED, "TAP queue 3 is beyond the pairs in use");
+    CHECK_U64(used(6)[1], 0, "RX queue 6 untouched");
+    CHECK_U64(rx_q(1, NULL, 60), NETDEV_RX_DONE, "TAP queue 1 still receives");
+    virtio_net_rx_batch_end(&g_n, 1);
+    CHECK_U64(used(2)[1], 1, "RX queue 2 used");
+    {
+        struct virtio_net_hdr_v1 h = { 0 };
+        struct chain t = chain(7, "o12 o60");
+        unsigned before = g_ntx;
+
+        put(&t, 0, &h, HDR);
+        put(&t, HDR, g_frame, 60);
+        post(7, &t);
+        kick(7);
+        CHECK_U64(g_ntx - before, 1, "a frame queued on TX queue 7 is still sent");
+        CHECK_U64(g_tx_q[g_ntx - 1], 3, "from TAP queue 3");
+    }
+
+    T_CASE("multiqueue: a refill kick on RX queue 2k resumes TAP queue k");
+    g_resumed_q = ~0u;
+    kick(2);
+    CHECK_U64(g_resumed_q, 1, "RX queue 2 resumes TAP queue 1");
+    g_pairs = 1;
+}
+
 static void case_device_opts(void)
 {
     static const char *const bad[] = { "mac=52:54:00:12:34:56", "netdev=n0,mac=01:00:5e:00:00:01",
@@ -1154,6 +1347,18 @@ static void case_device_opts(void)
     CHECK_U64(opts_parse(&o, "--device", "netdev=n0", NULL), VMM_OK, "parse");
     CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "defaults");
     opts_free(&o);
+
+    T_CASE("--device virtio-net-pci: a netdev with more queues than pairs fit is refused");
+    {
+        static struct netdev big;
+        struct vmm_device d = { .dev = dev, .net = &big };
+        struct vmm_attach_ctx ctx = { .vm = &g_vm };
+
+        strcpy(big.id, "n0");
+        big.nr_queues = VIRTIO_NET_MAX_PAIRS + 1;
+        CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "attach");
+        CHECK(strstr(g_last_log, "at most"), "log: %s", g_last_log);
+    }
     free(dev);
 }
 
@@ -1181,6 +1386,9 @@ int main(int argc, char **argv)
     case_filter();
     case_mac_addr();
     case_ctrl();
+    case_mq_config();
+    case_mq_ctrl();
+    case_mq_datapath();
     case_device_opts();
     return T_SUMMARY();
 }

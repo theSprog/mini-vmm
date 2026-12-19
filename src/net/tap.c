@@ -8,7 +8,12 @@
  *               建好的接口，属主可以不带特权打开（tun_not_capable）
  *   EBUSY       单队列 TAP 已经被另一个 fd 接着（tun_attach）
  *   EINVAL      同名接口存在但不是 TAP（例如 lo、或者 TUN 模式），
- *               或者多队列属性不一致
+ *               或者多队列属性和接口不一致：IFF_MULTI_QUEUE 必须和接口
+ *               建立时一样，预先建好的接口要用 "ip tuntap add ... multi_queue"
+ *
+ * 多队列接口的每个队列是一个 fd，各自做一次 TUNSETIFF。网络头长度和
+ * offload 记在接口上而不是队列上（tun->vnet_hdr_sz、tun->set_features），
+ * 每个 fd 都设一遍结果一样，只是省得区分第一个。
  */
 #include <errno.h>
 #include <fcntl.h>
@@ -60,9 +65,27 @@ static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
     return VMM_OK;
 }
 
-int tap_open(const char *id, const char *ifname, bool vnet_hdr, int *fd_out)
+static void report_setiff(const char *id, const char *ifname, bool multi, int e)
 {
-    struct ifreq ifr;
+    if (e == EPERM)
+        vmm_err("netdev %s: TAP %s: %s; create it beforehand with "
+                "'ip tuntap add dev %s mode tap%s user $(id -un)'",
+                id, ifname, strerror(e), ifname, multi ? " multi_queue" : "");
+    else if (e == EBUSY)
+        vmm_err("netdev %s: TAP %s: %s; another process already has it open",
+                id, ifname, strerror(e));
+    else if (e == EINVAL)
+        vmm_err("netdev %s: TAP %s: %s; an interface with this name exists "
+                "but is not a %s TAP, or the name is invalid",
+                id, ifname, strerror(e), multi ? "multi-queue" : "single-queue");
+    else
+        vmm_err("netdev %s: TAP %s: TUNSETIFF failed: %s", id, ifname, strerror(e));
+}
+
+/* 打开一个队列。ifr 是 TUNSETIFF 的参数，内核会把实际的接口名写回 */
+static int tap_open_one(const char *id, struct ifreq *ifr, bool multi, int *fd_out)
+{
+    struct ifreq req = *ifr;
     int fd;
 
     fd = open("/dev/net/tun", O_RDWR | O_NONBLOCK | O_CLOEXEC);
@@ -71,39 +94,59 @@ int tap_open(const char *id, const char *ifname, bool vnet_hdr, int *fd_out)
                 id, strerror(errno));
         return VMM_ERR_SYS;
     }
+    if (ioctl(fd, TUNSETIFF, &req) < 0) {
+        report_setiff(id, ifr->ifr_name, multi, errno);
+        close(fd);
+        return VMM_ERR_SYS;
+    }
+    if (tap_setup(id, req.ifr_name, fd, (ifr->ifr_flags & IFF_VNET_HDR) != 0) != VMM_OK) {
+        close(fd);
+        return VMM_ERR_SYS;
+    }
+    memcpy(ifr->ifr_name, req.ifr_name, IFNAMSIZ);
+    *fd_out = fd;
+    return VMM_OK;
+}
+
+int tap_open(const char *id, const char *ifname, bool vnet_hdr, unsigned nr_queues,
+             int *fds)
+{
+    bool multi = nr_queues > 1;
+    struct ifreq ifr;
+    unsigned i;
 
     memset(&ifr, 0, sizeof(ifr));
-    ifr.ifr_flags = IFF_TAP | IFF_NO_PI | (vnet_hdr ? IFF_VNET_HDR : 0);
+    ifr.ifr_flags = IFF_TAP | IFF_NO_PI | (vnet_hdr ? IFF_VNET_HDR : 0) |
+                    (multi ? IFF_MULTI_QUEUE : 0);
     /* 长度在解析阶段已经限制在 IFNAMSIZ - 1 以内 */
     memcpy(ifr.ifr_name, ifname, strlen(ifname) + 1);
-    if (ioctl(fd, TUNSETIFF, &ifr) < 0) {
-        int e = errno;
-
-        if (e == EPERM)
-            vmm_err("netdev %s: TAP %s: %s; create it beforehand with "
-                    "'ip tuntap add dev %s mode tap user $(id -un)'",
-                    id, ifname, strerror(e), ifname);
-        else if (e == EBUSY)
-            vmm_err("netdev %s: TAP %s: %s; another process already has it open",
-                    id, ifname, strerror(e));
-        else if (e == EINVAL)
-            vmm_err("netdev %s: TAP %s: %s; an interface with this name exists "
-                    "but is not a single-queue TAP, or the name is invalid",
-                    id, ifname, strerror(e));
-        else
-            vmm_err("netdev %s: TAP %s: TUNSETIFF failed: %s",
-                    id, ifname, strerror(e));
-        close(fd);
-        return VMM_ERR_SYS;
+    for (i = 0; i < nr_queues; i++) {
+        if (tap_open_one(id, &ifr, multi, &fds[i]) != VMM_OK) {
+            while (i--)
+                close(fds[i]);
+            return VMM_ERR_SYS;
+        }
     }
-
-    if (tap_setup(id, ifr.ifr_name, fd, vnet_hdr) != VMM_OK) {
-        close(fd);
-        return VMM_ERR_SYS;
-    }
-    vmm_info("netdev %s: TAP %s attached%s", id, ifr.ifr_name,
-             vnet_hdr ? " with virtio net headers" : "");
+    if (multi)
+        vmm_info("netdev %s: TAP %s attached with %u queues%s", id, ifr.ifr_name,
+                 nr_queues, vnet_hdr ? " and virtio net headers" : "");
+    else
+        vmm_info("netdev %s: TAP %s attached%s", id, ifr.ifr_name,
+                 vnet_hdr ? " with virtio net headers" : "");
     warn_if_down(id, ifr.ifr_name);
-    *fd_out = fd;
+    return VMM_OK;
+}
+
+int tap_set_queue(const char *id, const char *ifname, int fd, bool attach)
+{
+    struct ifreq ifr;
+
+    memset(&ifr, 0, sizeof(ifr));
+    ifr.ifr_flags = attach ? IFF_ATTACH_QUEUE : IFF_DETACH_QUEUE;
+    if (ioctl(fd, TUNSETQUEUE, &ifr) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETQUEUE %s: %s", id, ifname,
+                attach ? "attach" : "detach", strerror(errno));
+        return VMM_ERR_SYS;
+    }
     return VMM_OK;
 }

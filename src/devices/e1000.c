@@ -386,7 +386,7 @@ static void tx_emit(struct e1000 *s, uint8_t *pkt, uint32_t len)
     /* PSP：短帧补到 64 字节（含 FCS），即不含 FCS 的 60 字节 */
     if ((*reg(s, E1000_TCTL) & E1000_TCTL_PSP) && total < ETH_ZLEN)
         iov[n++] = (struct iovec){ (void *)zeros, ETH_ZLEN - total };
-    netdev_send(s->net, iov, n);
+    netdev_send(s->net, 0, iov, n);
 }
 
 /* 非 TSO 包的校验和插入：legacy 描述符的 IC，或者扩展描述符的 POPTS
@@ -790,8 +790,9 @@ static bool rx_ring_put(struct e1000 *s, uint32_t len, uint8_t status, uint16_t 
     return true;
 }
 
-/* I/O 线程上的后端回调 */
-static enum netdev_rx_result e1000_receive(void *opaque, const uint8_t *frame, size_t len)
+/* I/O 线程上的后端回调。只有一个队列（attach 时检查过），qi 总是 0 */
+static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
+                                           const uint8_t *frame, size_t len)
 {
     struct e1000 *s = opaque;
     uint32_t rctl, vet, max, total;
@@ -800,6 +801,7 @@ static enum netdev_rx_result e1000_receive(void *opaque, const uint8_t *frame, s
     enum netdev_rx_result res = NETDEV_RX_DROPPED;
     bool tagged;
 
+    (void)qi;
     pthread_mutex_lock(&s->vm->io_lock);
     rctl = *reg(s, E1000_RCTL);
     if (!(rctl & E1000_RCTL_EN) || len < ETH_HLEN || !rx_filter(s, frame))
@@ -1011,12 +1013,12 @@ void e1000_reg_write(struct e1000 *s, uint32_t off, uint32_t val)
         *reg(s, E1000_RCTL) = val;
         /* 驱动可能先填好缓冲再打开 EN，这时后端也许正停着等缓冲 */
         if (s->net)
-            netdev_rx_resume(s->net);
+            netdev_rx_resume(s->net, 0);
         return;
     case E1000_RDT:
         *reg(s, E1000_RDT) = val & 0xFFFF;
         if (s->net)
-            netdev_rx_resume(s->net);
+            netdev_rx_resume(s->net, 0);
         return;
     case E1000_TCTL:
         *reg(s, E1000_TCTL) = val;
@@ -1139,6 +1141,12 @@ static int e1000_attach(const struct vmm_device *d, const struct vmm_attach_ctx 
     struct e1000 *s = d->dev;
     struct pci_device *p = &s->pci;
 
+    /* 82540EM 只有一对收发描述符环 */
+    if (d->net->nr_queues > 1) {
+        vmm_err("e1000: netdev %s has %u queues, the 82540EM has one",
+                d->net->id, d->net->nr_queues);
+        return VMM_ERR_INVAL;
+    }
     s->vm  = ctx->vm;
     s->net = d->net;
     p->name             = "e1000";

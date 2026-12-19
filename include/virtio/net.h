@@ -1,7 +1,22 @@
 /* include/virtio/net.h — virtio 网卡（--device virtio-net-pci|virtio-net-mmio,netdev=ID[,mac=MAC]）
  *
- * 三个队列：0 接收、1 发送、2 控制。只有一对收发队列：所有队列都在同一个 I/O
- * 线程上依次处理，多队列在这里带不来并行。
+ * 队列按收发对组织（spec 5.1.2）：第 k 对是 2k 接收、2k+1 发送，控制队列在所有
+ * 收发对之后。netdev 有 N 个队列（queues=N）时设备有 N 对，N > 1 才提供
+ * VIRTIO_NET_F_MQ 和配置空间的 max_virtqueue_pairs，所以 N=1 时 guest 看到的
+ * 设备和单队列网卡完全一样。没协商 MQ 时只有第一对可用，控制队列在 2；协商了
+ * 在 2N。transport 报的队列数总是 2N+1，没协商时 3..2N 不被使用。
+ *
+ * 用几对（virtqueue_pairs）由驱动的 VQ_PAIRS_SET 决定，复位后是 1。第 k 对和
+ * TAP 的第 k 个队列一一对应：发送队列 k 的帧写进 TAP 队列 k，TAP 队列 k 读出的
+ * 帧放进接收队列 k。TAP 队列跟着 virtqueue_pairs 挂上或摘下，host 内核只往挂着
+ * 的队列分流；同一条流的回包进同号队列是内核的流表做到的（net/netdev.h）。
+ * 摘下之前已经读出来的帧、以及复位后到 TAP 跟上之前的帧，落在 virtqueue_pairs
+ * 之外的队列上时丢弃：spec 规定设备从放回 VQ_PAIRS_SET 那一刻起不能再往那些
+ * 接收队列放包。发送队列不受 virtqueue_pairs 限制：驱动在命令之前放进去的帧
+ * 仍要发出去，之后驱动不再往那里放。
+ *
+ * 所有队列都在同一个 I/O 线程上依次处理，多队列在这里带不来并行，guest 侧的
+ * 多队列语义（每对各自的中断、按流分队列）照样成立。
  *
  * 后端是 net/netdev.h 的 TAP，带 virtio 网络头打开。校验和与 TSO 的元数据在
  * guest 和 host 内核之间原样传递，设备不做分段：
@@ -41,10 +56,13 @@
 #include "net/netdev.h"
 #include "virtio/virtio.h"
 
+/* 第一对收发队列；没协商 MQ 时控制队列紧跟其后 */
 #define VIRTIO_NET_RXQ          0
 #define VIRTIO_NET_TXQ          1
 #define VIRTIO_NET_CTRLQ        2
-#define VIRTIO_NET_NR_QUEUES    3
+
+/* 收发对加一个控制队列要放进 transport 的队列表 */
+#define VIRTIO_NET_MAX_PAIRS    ((VIRTIO_MAX_QUEUES - 1) / 2)
 
 #define VIRTIO_NET_QUEUE_SIZE   256
 
@@ -55,9 +73,11 @@
 /* 单播、组播各自的 MAC 表容量，和 QEMU 的 MAC_TABLE_ENTRIES 一样 */
 #define VIRTIO_NET_MAC_TABLE    64
 
-/* 配置空间只到 status：max_virtqueue_pairs 之后的字段依赖没有提供的 feature。
- * 不用 sizeof(struct virtio_net_config)，它随编译机的头文件版本增长 */
-#define VIRTIO_NET_CONFIG_LEN   (offsetof(struct virtio_net_config, max_virtqueue_pairs))
+/* 配置空间只到 status，提供 MQ 时再加 max_virtqueue_pairs；之后的字段依赖没有
+ * 提供的 feature。不用 sizeof(struct virtio_net_config)，它随编译机的头文件
+ * 版本增长 */
+#define VIRTIO_NET_CONFIG_LEN    (offsetof(struct virtio_net_config, max_virtqueue_pairs))
+#define VIRTIO_NET_CONFIG_LEN_MQ (offsetof(struct virtio_net_config, mtu))
 
 #define VIRTIO_NET_DEFAULT_MAC  "52:54:00:12:34:57"
 
@@ -86,12 +106,17 @@ struct virtio_net {
     struct virtio_net_config cfg;
     uint8_t                  perm_mac[6];   /* mac= 的值，复位时恢复 */
 
+    unsigned                 max_pairs;     /* netdev 的队列数 */
+
     /* 协商结果和控制队列设置的状态，复位清零 */
     bool                     mrg_rxbuf;
+    bool                     mq;                /* 协商了 MQ */
+    unsigned                 pairs;             /* virtqueue_pairs，复位后 1 */
     uint64_t                 guest_offloads;    /* VIRTIO_NET_GUEST_OFFLOADS 的子集 */
     struct virtio_net_filter filter;
 
-    bool                     rx_pushed;     /* 有 push 了还没发布的接收 buffer */
+    /* 第 k 对的接收队列有 push 了还没发布的 buffer */
+    bool                     rx_pushed[VIRTIO_NET_MAX_PAIRS];
     struct virtio_net_stats  stats;
 
     /* 收发都在 I/O 线程上持 io_lock 进行，共用一份。容量是 Queue Size，合法的
@@ -107,13 +132,16 @@ struct virtio_net {
     uint8_t                  fixbuf[NETDEV_RX_BUF - NETDEV_VNET_HDR_LEN];
 };
 
-/* 填好 n->vd，之后交给某个 transport 挂载。n 已清零 */
+/* 填好 n->vd，之后交给某个 transport 挂载。n 已清零，收发对数取 net 的队列数，
+ * 调用方保证不超过 VIRTIO_NET_MAX_PAIRS */
 void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
                      const uint8_t mac[6]);
 
-/* netdev 的前端回调，I/O 线程上调用，自己拿 io_lock。放在这里给单元测试直接调 */
-enum netdev_rx_result virtio_net_receive(void *opaque, const uint8_t *frame, size_t len);
-void virtio_net_rx_batch_end(void *opaque);
+/* netdev 的前端回调，I/O 线程上调用，自己拿 io_lock。qi 是 TAP 队列号，也就是
+ * 收发对的编号。放在这里给单元测试直接调 */
+enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
+                                         const uint8_t *frame, size_t len);
+void virtio_net_rx_batch_end(void *opaque, unsigned qi);
 
 extern const struct vmm_device_type virtio_net_pci_device_type;
 extern const struct vmm_device_type virtio_net_mmio_device_type;

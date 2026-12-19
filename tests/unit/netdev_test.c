@@ -12,6 +12,13 @@
  *     比对的是内核真正看到的帧，而不是被测代码自己的说法。
  *   - RX 流控：include/net/netdev.h。前端返回 NETDEV_RX_FULL 后后端停止
  *     读 fd、帧不丢、顺序不变，netdev_rx_resume 之后按原顺序交付。
+ *   - 多队列 TAP 的分流：drivers/net/tun.c。接口发出的帧由
+ *     tun_automq_select_queue 选队列：流表里有这条流（按对称哈希，
+ *     tun_flow_update 在某个 fd 写入时记下那个 fd 的队列）就进那个队列，
+ *     否则按哈希散到挂着的队列；摘下的队列（TUNSETQUEUE）不再收到帧。
+ *     “散到各队列”用 64 条不同端口的流判定，全部落在同一个队列的概率是
+ *     2^-63；“回包进同号队列”用 8 条流、交替从两个队列发出判定，碰巧全对
+ *     的概率是 2^-8，而且每次运行端口相同，结果是确定的。
  *
  * TAP 用例需要建接口，所以进程先 unshare 出自己的 user + net namespace，
  * 在里面有 CAP_NET_ADMIN，不需要 root，也不碰 host 的网络。内核禁止
@@ -136,7 +143,8 @@ static void case_parse(void)
     if (nd) {
         CHECK(!strcmp(nd->id, "n0"), "id %s", nd->id);
         CHECK(!strcmp(nd->ifname, "tap0"), "ifname %s", nd->ifname);
-        CHECK(nd->fd == -1 && nd->wake_fd == -1, "fds open at parse time");
+        CHECK(nd->q[0].fd == -1 && nd->q[0].wake_fd == -1, "fds open at parse time");
+        CHECK_U64(nd->nr_queues, 1, "one queue by default");
         free(nd);
     }
     nd = NULL;
@@ -161,6 +169,24 @@ static void case_parse(void)
                       "invalid id");
     expect_parse_fail("tap,id=n0,ifname=", "ifname must be");
     expect_parse_fail("tap,id=n0,ifname=abcdefghijklmnop", "ifname must be");
+
+    T_CASE("--netdev queues= takes 1..NETDEV_MAX_QUEUES, each queue starts closed");
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0,queues=16", &nd), VMM_OK, "queues=16");
+    if (nd) {
+        unsigned i, open_fds = 0;
+
+        CHECK_U64(nd->nr_queues, 16, "nr_queues");
+        CHECK_U64(nd->nr_attached, 16, "all queues attached unless the frontend says otherwise");
+        for (i = 0; i < nd->nr_queues; i++)
+            open_fds += nd->q[i].fd != -1 || nd->q[i].wake_fd != -1 ||
+                        nd->q[i].nd != nd || nd->q[i].index != i;
+        CHECK_U64(open_fds, 0, "queues not set up as closed and numbered");
+        free(nd);
+    }
+    expect_parse_fail("tap,id=n0,ifname=t0,queues=0", "queues");
+    expect_parse_fail("tap,id=n0,ifname=t0,queues=17", "queues");
+    expect_parse_fail("tap,id=n0,ifname=t0,queues=two", "queues");
 }
 
 /* ------------------------------------------------------------------ */
@@ -394,11 +420,13 @@ struct fake_nic {
     sem_t refused;              /* 每回一次 FULL post 一次 */
 };
 
-static enum netdev_rx_result fake_receive(void *opaque, const uint8_t *f, size_t len)
+static enum netdev_rx_result fake_receive(void *opaque, unsigned qi, const uint8_t *f,
+                                          size_t len)
 {
     struct fake_nic *nic = opaque;
     enum netdev_rx_result r = NETDEV_RX_DONE;
 
+    (void)qi;
     pthread_mutex_lock(&nic->lock);
     if (nic->full) {
         nic->full_calls++;
@@ -450,7 +478,7 @@ static void case_tap(void)
     make_frame(f, "TX-one");
     iov[0].iov_base = f;      iov[0].iov_len = 14;
     iov[1].iov_base = f + 14; iov[1].iov_len = sizeof(f) - 14;
-    CHECK_U64(netdev_send(nd, iov, 2), VMM_OK, "netdev_send");
+    CHECK_U64(netdev_send(nd, 0, iov, 2), VMM_OK, "netdev_send");
     n = recv(peer, got, sizeof(got), 0);
     CHECK(n >= 0, "no test frame on the interface within %d s: %s",
           WAIT_SEC, strerror(errno));
@@ -482,8 +510,8 @@ static void case_tap(void)
     CHECK_U64(nic.full_calls, 2, "calls while full");
     nic.full = false;
     pthread_mutex_unlock(&nic.lock);
-    CHECK(__atomic_load_n(&nd->rx_blocked, __ATOMIC_SEQ_CST), "rx_blocked not set");
-    netdev_rx_resume(nd);       /* 主线程调用：任意线程都可以 */
+    CHECK(__atomic_load_n(&nd->q[0].rx_blocked, __ATOMIC_SEQ_CST), "rx_blocked not set");
+    netdev_rx_resume(nd, 0);    /* 主线程调用：任意线程都可以 */
     for (i = 0; i < 3; i++)
         wait_for(&nic.got, "RX-A, RX-B, RX-C after netdev_rx_resume");
     CHECK(!strcmp(nic.tags[1], "RX-A") && !strcmp(nic.tags[2], "RX-B") &&
@@ -500,7 +528,7 @@ static void case_tap(void)
     log_clear();
     CHECK_U64(netdev_open(busy, &loop), (uint64_t)VMM_ERR_SYS, "second open");
     CHECK(log_has("another process already has it open"), "%s", g_log);
-    CHECK(busy->fd == -1 && busy->wake_fd == -1, "fds left open after failure");
+    CHECK(busy->q[0].fd == -1 && busy->q[0].wake_fd == -1, "fds left open after failure");
 
     T_CASE("an existing non-TAP interface reports EINVAL");
     lo = mk_netdev("tap,id=n2,ifname=lo");
@@ -517,8 +545,8 @@ static void case_tap(void)
     T_CASE("sending while the interface is down fails with EIO, warned once");
     set_up(TAP_NAME, false);
     log_clear();
-    CHECK_U64(netdev_send(nd, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
-    CHECK_U64(netdev_send(nd, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
+    CHECK_U64(netdev_send(nd, 0, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
+    CHECK_U64(netdev_send(nd, 0, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
     CHECK_U64(nd->stats.tx_errors, 2, "tx_errors");
     CHECK(log_has("Input/output error"), "%s", g_log);
     CHECK_U64(log_count("write to TAP"), 1, "failure warnings: %s", g_log);
@@ -529,6 +557,186 @@ static void case_tap(void)
     free(nd); free(busy); free(lo);
     sem_destroy(&nic.got);
     sem_destroy(&nic.refused);
+}
+
+/* ------------------------------------------------------------------ */
+/* 多队列 TAP                                                          */
+/* ------------------------------------------------------------------ */
+
+#define TAP_MQ_NAME     "mvt1"
+#define MQ_FLOWS        64
+
+/* 假前端：按 UDP 源端口记下每一帧从哪个队列来 */
+struct mq_nic {
+    pthread_mutex_t lock;
+    int   queue_of[MQ_FLOWS];   /* 端口 1000+i 的帧来自哪个队列，-1 表示没到 */
+    int   n;
+    sem_t got;
+};
+
+static enum netdev_rx_result mq_receive(void *opaque, unsigned qi, const uint8_t *f, size_t len)
+{
+    struct mq_nic *nic = opaque;
+    unsigned port;
+
+    /* 以太网头 14 + IPv4 头 20 + UDP 头 8；只认测试自己的帧（目的端口 9） */
+    if (len < 42 || f[12] != 0x08 || f[13] != 0x00 || f[23] != 17 || f[36] != 0 || f[37] != 9)
+        return NETDEV_RX_DONE;
+    port = (unsigned)f[34] << 8 | f[35];
+    pthread_mutex_lock(&nic->lock);
+    if (port >= 1000 && port < 1000 + MQ_FLOWS && nic->queue_of[port - 1000] < 0) {
+        nic->queue_of[port - 1000] = (int)qi;
+        nic->n++;
+        sem_post(&nic->got);
+    }
+    pthread_mutex_unlock(&nic->lock);
+    return NETDEV_RX_DONE;
+}
+
+static const struct netdev_frontend mq_fe = { .receive = mq_receive };
+
+/* 10.0.0.<sip>:sport -> 10.0.0.<dip>:dport 的 UDP 帧，IP 头校验和填好 */
+static size_t make_udp(uint8_t *f, uint8_t sip, unsigned sport, uint8_t dip, unsigned dport)
+{
+    static const uint8_t eth[14] = { 0x02, 0, 0, 0, 0, 0x02, 0x02, 0, 0, 0, 0, 0x01, 0x08, 0x00 };
+    uint32_t sum = 0;
+    int i;
+
+    memset(f, 0, 60);
+    memcpy(f, eth, 14);
+    f[14] = 0x45;
+    f[17] = 28;                         /* IP 总长：20 + 8 */
+    f[22] = 64;
+    f[23] = 17;
+    f[26] = 10; f[29] = sip;
+    f[30] = 10; f[33] = dip;
+    for (i = 14; i < 34; i += 2)
+        sum += (uint32_t)f[i] << 8 | f[i + 1];
+    while (sum >> 16)
+        sum = (sum & 0xFFFF) + (sum >> 16);
+    f[24] = (uint8_t)(~sum >> 8);
+    f[25] = (uint8_t)~sum;
+    f[34] = (uint8_t)(sport >> 8); f[35] = (uint8_t)sport;
+    f[36] = (uint8_t)(dport >> 8); f[37] = (uint8_t)dport;
+    f[39] = 8;                          /* UDP 长度 */
+    return 60;
+}
+
+/* 接口发出的帧（进 TAP）：来自 10.0.0.2:1000+i 的流 */
+static void mq_inject(int s, int ifindex, unsigned i)
+{
+    struct sockaddr_ll sll;
+    uint8_t f[60];
+    size_t n = make_udp(f, 2, 1000 + i, 1, 9);
+
+    memset(&sll, 0, sizeof(sll));
+    sll.sll_family = AF_PACKET;
+    sll.sll_ifindex = ifindex;
+    sll.sll_halen = 6;
+    memcpy(sll.sll_addr, f, 6);
+    if (sendto(s, f, n, 0, (struct sockaddr *)&sll, sizeof(sll)) != (ssize_t)n) {
+        printf("sendto: %s\n", strerror(errno));
+        exit(2);
+    }
+}
+
+/* 把 first..first+count-1 这些流各注入一帧，等它们全部到达前端 */
+static void mq_round(struct mq_nic *nic, int s, int ifindex, unsigned first, unsigned count)
+{
+    unsigned i;
+
+    pthread_mutex_lock(&nic->lock);
+    for (i = 0; i < MQ_FLOWS; i++)
+        nic->queue_of[i] = -1;
+    nic->n = 0;
+    pthread_mutex_unlock(&nic->lock);
+    for (i = first; i < first + count; i++)
+        mq_inject(s, ifindex, i);
+    for (i = 0; i < count; i++)
+        wait_for(&nic->got, "injected UDP flows at the frontend");
+}
+
+static void case_tap_mq(void)
+{
+    struct mq_nic nic;
+    struct event_loop loop;
+    struct netdev *nd;
+    unsigned i, on[2] = { 0, 0 }, right = 0;
+    int peer, ifindex;
+
+    memset(&nic, 0, sizeof(nic));
+    pthread_mutex_init(&nic.lock, NULL);
+    sem_init(&nic.got, 0, 0);
+
+    T_CASE("queues=2: the TAP opens multi-queue with only the first queue attached");
+    nd = mk_netdev("tap,id=m0,ifname=" TAP_MQ_NAME ",queues=2");
+    netdev_set_frontend(nd, &mq_fe, &nic);
+    CHECK_U64(netdev_set_queues(nd, 1), VMM_OK, "before open: only recorded");
+    CHECK(nd->q[0].fd == -1, "set_queues opened something");
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    log_clear();
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    CHECK(log_has("attached with 2 queues"), "%s", g_log);
+    CHECK_U64(nd->nr_attached, 1, "attached after open");
+    write_file("/proc/sys/net/ipv6/conf/" TAP_MQ_NAME "/disable_ipv6", "1");
+    set_up(TAP_MQ_NAME, true);
+    peer = open_peer(TAP_MQ_NAME, &ifindex);
+    CHECK_U64(evl_start(&loop), VMM_OK, "evl_start");
+    mq_round(&nic, peer, ifindex, 0, MQ_FLOWS);
+    for (i = 0; i < MQ_FLOWS; i++)
+        on[nic.queue_of[i] == 1]++;
+    CHECK_U64(on[1], 0, "frames on the detached queue (queue 0 got %u)", on[0]);
+
+    T_CASE("netdev_set_queues: attached queues share unknown flows");
+    CHECK_U64(netdev_set_queues(nd, 0), (uint64_t)VMM_ERR_INVAL, "0 queues");
+    CHECK_U64(netdev_set_queues(nd, 3), (uint64_t)VMM_ERR_INVAL, "more than the TAP has");
+    CHECK_U64(netdev_set_queues(nd, 2), VMM_OK, "attach queue 1");
+    CHECK_U64(nd->nr_attached, 2, "attached");
+    mq_round(&nic, peer, ifindex, 0, MQ_FLOWS);
+    on[0] = on[1] = 0;
+    for (i = 0; i < MQ_FLOWS; i++)
+        on[nic.queue_of[i] == 1]++;
+    CHECK(on[0] && on[1], "%d flows: queue 0 got %u, queue 1 got %u", MQ_FLOWS, on[0], on[1]);
+
+    T_CASE("a flow sent on queue k gets its replies on queue k");
+    for (i = 0; i < 8; i++) {
+        uint8_t f[60];
+        struct iovec iov = { .iov_base = f, .iov_len = make_udp(f, 1, 9, 2, 1000 + i) };
+
+        CHECK_U64(netdev_send(nd, i % 2, &iov, 1), VMM_OK, "send flow %u on queue %u", i, i % 2);
+    }
+    mq_round(&nic, peer, ifindex, 0, 8);
+    for (i = 0; i < 8; i++)
+        right += nic.queue_of[i] == (int)(i % 2);
+    CHECK_U64(right, 8, "replies on the queue their flow was sent from");
+    CHECK_U64(nd->q[1].tx_frames, 4, "tx frames counted on queue 1");
+
+    T_CASE("netdev_set_queues: a detached queue stops receiving");
+    CHECK_U64(netdev_set_queues(nd, 1), VMM_OK, "detach queue 1");
+    mq_round(&nic, peer, ifindex, 0, 8);
+    for (i = 0, right = 0; i < 8; i++)
+        right += nic.queue_of[i] == 0;
+    CHECK_U64(right, 8, "flows recorded on queue 1 now arrive on queue 0");
+
+    T_CASE("a single-queue open of a multi-queue TAP reports EINVAL with a hint");
+    {
+        struct netdev *single = mk_netdev("tap,id=s0,ifname=" TAP_MQ_NAME);
+
+        netdev_set_frontend(single, &mq_fe, &nic);
+        log_clear();
+        CHECK_U64(netdev_open(single, &loop), (uint64_t)VMM_ERR_SYS, "open");
+        CHECK(log_has("is not a single-queue TAP"), "%s", g_log);
+        free(single);
+    }
+
+    evl_stop(&loop);
+    log_clear();
+    netdev_close(nd);
+    CHECK(log_has("queue 1 rx"), "per-queue counts at close: %s", g_log);
+    evl_destroy(&loop);
+    close(peer);
+    free(nd);
+    sem_destroy(&nic.got);
 }
 
 int main(int argc, char **argv)
@@ -546,8 +754,10 @@ int main(int argc, char **argv)
 
     case_parse();
     case_link();
-    if (netns)
+    if (netns) {
         case_tap();
+        case_tap_mq();
+    }
     else
         printf("  SKIP TAP cases: %s\n", why);
     return T_SUMMARY();

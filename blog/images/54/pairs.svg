@@ -1,0 +1,77 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="494" viewBox="0 0 900 494" role="img" aria-label="virtio-net 的队列对与多队列 TAP 的对应关系">
+<title>virtio-net 的队列对与多队列 TAP 的对应关系</title>
+<defs>
+<marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker>
+</defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a">
+<rect width="900" height="494" rx="12" fill="#fff"/>
+<text x="22" y="82" font-size="14" fill="#556474">Guest</text>
+<text x="22" y="205" font-size="14" fill="#556474">VMM</text>
+<text x="22" y="330" font-size="14" fill="#556474">Host</text>
+<line x1="20" y1="152" x2="880" y2="152" stroke="#c9d2dc" stroke-dasharray="5 5"/>
+<line x1="20" y1="252" x2="880" y2="252" stroke="#c9d2dc" stroke-dasharray="5 5"/>
+<!-- 第 0 对 -->
+<rect x="135" y="22" width="110" height="38" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="190" y="46" text-anchor="middle" font-size="15" font-weight="600">CPU 0</text>
+<line x1="190" y1="60" x2="190" y2="82" stroke="#4b5968" stroke-width="1.4"/>
+<rect x="125" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<rect x="190" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<text x="157.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">rx 0</text>
+<text x="222.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">tx 1</text>
+<line x1="190" y1="134" x2="190" y2="172" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="135" y="178" width="110" height="44" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="190" y="205" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">q[0]</text>
+<line x1="190" y1="228" x2="190" y2="266" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="145" y="272" width="90" height="36" rx="8" fill="#eef0f3" stroke="#6b7785" stroke-width="1.4"/>
+<text x="190" y="295" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">fd 0</text>
+<line x1="190" y1="314" x2="190" y2="346" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<!-- 第 1 对 -->
+<rect x="305" y="22" width="110" height="38" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="360" y="46" text-anchor="middle" font-size="15" font-weight="600">CPU 1</text>
+<line x1="360" y1="60" x2="360" y2="82" stroke="#4b5968" stroke-width="1.4"/>
+<rect x="295" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<rect x="360" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<text x="327.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">rx 2</text>
+<text x="392.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">tx 3</text>
+<line x1="360" y1="134" x2="360" y2="172" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="305" y="178" width="110" height="44" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="360" y="205" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">q[1]</text>
+<line x1="360" y1="228" x2="360" y2="266" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="315" y="272" width="90" height="36" rx="8" fill="#eef0f3" stroke="#6b7785" stroke-width="1.4"/>
+<text x="360" y="295" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">fd 1</text>
+<line x1="360" y1="314" x2="360" y2="346" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<!-- 第 3 对 -->
+<rect x="535" y="22" width="110" height="38" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="590" y="46" text-anchor="middle" font-size="15" font-weight="600">CPU 3</text>
+<line x1="590" y1="60" x2="590" y2="82" stroke="#4b5968" stroke-width="1.4"/>
+<rect x="525" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<rect x="590" y="84" width="65" height="44" rx="7" fill="#e9f6ee" stroke="#38835b" stroke-width="1.4"/>
+<text x="557.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">rx 6</text>
+<text x="622.5" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">tx 7</text>
+<line x1="590" y1="134" x2="590" y2="172" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="535" y="178" width="110" height="44" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="590" y="205" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">q[3]</text>
+<line x1="590" y1="228" x2="590" y2="266" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="545" y="272" width="90" height="36" rx="8" fill="#eef0f3" stroke="#6b7785" stroke-width="1.4"/>
+<text x="590" y="295" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">fd 3</text>
+<line x1="590" y1="314" x2="590" y2="346" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<text x="475" y="111" text-anchor="middle" font-size="16" fill="#556474">…</text>
+<text x="475" y="205" text-anchor="middle" font-size="16" fill="#556474">…</text>
+<text x="475" y="295" text-anchor="middle" font-size="16" fill="#556474">…</text>
+<!-- 控制队列 -->
+<rect x="715" y="84" width="90" height="44" rx="7" fill="#fff3e4" stroke="#b7792a" stroke-width="1.4"/>
+<text x="760" y="111" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">ctrl 8</text>
+<line x1="760" y1="128" x2="760" y2="172" stroke="#4b5968" stroke-width="1.4" marker-end="url(#a)"/>
+<text x="770" y="145" font-size="12" font-family="DejaVu Sans Mono, Consolas, monospace" fill="#556474">VQ_PAIRS_SET</text>
+<rect x="705" y="178" width="110" height="44" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="760" y="205" text-anchor="middle" font-size="14" font-family="DejaVu Sans Mono, Consolas, monospace">ctrl_mq</text>
+<path d="M760 222 V374 H660" fill="none" stroke="#4b5968" stroke-width="1.4" stroke-dasharray="6 4" marker-end="url(#a)"/>
+<text x="770" y="300" font-size="12" font-family="DejaVu Sans Mono, Consolas, monospace" fill="#556474">TUNSETQUEUE</text>
+<!-- tun -->
+<rect x="130" y="352" width="522" height="44" rx="9" fill="#eef0f3" stroke="#6b7785" stroke-width="1.5"/>
+<text x="391" y="379" text-anchor="middle" font-size="15" font-weight="600">tun：流表记下每条流从哪个 fd 写入，回包进同一个 fd</text>
+<line x1="391" y1="402" x2="391" y2="430" stroke="#4b5968" stroke-width="1.4" marker-start="url(#a)" marker-end="url(#a)"/>
+<rect x="306" y="436" width="170" height="38" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="391" y="460" text-anchor="middle" font-size="15" font-weight="600">Host 网络栈</text>
+</g>
+</svg>

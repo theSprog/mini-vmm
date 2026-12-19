@@ -1,15 +1,24 @@
 /* include/net/netdev.h — 网络后端（--netdev）与网卡前端之间的接口
  *
- * 分层：网卡模型（e1000，以后的 virtio-net）是前端，只和 guest 的寄存器、
- * 描述符环打交道；后端负责把以太网帧送进、送出 host（目前只有 TAP）。
- * 前端不碰后端 fd，后端不认识任何寄存器，两者之间只有三个动作：
+ * 分层：网卡模型（e1000、virtio-net）是前端，只和 guest 的寄存器、描述符环
+ * 打交道；后端负责把以太网帧送进、送出 host（目前只有 TAP）。前端不碰后端
+ * fd，后端不认识任何寄存器，两者之间只有三个动作，都带队列号 qi：
  *
  *   TX  前端调用 netdev_send()，一次一整帧，可以是多段 iovec
- *   RX  后端在 I/O 线程上调用前端注册的 receive()，一次一整帧；读完一批之后
- *       再调一次 rx_batch_end()，前端可以把这一批的完成一次发布、一次通知
- *   流控 前端没有空闲 RX 缓冲时 receive() 返回 NETDEV_RX_FULL；后端留住这
- *       一帧、停止读 fd，直到前端调用 netdev_rx_resume()（guest 补充了
- *       缓冲，例如 e1000 的 RDT 写）
+ *   RX  后端在 I/O 线程上调用前端注册的 receive()，一次一整帧；从同一个
+ *       队列读完一批之后再调一次 rx_batch_end()，前端可以把这一批的完成
+ *       一次发布、一次通知
+ *   流控 前端某个队列没有空闲 RX 缓冲时 receive() 返回 NETDEV_RX_FULL；后端
+ *       留住这一帧、停止读这个队列，直到前端调用 netdev_rx_resume()（guest
+ *       补充了缓冲，例如 e1000 的 RDT 写）。各队列互不影响
+ *
+ * 多队列（queues=N）：TAP 以 IFF_MULTI_QUEUE 打开 N 次，每个 fd 是一个队列。
+ * 收包时由 host 内核挑队列（drivers/net/tun.c tun_automq_select_queue）：
+ * 一条流从某个 fd 发出过，它的回包就进同一个 fd（流表按对称哈希记录）；
+ * 没有记录的流按哈希散到各个队列。所以前端只要让 TAP 队列 k 和自己的第 k
+ * 对收发队列一一对应，“同一条流的收发落在同号的一对上”就由内核保证了。
+ * 前端用 netdev_set_queues 决定用前几个队列，其余的从 TAP 上摘下
+ * （TUNSETQUEUE IFF_DETACH_QUEUE），内核不再往那里送帧。
  *
  * 生命周期分两个阶段，和 --device 一致（见 devices/device.h）：
  *   解析阶段  netdev_parse 检查参数，只分配对象，不打开任何 fd；所有
@@ -60,6 +69,10 @@ struct vmm_device;
  * 也有机会被处理；水平触发保证剩下的帧下一轮还会报上来。 */
 #define NETDEV_RX_BATCH   64
 
+/* queues= 的上限。每个队列占两个 fd 和一块 NETDEV_RX_BUF 的接收缓冲，上限
+ * 挡住写错的大数；前端能用几个队列由前端自己检查 */
+#define NETDEV_MAX_QUEUES 16
+
 enum netdev_rx_result {
     NETDEV_RX_DONE    = 0,  /* 帧交给了 guest */
     NETDEV_RX_FULL    = 1,  /* 前端没有空闲缓冲，帧原样保留，稍后重试 */
@@ -67,16 +80,17 @@ enum netdev_rx_result {
                                网卡没在工作。不重试 */
 };
 
-/* 前端登记的回调，都在 I/O 线程上调用 */
+/* 前端登记的回调，都在 I/O 线程上调用；qi 是帧从哪个 TAP 队列读出来的 */
 struct netdev_frontend {
     /* 一帧到达。frame 只在调用期间有效；vnet_hdr 时以网络头开头，len 含网络头 */
-    enum netdev_rx_result (*receive)(void *opaque, const uint8_t *frame, size_t len);
-    /* 可选。上次调用之后至少交付过一帧（NETDEV_RX_DONE），而后端这一轮不再
-     * 交付时调用：读满一批、TAP 读空、或者前端返回 NETDEV_RX_FULL 之后。
-     * 前端在 receive 里只把帧放进 guest 的缓冲，到这里才让 guest 看到，
-     * 一批帧只需一次发布和一次中断；返回 FULL 之后的这次调用让 guest 看到
-     * 已经交付的帧，它才会去补充缓冲 */
-    void (*rx_batch_end)(void *opaque);
+    enum netdev_rx_result (*receive)(void *opaque, unsigned qi,
+                                     const uint8_t *frame, size_t len);
+    /* 可选。队列 qi 上次调用之后至少交付过一帧（NETDEV_RX_DONE），而后端
+     * 这一轮不再从它交付时调用：读满一批、TAP 队列读空、或者前端返回
+     * NETDEV_RX_FULL 之后。前端在 receive 里只把帧放进 guest 的缓冲，到这里
+     * 才让 guest 看到，一批帧只需一次发布和一次中断；返回 FULL 之后的这次
+     * 调用让 guest 看到已经交付的帧，它才会去补充缓冲 */
+    void (*rx_batch_end)(void *opaque, unsigned qi);
     bool vnet_hdr;      /* 帧前面带 NETDEV_VNET_HDR_LEN 字节的 virtio 网络头 */
 };
 
@@ -94,16 +108,14 @@ struct netdev_stats {
     uint64_t rx_gso, tx_gso;
 };
 
-struct netdev {
-    BACKEND_HDR;                    /* id、arg、user，见 backend.h */
-    char        ifname[IFNAMSIZ];
+struct netdev;
 
+/* TAP 的一个队列 */
+struct netdev_queue {
+    struct netdev *nd;
+    unsigned    index;
     int         fd;                 /* TAP，O_NONBLOCK；未打开时为 -1 */
     int         wake_fd;            /* eventfd，netdev_rx_resume 用它唤醒 I/O 线程 */
-    struct event_loop *loop;
-
-    struct netdev_frontend fe;
-    void       *opaque;
     bool        rx_unflushed;       /* 上次 rx_batch_end 之后交付过帧；只有
                                        I/O 线程访问 */
 
@@ -112,11 +124,30 @@ struct netdev {
     size_t      pending_len;        /* >0 表示 rxbuf 里有一帧还没被前端接受；
                                        只有 I/O 线程访问 */
 
-    struct netdev_stats stats;
+    /* 这个队列上交给前端的帧和发出的帧，多队列时用来看分流结果 */
+    uint64_t    rx_frames, tx_frames;
     uint8_t     rxbuf[NETDEV_RX_BUF];
 };
 
-/* --netdev 的参数值，如 "tap,id=n0,ifname=tap0"。失败时已打印原因 */
+struct netdev {
+    BACKEND_HDR;                    /* id、arg、user，见 backend.h */
+    char        ifname[IFNAMSIZ];
+    struct event_loop *loop;
+
+    struct netdev_frontend fe;
+    void       *opaque;
+
+    unsigned    nr_queues;          /* queues=，至少 1 */
+    /* 挂在 TAP 上的是前 nr_attached 个队列，其余摘下。由 netdev_set_queues
+     * 改变，调用者之间自己串行 */
+    unsigned    nr_attached;
+
+    struct netdev_stats stats;
+    struct netdev_queue q[];        /* nr_queues 个 */
+};
+
+/* --netdev 的参数值，如 "tap,id=n0,ifname=tap0,queues=4"。对象用 free() 释放
+ * （只在出错和测试里需要）。失败时已打印原因 */
 int  netdev_parse(const char *arg, struct netdev **out);
 
 /* --netdev help 的输出 */
@@ -132,22 +163,33 @@ int  netdev_link(struct vmm_device *devs, int nr_devs,
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
                          void *opaque);
 
-/* 打开 TAP 并把它和唤醒用的 eventfd 注册到 loop。必须在 evl_start 之前、
- * 前端登记之后调用。失败时已打印原因，包括怎样预先建好 TAP 的提示。 */
+/* 打开 TAP 的每个队列，把它们和各自唤醒用的 eventfd 注册到 loop。必须在
+ * evl_start 之前、前端登记之后调用。打开之后挂着的是 netdev_set_queues 定下的
+ * 前几个队列（没调用过就是全部）。失败时已打印原因，包括怎样预先建好 TAP
+ * 的提示。 */
 int  netdev_open(struct netdev *nd, struct event_loop *loop);
 
-/* 发送一帧，任意线程。帧丢失时返回 VMM_ERR_SYS 并计入 tx_errors；
- * 以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。 */
-int  netdev_send(struct netdev *nd, const struct iovec *iov, int iovcnt);
+/* 让前 n 个队列挂在 TAP 上，其余摘下。1 <= n <= nr_queues。netdev_open 之前
+ * 调用只记下 n，打开时生效。任意线程；摘下的队列 fd 仍留在事件循环里：
+ * 内核不再往它送帧、并清空它已有的帧（__tun_detach），poll 不再报可读，
+ * 所以不需要 I/O 线程配合。摘下或挂上失败时已打印原因，返回 VMM_ERR_SYS，
+ * nr_attached 停在失败之前的位置 */
+int  netdev_set_queues(struct netdev *nd, unsigned n);
 
-/* 设置 TAP 可以交给前端的 offload（TUN_F_* 的组合，TUNSETOFFLOAD），只在
- * vnet_hdr 时可用，任意线程。内核要求 TSO 以 TUN_F_CSUM 为前提，不满足时
- * 返回 VMM_ERR_INVAL。失败时已打印原因，TAP 保持原来的设置 */
+/* 从队列 qi 发送一帧，任意线程。发到摘下的队列也照常发出（tun_get_user
+ * 不检查），只是内核不为它记流表。帧丢失时返回 VMM_ERR_SYS 并计入
+ * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。 */
+int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt);
+
+/* 设置 TAP 可以交给前端的 offload（TUN_F_* 的组合，TUNSETOFFLOAD），作用于
+ * 整个接口而不是某个队列。只在 vnet_hdr 时可用，任意线程。内核要求 TSO 以
+ * TUN_F_CSUM 为前提，不满足时返回 VMM_ERR_INVAL。失败时已打印原因，TAP
+ * 保持原来的设置 */
 int  netdev_set_offload(struct netdev *nd, unsigned tun_flags);
 
-/* 前端补充了 RX 缓冲之后调用，任意线程。后端没有暂停时几乎没有开销
- * （一次原子交换），所以前端每次补充缓冲都可以调用。 */
-void netdev_rx_resume(struct netdev *nd);
+/* 前端给队列 qi 补充了 RX 缓冲之后调用，任意线程。后端没有暂停时几乎没有
+ * 开销（一次原子交换），所以前端每次补充缓冲都可以调用。 */
+void netdev_rx_resume(struct netdev *nd, unsigned qi);
 
 /* 关闭 fd。调用前 I/O 线程必须已经停止（evl_stop） */
 void netdev_close(struct netdev *nd);
