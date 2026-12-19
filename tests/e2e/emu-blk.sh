@@ -162,7 +162,6 @@ mke2fs -q -F -t ext2 -d "$src" "$WORK/d0.img" 64M
 d0_sha="$(sha256sum < "$WORK/d0.img" | cut -d' ' -f1)"
 truncate -s 32M "$WORK/d1.img"
 
-# 单条命令不能超过 255 字节（见 guest_shell.py），所以拆成几条；
 # 每条的标记都由命令替换展开生成，回显的命令行里不会出现展开后的值
 boot \
     --cmd "dmesg | grep -aE 'ata[0-9]+\.00|\[sd[ab]\]'" \

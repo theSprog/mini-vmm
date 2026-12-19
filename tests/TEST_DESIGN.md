@@ -234,12 +234,13 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E48 | packed virtqueue（`virtqueue_packed_test`、`virtio_pci_test`、`virtqueue_fuzz` 和 `virtqueue-packed` suite，判据是 OASIS VirtIO 1.3 第 2.8 节 Packed Virtqueues：2.8.1 两个 wrap counter 与 AVAIL/USED 位，2.8.3 used 描述符的 WRITE 与 len，2.8.6 与 2.8.12 used 描述符按完成顺序写在设备自己的位置、跳过 buffer 占的项数，2.8.7 indirect 表项只认 WRITE，2.8.9 一批里第一个最后标记，2.8.10 与 2.8.10.1 event suppression 结构、环的大小与对齐，2.8.17 chain 不长于 Queue Size，2.8.19 INDIRECT 不在 NEXT 串起来的 chain 里，第 6 章的第 34 位，以及没改过的 Linux virtio_blk、virtio_net、virtio_rng 驱动）：环层面，可用要求 AVAIL 等于、USED 不等于驱动的 wrap counter，双方都从 1 开始、走过环尾翻转，非 2 的幂的环上 chain 可以跨过环尾，buffer ID 取自 chain 最后一项，used 描述符的 AVAIL 和 USED 都等于设备的 wrap counter，写过数据才带 WRITE，一批的第一个描述符在 flush 时才发布，回退恢复回执里的位置和 wrap counter；通知层面，driver 的 DISABLE 不通知、DESC 只在协商了 EVENT_IDX 时有效且只在 off_wrap 所指的那一项（含它的圈）被用掉时通知，无效值按 ENABLE，设备处理期间写 DISABLE、处理完写 ENABLE 并复查；拒绝层面，chain 后续项不可用、chain 超过 Queue Size、INDIRECT 在 chain 里或带 NEXT、没协商 INDIRECT、表长不是 16 的正倍数或过大或不在 RAM、可写段后又出现可读段、buffer 不在 RAM 或总长超过 4GiB 或段数超限，都让队列 broken 并留一条诊断，上一圈的 used 描述符不算可用也不算错；差分层面，同一批请求经 split 和 packed 交给设备的段完全相同；transport 层面，只有 `packed=on` 的设备提供第 34 位，协商了它 Queue Size 可以不是 2 的幂，队列按协商结果选格式；真实驱动层面，两种 irqchip 模式下 PCI 与 MMIO 上的 packed 磁盘和熵设备协商到第 34 位、读写一致、环绕很多圈，`reboot -f` 之后重新协商、数据还在，packed 网卡在两种 transport 上都和 TAP 互通，`vdpa=` 的设备带 `packed=on` 在打开设备之前报错 | **PASS** — `virtqueue_packed_test`，`virtio_pci_test`；`virtqueue-packed`；`virtqueue_fuzz` 加上 packed 种子后没有发现。对照：单元 mutant 和 e2e mutant 全部变红（`tests/mutate.py virtqueue-packed`）。其中 `size-zero-accepted` 起初逃掉，因为大小 0 的环映射时长度为 0 同样被拒，补了诊断必须点名 queue size；`rewind-drops-wrap` 起初逃掉，因为回退的回执都在第一圈，补了第二圈的回退；`event-wrap-ignored` 起初逃掉，补了批量跨过环尾、事件指上一圈最后一项的用例 | `make test unit virtqueue-packed`；`tests/mutate.py virtqueue-packed`；`FUZZ_TIME=300 make test fuzz` |
 | E49 | virtio console 与 chardev（`virtio_serial_test`、`chardev_test` 和 `virtio-console` suite，判据是 OASIS VirtIO 1.4 第 5.3 节 Console Device：5.3.2 队列编号，5.3.4 配置空间与 max_nr_ports，5.3.6.2 控制消息格式、PORT_ADD/REMOVE 的约束、RESIZE 后跟 {cols, rows}、PORT_NAME 不带 NUL、没有 MULTIPORT 时大小走配置空间；没改过的 Linux `drivers/char/virtio_console.c`（guest 侧没打开的端口收到的数据丢掉，host 没连上时 read 返回 0、write 阻塞，控制 buffer 按长度解析）；以及 `include/chardev/chardev.h` 的契约）：协议层面，DEVICE_READY 之后每个端口一条 ADD，PORT_READY 之后 console 端口依次收到 CONSOLE_PORT、RESIZE、NAME、OPEN，同一端口同一种消息合并成一条、OPEN 取最新值，撤掉的端口排着的消息清掉、没发过 ADD 就不发 REMOVE，控制 buffer 放不下一条消息时退回环里、这条消息丢掉并计数；数据层面，guest 侧打开之前数据留在 chardev，chardev 写一半时 chain 留在环里从断点续写；终端大小层面，MULTIPORT 时只发 RESIZE 不发配置变更中断，否则只改配置空间并通知；chardev 层面，前端少收即暂停、对端断开在暂存交完之后才报 CLOSED；真实驱动层面，hvc0 控制台交互和改尺寸，PCI 与 MMIO 上 unix socket 双向传输、断开读到 EOF、重连，monitor 热插拔与 `reboot -f` 后重新通告，Arch 的 getty 和 udev 链接 | **PASS** — `virtio_serial_test`，`chardev_test`；`virtio-console`。对照：单元 mutant 和 e2e mutant 全部变红（`tests/mutate.py virtio-console`） | `make test unit virtio-console`；`tests/mutate.py virtio-console` |
 | E50 | virtio-net 多队列（`virtio_net_test`、`netdev_test` 和 `virtio-net-mq` suite，判据是 OASIS VirtIO 第 5.1 节 Network Device：5.1.2 收发对与控制队列的编号，5.1.3.1 MQ 依赖 CTRL_VQ，5.1.4 max_virtqueue_pairs 只在提供 MQ 时存在，5.1.6.5.6 VQ_PAIRS_SET 的取值范围、复位后只用第一对、命令放回之后不再往其余接收队列放包；Linux `drivers/net/tun.c` 的多队列语义（IFF_MULTI_QUEUE 必须和接口一致，TUNSETQUEUE 摘下的队列不再收帧，tun_automq_select_queue 按流表把回包送回发出这条流的队列、没有记录的流按哈希散开）；以及没改过的 Linux virtio_net 驱动（按 CPU 设置 XPS，ethtool -L 发 VQ_PAIRS_SET））：设备层面，N>1 才提供 MQ 和 max_virtqueue_pairs、N=1 时 feature 与配置空间和单队列网卡相同，协商了 MQ 时控制队列在 2N、没协商在 2，第 k 对的发送走 TAP 队列 k、TAP 队列 k 的帧进接收队列 k、补充第 k 个接收队列恢复 TAP 队列 k，VQ_PAIRS_SET 越界、长度不对、没协商 MQ 都得到 ERR，TAP 改不了时退回原来的对数，不在用的对上来的帧丢弃而发送队列照常处理；后端层面，在真实多队列 TAP 上打开时只挂前端要的队列，摘下的队列一帧都收不到，挂上后没有记录的流散到各队列，从队列 k 发出的流回包进队列 k；真实驱动层面，绑在 CPU k 的下载中断集中在接收队列 k，host 的多条流让每个接收队列都有中断，combined 1 时 TAP 只挂一个队列、其余接收队列中断增量为 0，驱动解绑（设备复位）后 TAP 只挂一个队列、重新绑定后回到 N 对 | **PASS** — `virtio_net_test`，`netdev_test`；`virtio-net-mq`。对照：单元 mutant 和 e2e mutant 全部变红（`tests/mutate.py virtio-net-mq`）；suite 在没有这个里程碑的构建上除 `queues=` 越界一条外全部失败 | `make test unit virtio-net-mq`；`tests/mutate.py virtio-net-mq` |
+| E51 | 串口输入的反压（`serial8250_test` 和 `legacy-devices` suite，判据是 `include/devices/serial8250.h` 里 `serial8250_receive` 与 `rx_space` 的约定、`include/chardev/chardev.h` 的前端少收与 `chardev_resume`，以及 16550 回环时外部输入断开）：设备层面，比 FIFO 长的输入只收下 FIFO 装得下的部分、满了不再收也不覆盖未读字节，guest 读 RBR、FCR 清空接收 FIFO、退出回环、整机复位都通知输入方，回环时不收外部输入，读出的字节保持顺序；真实 VMM 上，一次写进 stdin、远长于 FIFO 的命令完整到达 guest 的 shell | **PASS** — `serial8250_test`；`legacy-devices`。对照：前端照旧报全部收下、或者不把通知接到 chardev 时 e2e 用例变红，单元 mutant 全部变红（`tests/mutate.py legacy-devices`）；修复前同一条命令在 guest 里被截在 FIFO 的长度上，shell 等不到换行而超时 | `make test unit legacy-devices`；`tests/mutate.py legacy-devices` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
 
 ```sh
-make test unit                     # E1 E2 E3 E7 E13 E14 E17 E18 E20 E22 E24 E26 E28 E32 E33 E34 E35 E38 E39 E40 E42 E43 E44 E45 E46 E47 E48 E49 E50
+make test unit                     # E1 E2 E3 E7 E13 E14 E17 E18 E20 E22 E24 E26 E28 E32 E33 E34 E35 E38 E39 E40 E42 E43 E44 E45 E46 E47 E48 E49 E50 E51
 make test emu-net                  # E19 E21
 make test emu-blk                  # E23 E25
 make test pci-msi                  # E27
@@ -271,6 +272,8 @@ make test virtio-net               # E43
 tests/mutate.py virtio-net         # E43 对照（含 e2e mutant）
 make test virtio-net-mq            # E50
 tests/mutate.py virtio-net-mq      # E50 对照（含 e2e mutant）
+make test legacy-devices           # E51
+tests/mutate.py legacy-devices     # E51 对照（含 e2e mutant）
 make test ioeventfd-irqfd          # E44
 tests/mutate.py ioeventfd-irqfd    # E44 对照（含 e2e mutant）
 make test mem-backend              # E45（hugetlb 的 Linux 用例要求大页池有 128 个空闲 2MiB 页）
@@ -287,7 +290,7 @@ make test arch-distro              # E31（需要 tools/build_arch_image.sh 生�
 ARCH_DISTRO_BASELINE=1 tests/e2e/arch-distro.sh -a   # E31 基线
 ARCH_DISTRO_ONLINE=1 tests/e2e/arch-distro.sh -a     # E31 真实外网（需要 pasta）
 TMPDIR=$PWD/build tests/mutate.py arch-distro       # E31 对照
-make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40 E41 E42 E44 E45 E46 E47 E48 E49 E50（源码层 mutant）
+make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40 E41 E42 E44 E45 E46 E47 E48 E49 E50 E51（源码层 mutant）
 make test tables                   # E8
 FUZZ_TIME=300 make test fuzz       # E4 E5 E6 E40 E48
 ./build/fuzz/elf_loader_fuzz         build/fuzz/artifacts/elf-crash-50a488df453d94bf401917e701686c4e8ae6bed5

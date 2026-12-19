@@ -141,11 +141,11 @@ expect_rc 124
 expect_has "[guest_shell] timeout after 2s while waiting for the shell after logging in as 'nobody'"
 end_case
 
-run_case "command that overflows the guest RX buffer is rejected" \
-    python3 "$GS" --timeout 20 --cmd "echo $(printf 'x%.0s' $(seq 260))" \
+run_case "command longer than the guest shell's line limit is rejected" \
+    python3 "$GS" --timeout 20 --cmd "echo $(printf 'x%.0s' $(seq 1018))" \
         --stop 'poweroff -f' -- python3 "$FAKE"
 expect_rc 2
-expect_has "would overflow the guest RX FIFO"
+expect_has "would be truncated by the guest shell"
 end_case
 
 }

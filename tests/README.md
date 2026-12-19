@@ -107,7 +107,7 @@ tests/
 | `kvm-basics` | 是 | 否 | VMM 日志 + payload 自检码 |
 | `linux-boot` | 是 | 是 | guest Linux 的启动日志 |
 | `smp` | 是 | 是 | guest 的 `/proc/cpuinfo`、`/sys` 拓扑；`cpuidprobe` 在每个 vCPU 上读出的原始 CPUID 拓扑叶，期望值按 SDM/APM 的字段定义从 vCPU 数算出 |
-| `legacy-devices` | 是 | 是 | guest 驱动探测结论 + PIO trace 结构 |
+| `legacy-devices` | 是 | 是 | guest 驱动探测结论 + PIO trace 结构 + 长命令经串口的完整回显 |
 | `guest-memory` | 是 | 布局用例否，guest 用例是 | VMM 的 memslot/E820 日志 + guest 的 dmesg、`/proc/zoneinfo` |
 | `event-loop` | 是 | 是 | host 的 `/proc/<pid>/task/*/{comm,wchan}` + guest shell 回显 + VMM 日志 |
 | `exit-stats` | 是 | payload 用例否，Linux 用例是 | 从 payload 源码逐条数出的 exit 次数 + KVM 的 `io_exits`/`exits` + 开关统计时 stdout 逐字节相同 |

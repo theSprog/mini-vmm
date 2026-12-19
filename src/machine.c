@@ -41,15 +41,16 @@ int machine_init(struct machine *m, struct vmm_vm *vm,
 }
 
 /* COM1 当 stdio 的默认前端：没有端口用 chardev=引用 stdio 时，终端的输入
- * 进串口。串口 FIFO 满了就丢，和真的 UART 一样 */
+ * 进串口。串口 FIFO 放不下的留在 chardev 的暂存里，guest 读走字节后再送 */
 static size_t com1_receive(void *opaque, const uint8_t *buf, size_t len)
 {
-    struct serial8250 *s = opaque;
-    size_t i;
+    return serial8250_receive(opaque, buf, len);
+}
 
-    for (i = 0; i < len; i++)
-        serial8250_push_rx(s, buf[i]);
-    return len;
+static void com1_rx_space(void *opaque)
+{
+    (void)opaque;
+    chardev_resume(chardev_stdio());
 }
 
 static const struct chardev_frontend com1_fe = { .receive = com1_receive };
@@ -131,8 +132,10 @@ static int pc_attach(struct machine *m)
         if (r != VMM_OK)
             return r;
     }
-    if (!chardev_stdio()->user)
+    if (!chardev_stdio()->user) {
+        m->com1.rx_space = com1_rx_space;
         chardev_set_frontend(chardev_stdio(), &com1_fe, &m->com1);
+    }
     r = hotplug_init(&ctx, vm->cfg.devices, cfg->nr_devices);
     if (r != VMM_OK)
         return r;

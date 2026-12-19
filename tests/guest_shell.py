@@ -52,9 +52,9 @@ journalctl 不开分页器、不输出颜色，分页器会停在那里等按键
 约束：
 - 提示符的格式来自 tools/build_initramfs.sh 写的 /etc/profile 里的 PS1
   （'[guest \\w]# '），两边要一起改。
-- 单条命令（含换行）不能超过串口 RX 缓冲区能存的 255 字节：终端输入
-  逐字节推进 COM1 的缓冲区，guest 读走之前满了就丢。超长命令在这里直接
-  拒绝。
+- 单条命令不能超过 LINE_MAX_BYTES：guest 的 shell 对超长的行静默截断，
+  截掉的若是右括号或引号，shell 停在续行提示符上，用例以超时失败，看不出
+  原因。超长命令在这里直接拒绝。
 - 超时时在输出末尾写明卡在哪一步，这条诊断写进 stdout 而不是 stderr，
   因为调用方只断言和打印 stdout。
 """
@@ -88,9 +88,13 @@ LOGIN_SETUP = ("unset PROMPT_COMMAND PS0; "
                "export TERM=dumb SYSTEMD_COLORS=0 SYSTEMD_PAGER=; "
                "PS1='[guest'' \\w]# '")
 
-# include/devices/serial8250.h 的 SERIAL_RX_BUF 是 256 格的环形缓冲区，
-# 留一格区分空和满，最多存 255 字节
-RX_FIFO_BYTES = 255
+# 一行命令最多多少字节（不含换行）。限制在 guest 一侧：initramfs 的 busybox
+# 开着行编辑，一行的长度受它的 CONFIG_FEATURE_EDITING_MAX_LEN 限制，多出的
+# 部分丢掉。VMM 一侧不是瓶颈：放不进串口 FIFO 的输入留在 chardev 的暂存里
+# （CHARDEV_BUF）等 guest 读走。换了 busybox 之后重新测：依次发
+# "echo L<n>-xxx..." 这样总长 n 字节的命令，回显比 n-5 短的第一个 n 减一
+# 就是新的上限
+LINE_MAX_BYTES = 1022
 
 TIMEOUT_RC = 124
 
@@ -153,9 +157,9 @@ def parse_args(argv):
     if a.login:
         lines.append(a.login)
     for c in lines:
-        if len(c.encode()) + 1 > RX_FIFO_BYTES:
-            p.error(f"command longer than {RX_FIFO_BYTES - 1} bytes would "
-                    f"overflow the guest RX FIFO: {c[:40]!r}...")
+        if len(c.encode()) > LINE_MAX_BYTES:
+            p.error(f"command longer than {LINE_MAX_BYTES} bytes would be "
+                    f"truncated by the guest shell: {c[:40]!r}...")
         if "\n" in c:
             p.error(f"command must be a single line: {c[:40]!r}")
     return a

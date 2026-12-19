@@ -38,7 +38,9 @@ struct serial8250 {
     uint8_t dll;
     uint8_t dlm;
 
-    /* 接收 FIFO：由 I/O 线程（chardev 的前端回调）写入，guest 读 RBR 取出 */
+    /* 接收 FIFO：由 I/O 线程（chardev 的前端回调）写入，guest 读 RBR 取出。
+     * 满了就少收，输入留在送进来的一方，FIFO 腾出空间后经 rx_space 通知它
+     * 接着送：host 一次送来的输入比 FIFO 长时一个字节也不丢 */
     uint8_t  rx_buf[SERIAL_RX_BUF];
     uint32_t rx_head;
     uint32_t rx_tail;
@@ -54,6 +56,10 @@ struct serial8250 {
     void *irq_opaque;
     int   irq;
 
+    /* guest 读走字节、清空 FIFO 或关掉回环之后调用，持 lock。可以为空 */
+    void (*rx_space)(void *opaque);
+    void *rx_opaque;
+
     pthread_mutex_t lock;      /* vCPU 线程与 I/O 线程共用，加锁顺序见 io/event_loop.h */
 };
 
@@ -66,7 +72,8 @@ void serial8250_reset(void *opaque);
 int  serial8250_attach(struct vmm_vm *vm, struct serial8250 *s,
                        uint16_t base, int irq);
 
-/* host 侧往接收 FIFO 塞一个字节；FIFO 满返回 false */
-bool serial8250_push_rx(struct serial8250 *s, uint8_t c);
+/* host 侧的输入送进接收 FIFO，返回收下的字节数（0..len）。FIFO 满了，或者
+ * 处于回环模式（16550 回环时外部输入断开），就少收或不收 */
+size_t serial8250_receive(struct serial8250 *s, const uint8_t *buf, size_t len);
 
 #endif /* DEVICES_SERIAL8250_H */

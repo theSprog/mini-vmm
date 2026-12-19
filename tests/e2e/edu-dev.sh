@@ -47,7 +47,7 @@ check_case() {
 # guest 里加载卸载 n 次，MSI 和 INTx 交替，每次跑一轮 selftest。tracepoint
 # dma:dma_alloc / dma:dma_free 只记这台设备（按 device 名过滤）上的一致性
 # 分配和释放，计数配平说明每次 probe 分配的 DMA 缓冲区都在 remove 里还了。
-# 一条 --cmd 装不下这么多命令（guest 串口 FIFO 的上限），所以写成脚本放进镜像。
+# 一条 --cmd 装不下这么多命令（guest_shell.py 的 LINE_MAX_BYTES），所以写成脚本放进镜像。
 write_cycle_script() {
 cat > "$1" <<'EOF'
 # 用法: cycle.sh KO N TAG

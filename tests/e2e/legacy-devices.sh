@@ -4,6 +4,7 @@
 #   - 四个传统设备都被探测出来，而且一次超时都没有；guest 自报的
 #     串口型号与中断计数也对得上
 #   - PIO trace 的结构：PIT 不落用户态、0x87 读回 0xFF、S5 分两次写
+#   - 串口输入：远长于 FIFO 的命令完整到达 shell（FIFO 满时输入留在 chardev）
 #   - 退出路径：reboot -f 走 i8042 的 0xFE 脉冲
 #
 # 这些断言都是“驱动探测走对了分支”的证据，配套 learning-note
@@ -22,6 +23,9 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 MEM=512M
+# 串口输入用例的命令参数长度：远大于串口 FIFO，又在 guest 的单行上限之内
+# （guest_shell.py 的 LINE_MAX_BYTES）
+LONG_BYTES=900
 
 TRACE=""
 cleanup() { [ -n "$TRACE" ] && rm -f "$TRACE"; }
@@ -138,6 +142,23 @@ else
 fi
 expect_has "DMA0-R1-ff"
 expect_has "S5-1401-3401-"
+end_case
+
+head1 "串口输入"
+
+# 一条命令一次写进 VMM 的 stdin，guest 来不及读时，放不进串口 FIFO 的部分
+# 留在 chardev 的暂存里等 guest 读走（反压），而不是丢掉。命令比 FIFO
+# （SERIAL_RX_BUF）长得多，丢了任何一个字节 wc 的结果都对不上
+CUR_NAME="比串口 FIFO 长得多的命令完整到达 shell（$LONG_BYTES 字节的参数）"
+printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
+CUR_BAD=0
+CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 90 \
+    --cmd "echo LONG-\$(echo $(printf 'x%.0s' $(seq "$LONG_BYTES")) | wc -c)" \
+    --stop 'poweroff -f' \
+    -- "$VMM" --mode linux --mem "$MEM" --initrd "$INITRD" "$VMLINUX" 2>&1)"
+CUR_RC=$?
+expect_rc 0
+expect_has "LONG-$((LONG_BYTES + 1))"
 end_case
 
 head1 "两条退出路径"

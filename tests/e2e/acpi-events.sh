@@ -60,8 +60,7 @@ field() {
 }
 
 # guest 里定义 scistat：打印 SCI 的中断计数（各 CPU 之和）和流控类型，以及
-# ff_pwr_btn 计数。单独一条命令定义成 shell 函数，因为每条命令不能超过串口
-# RX FIFO 能装下的长度（guest_shell.py 会拒绝）
+# ff_pwr_btn 计数。单独一条命令定义成 shell 函数，之后每轮只写函数名
 SCI_STAT_DEF='scistat() { awk '"'"'$1=="9:"{s=0;for(i=2;i<=NF&&$i~/^[0-9]+$/;i++)s+=$i;print "SCI-COUNT-"s" SCI-FLOW-"$(NF-1)" SCI-NAME-"$NF}'"'"' /proc/interrupts; read n x < /sys/firmware/acpi/interrupts/ff_pwr_btn; echo FF-$n; }'
 
 # 一轮按键：guest 里先开始监听（evkey 返回时设备已经打开），host 按下

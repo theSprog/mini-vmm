@@ -74,6 +74,13 @@ static bool rx_empty(const struct serial8250 *s)
     return s->rx_head == s->rx_tail;
 }
 
+/* FIFO 腾出了空间，或者外部输入重新接上 */
+static void rx_notify(struct serial8250 *s)
+{
+    if (s->rx_space)
+        s->rx_space(s->rx_opaque);
+}
+
 /* 根据当前状态重算 IIR 并驱动中断线。调用者持锁。
  *
  * 16550 的中断优先级：接收线状态 > 接收数据 > THR 空 > modem 状态。
@@ -165,6 +172,7 @@ static int serial_read(void *opaque, uint64_t off, uint32_t size, void *data)
         } else if (!rx_empty(s)) {
             v = s->rx_buf[s->rx_tail];
             s->rx_tail = (s->rx_tail + 1) % SERIAL_RX_BUF;
+            rx_notify(s);
         }
         break;
     case UART_IER:
@@ -233,14 +241,18 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
         }
         break;
     case UART_FCR:
-        if (v & UART_FCR_CLR_RX)
+        if (v & UART_FCR_CLR_RX) {
             s->rx_head = s->rx_tail = 0;
+            rx_notify(s);
+        }
         s->fcr = v & UART_FCR_ENABLE;
         break;
     case UART_LCR:
         s->lcr = v;
         break;
     case UART_MCR:
+        if ((s->mcr & UART_MCR_LOOP) && !(v & UART_MCR_LOOP))
+            rx_notify(s);
         s->mcr = v & 0x1f;
         break;
     case UART_SCR:
@@ -256,7 +268,8 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
 }
 
 /* 寄存器的上电值。接收 FIFO 一并清空：复位前敲进来、还没被读走的字节
- * 不该出现在下一次启动的 shell 里 */
+ * 不该出现在下一次启动的 shell 里。还没送进 FIFO 的输入在串口之外（像线缆
+ * 另一端的终端），不归复位管 */
 static void serial_power_on(struct serial8250 *s)
 {
     s->ier = s->fcr = s->lcr = s->mcr = s->scr = s->dll = s->dlm = 0;
@@ -285,6 +298,7 @@ void serial8250_reset(void *opaque)
     pthread_mutex_lock(&s->lock);
     serial_power_on(s);
     update_irq(s);
+    rx_notify(s);
     pthread_mutex_unlock(&s->lock);
 }
 
@@ -306,19 +320,20 @@ int serial8250_attach(struct vmm_vm *vm, struct serial8250 *s,
     return vmm_register_pio(vm, &dev);
 }
 
-bool serial8250_push_rx(struct serial8250 *s, uint8_t c)
+size_t serial8250_receive(struct serial8250 *s, const uint8_t *buf, size_t len)
 {
-    uint32_t next;
-    bool ok = false;
+    size_t n = 0;
 
     pthread_mutex_lock(&s->lock);
-    next = (s->rx_head + 1) % SERIAL_RX_BUF;
-    if (next != s->rx_tail) {
-        s->rx_buf[s->rx_head] = c;
+    while (n < len && !(s->mcr & UART_MCR_LOOP)) {
+        uint32_t next = (s->rx_head + 1) % SERIAL_RX_BUF;
+
+        if (next == s->rx_tail)
+            break;
+        s->rx_buf[s->rx_head] = buf[n++];
         s->rx_head = next;
-        ok = true;
     }
     update_irq(s);
     pthread_mutex_unlock(&s->lock);
-    return ok;
+    return n;
 }

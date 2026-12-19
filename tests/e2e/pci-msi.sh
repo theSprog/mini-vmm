@@ -45,7 +45,7 @@ check_case() {
 # （256 条命令，每条完成至少一次中断）。打印 <P>-SHA（读到的内容）、
 # <P>-DELTA（计数增量够不够 256）、<P>-IRQ（/proc/interrupts 的那一行）。
 # 标记都由 guest 的命令替换展开生成，回显的命令行里只有 $(...)。
-# 一条命令不能超过 guest 串口 FIFO 能装下的长度，所以拆成几条，变量留在
+# 一条命令的长度有上限（guest_shell.py 的 LINE_MAX_BYTES），所以拆成几条，变量留在
 # 同一个 shell 里。命令追加到数组 ARGS。
 read_round() {
     local p="$1"

@@ -1,4 +1,5 @@
-/* tests/unit/serial8250_test.c — 用 Linux 8250 的探测序列判定 UART 型号
+/* tests/unit/serial8250_test.c — 用 Linux 8250 的探测序列判定 UART 型号；
+ * 接收 FIFO 对 host 输入的反压
  *
  * 判据（oracle）：Linux 6.6 drivers/tty/serial/8250/8250_port.c 里
  * autoconfig()、autoconfig_16550a()、size_fifo() 的寄存器访问顺序和判定条件，
@@ -284,6 +285,13 @@ static enum port_type autoconfig(int skip_test, int variants)
 /* ------------------------------------------------------------------ */
 
 static struct serial8250 g_uart;
+static int g_space_calls;
+
+static void count_space(void *opaque)
+{
+    (void)opaque;
+    g_space_calls++;
+}
 
 static void fresh_uart(void)
 {
@@ -300,6 +308,72 @@ static void check_probe(int skip_test, int variants)
     t = autoconfig(skip_test, variants);
     CHECK(t == PORT_16550A, "skip_test=%d variants=%d: probed as %s, want 16550A",
           skip_test, variants, type_name(t));
+}
+
+/* 接收一侧的契约：放不下的输入不收（由送的一方留着），FIFO 腾出空间时
+ * 通知送的一方。判据是 serial8250.h 里 serial8250_receive 和 rx_space 的
+ * 约定：返回值少于 len 的部分没有进 FIFO，之后每次腾出空间都有通知，
+ * 否则送的一方停住、guest 永远等不到剩下的输入 */
+static void check_rx_backpressure(void)
+{
+    uint8_t in[SERIAL_RX_BUF + 64];
+    size_t i, n, cap = SERIAL_RX_BUF - 1;
+    int bad = 0;
+
+    for (i = 0; i < sizeof(in); i++)
+        in[i] = (uint8_t)(i * 7 + 1);
+
+    T_CASE("input longer than the FIFO: the rest is left to the sender");
+    fresh_uart();
+    g_uart.rx_space = count_space;
+    g_space_calls = 0;
+    n = serial8250_receive(&g_uart, in, sizeof(in));
+    CHECK(n == cap, "accepted %zu of %zu bytes, want %zu", n, sizeof(in), cap);
+    CHECK(serial8250_receive(&g_uart, in + n, sizeof(in) - n) == 0,
+          "a full FIFO still accepted input");
+
+    T_CASE("every RBR read makes room and notifies; bytes come out in order");
+    for (i = 0; i < 3; i++) {
+        int before = g_space_calls;
+        unsigned v = serial_in(UART_RX);
+
+        CHECK(v == in[i], "byte %zu: read 0x%02x, want 0x%02x", i, v, in[i]);
+        CHECK(g_space_calls > before, "RBR read %zu freed a slot without notifying", i);
+    }
+    n = serial8250_receive(&g_uart, in + cap, sizeof(in) - cap);
+    CHECK(n == 3, "after 3 reads accepted %zu bytes, want 3", n);
+    for (i = 3; i < cap + 3; i++) {
+        unsigned v = serial_in(UART_RX);
+
+        if (v != in[i] && !bad++)
+            CHECK(0, "byte %zu: read 0x%02x, want 0x%02x", i, v, in[i]);
+    }
+    CHECK(!(serial_in(UART_LSR) & UART_LSR_DR), "FIFO not empty after reading all");
+
+    T_CASE("clearing the receive FIFO notifies");
+    serial8250_receive(&g_uart, in, sizeof(in));
+    g_space_calls = 0;
+    serial_out(UART_FCR, UART_FCR_ENABLE_FIFO | UART_FCR_CLEAR_RCVR);
+    CHECK(g_space_calls > 0, "FCR clear freed the FIFO without notifying");
+    CHECK(serial8250_receive(&g_uart, in, sizeof(in)) == cap,
+          "cleared FIFO did not take a full load");
+
+    T_CASE("loopback disconnects the input; leaving loopback notifies");
+    fresh_uart();
+    g_uart.rx_space = count_space;
+    serial_out(UART_MCR, UART_MCR_LOOP);
+    CHECK(serial8250_receive(&g_uart, in, 4) == 0, "input accepted in loopback mode");
+    g_space_calls = 0;
+    serial_out(UART_MCR, UART_MCR_OUT2);
+    CHECK(g_space_calls > 0, "leaving loopback did not notify");
+    CHECK(serial8250_receive(&g_uart, in, 4) == 4, "input refused after loopback");
+
+    T_CASE("machine reset empties the FIFO and notifies");
+    serial8250_receive(&g_uart, in, sizeof(in));
+    g_space_calls = 0;
+    serial8250_reset(&g_uart);
+    CHECK(g_space_calls > 0, "reset emptied the FIFO without notifying");
+    CHECK(!(serial_in(UART_LSR) & UART_LSR_DR), "FIFO not empty after reset");
 }
 
 int main(int argc, char **argv)
@@ -335,6 +409,8 @@ int main(int argc, char **argv)
     CHECK((serial_in(UART_MCR) & UART_MCR_LOOP) == 0, "MCR.LOOP left set: 0x%02x",
           serial_in(UART_MCR));
     CHECK(serial_in(UART_LCR) == 0, "LCR not restored: 0x%02x", serial_in(UART_LCR));
+
+    check_rx_backpressure();
 
     return T_SUMMARY();
 }
