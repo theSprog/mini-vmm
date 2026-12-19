@@ -87,9 +87,9 @@ run_case "stdin EOF: handler removes stdin once, io thread stops cleanly" \
     sh -c 'true | timeout 60 "$@"' _ "$VMM" -v --mode linux --no-reboot --mem "$MEM" \
         --initrd "$INITRD" --append "rdinit=/nonexistent" "$VMLINUX"
 expect_rc 0
-n_eof="$(printf '%s\n' "$CUR_OUT" | grep -ac 'console: stdin EOF')"
+n_eof="$(printf '%s\n' "$CUR_OUT" | grep -ac 'chardev stdio: stdin EOF')"
 if [ "$n_eof" != 1 ]; then
-    printf '   %sFAIL%s "console: stdin EOF" logged %s times, want 1\n' \
+    printf '   %sFAIL%s "chardev stdio: stdin EOF" logged %s times, want 1\n' \
         "$C_RED" "$C_RST" "$n_eof"
     CUR_BAD=1
 fi

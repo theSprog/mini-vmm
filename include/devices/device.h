@@ -15,10 +15,12 @@
 #ifndef DEVICES_DEVICE_H
 #define DEVICES_DEVICE_H
 
+#include <stdbool.h>
 #include <stdio.h>
 
 struct boot_devices;
 struct blockdev;
+struct chardev;
 struct event_loop;
 struct netdev;
 struct opts;
@@ -51,12 +53,19 @@ struct vmm_device_type {
     /* 整机复位（reset.h）时调用，参数是 d->dev。attach 成功后由
      * vmm_device_attach 登记；NULL 表示设备没有需要复位的状态 */
     void (*reset)(void *dev);
+    /* 非 NULL 表示可以在运行时由 monitor 的 device_add / device_del 增删。
+     * 在 I/O 线程上调用，撤销 attach 做的一切并释放 d->dev。可热插拔的
+     * 类型没有 reset：复位回调登记了就撤不掉，它的状态由所在的总线复位 */
+    void (*unplug)(const struct vmm_device *d);
 };
 
 struct vmm_device {
     const struct vmm_device_type *type;
     void *dev;
     const char *arg;               /* 原始参数，报错用；指向 argv，进程内有效 */
+    /* id= 属性（拷贝），没有时为 NULL。每种设备都接受，同一台 VM 里不重复，
+     * monitor 的 device_del 和其它设备（例如端口的 bus=）用它找设备 */
+    char *id;
     /* netdev= 属性的值（拷贝），没有这个属性时为 NULL。解析阶段只记下名字，
      * 因为 --netdev 可以写在 --device 后面；全部解析完由 netdev_link
      * 解析成 net（见 net/netdev.h） */
@@ -66,14 +75,22 @@ struct vmm_device {
      * （见 block/blockdev.h） */
     char *drive_id;
     struct blockdev *blk;
+    /* chardev= 属性，由 chardev_link（启动时）或 chardev_claim（device_add）
+     * 解析成 chr（见 chardev/chardev.h） */
+    char *chardev_id;
+    struct chardev *chr;
 };
 
-/* 解析阶段。失败时已打印原因 */
-int  vmm_device_parse(const char *arg, struct vmm_device *out);
+/* 解析阶段。hotplug 表示来自 device_add，只接受可热插拔的类型，别的类型
+ * 返回 VMM_ERR_UNSUPPORTED。失败时已打印原因 */
+int  vmm_device_parse(const char *arg, struct vmm_device *out, bool hotplug);
 
 /* 挂载阶段 */
 int  vmm_device_attach(const struct vmm_device *d,
                        const struct vmm_attach_ctx *ctx);
+
+/* 释放 vmm_device_parse 分配的属性拷贝（不碰 d->dev） */
+void vmm_device_free_props(struct vmm_device *d);
 
 /* --device help 的输出 */
 void vmm_device_list_types(FILE *f);

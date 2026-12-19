@@ -2,9 +2,13 @@
 """tests/guest_shell.py — 启动 VMM，在 guest 的 shell 里依次执行命令
 
 用法：
-  guest_shell.py --timeout 60 [--login USER] [--cmd CMD | --host CMD | --reboot CMD]... (--stop CMD [--stop-after TEXT] | --stop-host CMD) -- VMM [VMM 参数...]
+  guest_shell.py --timeout 60 [--pty] [--login USER] [--cmd CMD | --host CMD | --reboot CMD]... (--stop CMD [--stop-after TEXT] | --stop-host CMD) -- VMM [VMM 参数...]
 
 VMM 的 stdin 接一个管道，stdout/stderr 合并后原样转发到本进程的 stdout。
+--pty 时三者都接一个伪终端的从端，VMM 是这个终端所在会话的首进程、前台
+进程组，和在真终端里运行一样（raw 模式、SIGWINCH）；--host 命令的环境
+变量 VMM_TTY 是从端的路径，`stty -F "$VMM_TTY" rows R cols C` 改终端大小，
+内核随即给 VMM 发 SIGWINCH。
 每条 --cmd 都等 shell 打印出提示符之后才发送；--stop（poweroff -f、
 reboot -f、exit 等）发出后不再等提示符，等 VMM 进程自己退出。
 
@@ -48,19 +52,23 @@ journalctl 不开分页器、不输出颜色，分页器会停在那里等按键
 约束：
 - 提示符的格式来自 tools/build_initramfs.sh 写的 /etc/profile 里的 PS1
   （'[guest \\w]# '），两边要一起改。
-- 单条命令（含换行）不能超过串口 RX 缓冲区能存的 255 字节：src/console.c
-  逐字节往缓冲区里推，guest 读走之前满了就丢。超长命令在这里直接拒绝。
+- 单条命令（含换行）不能超过串口 RX 缓冲区能存的 255 字节：终端输入
+  逐字节推进 COM1 的缓冲区，guest 读走之前满了就丢。超长命令在这里直接
+  拒绝。
 - 超时时在输出末尾写明卡在哪一步，这条诊断写进 stdout 而不是 stderr，
   因为调用方只断言和打印 stdout。
 """
 
 import argparse
+import fcntl
 import os
 import re
 import select
 import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 
 # 与 /etc/profile 的 PS1='[guest \w]# ' 对应；\w 是当前目录，不含 ']' 和换行
@@ -108,6 +116,9 @@ def parse_args(argv):
                    help="command that reboots the guest, e.g. 'systemctl "
                         "reboot'; later steps wait for the prompt after the "
                         "next login (requires --login)")
+    p.add_argument("--pty", action="store_true",
+                   help="run the VMM on a pseudo terminal it controls; host "
+                        "commands get its path in VMM_TTY")
     p.add_argument("--login", metavar="USER",
                    help="log in as USER (empty password) whenever a getty "
                         "'login:' prompt appears, then switch the shell to "
@@ -159,10 +170,12 @@ def note(msg):
     emit(f"\n[guest_shell] {msg}\n".encode())
 
 
-def run_host(cmd, pid, deadline):
+def run_host(cmd, pid, tty, deadline):
     # 超时只兜底 host 命令自己卡住，用整个用例剩下的时间
     emit(f"\n[host] $ {cmd}\n".encode())
     env = dict(os.environ, VMM_PID=str(pid))
+    if tty:
+        env["VMM_TTY"] = tty
     try:
         r = subprocess.run(["sh", "-c", cmd], env=env, stdin=subprocess.DEVNULL,
                            stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -184,6 +197,26 @@ def kill(proc):
         proc.wait()
 
 
+def start_vmm(a):
+    """启动 VMM，返回 (proc, 写 fd, 读 fd, 伪终端从端路径或 None)"""
+    if not a.pty:
+        proc = subprocess.Popen(a.vmm, stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT)
+        assert proc.stdin is not None and proc.stdout is not None
+        return proc, proc.stdin.fileno(), proc.stdout.fileno(), None
+    master, slave = os.openpty()
+    tty = os.ttyname(slave)
+    # 一个已知的初始大小：从 0x0 开始时 guest 分不清“没收到”和“就是 0”
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
+    # setsid 之后把从端设为控制终端，VMM 就在前台进程组里
+    proc = subprocess.Popen(a.vmm, stdin=slave, stdout=slave, stderr=slave,
+                            start_new_session=True,
+                            preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
+    os.close(slave)
+    return proc, master, master, tty
+
+
 def main(argv):
     a = parse_args(argv)
     if a.stop is not None:
@@ -197,19 +230,15 @@ def main(argv):
     labels.append(last)
 
     try:
-        proc = subprocess.Popen(a.vmm, stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+        proc, wfd, fd, tty = start_vmm(a)
     except OSError as e:
         print(f"guest_shell.py: cannot run {a.vmm[0]}: {e}", file=sys.stderr)
         return 2
-    assert proc.stdin is not None and proc.stdout is not None
 
     deadline = time.monotonic() + a.timeout
     out = bytearray()
     scan_from = 0       # 下一个提示符只在这之后找，旧提示符不算数
     sent = 0            # 已完成的步骤数
-    fd = proc.stdout.fileno()
     stdin_ok = True
     login_from = 0      # 下一个登录提示只在这之后找
     login_at = None     # 已发用户名、等 bash 提示符时，从这里找
@@ -218,9 +247,8 @@ def main(argv):
     def send(line):
         nonlocal stdin_ok
         try:
-            proc.stdin.write(line.encode() + b"\n")
-            proc.stdin.flush()
-        except BrokenPipeError:
+            os.write(wfd, line.encode() + b"\n")
+        except OSError:
             stdin_ok = False
 
     while True:
@@ -256,7 +284,7 @@ def main(argv):
                 break
             kind, c = steps[sent]
             if kind == "host":
-                run_host(c, proc.pid, deadline)
+                run_host(c, proc.pid, tty, deadline)
                 sent += 1
                 continue
             scan_from = end
@@ -285,7 +313,10 @@ def main(argv):
         r, _, _ = select.select([fd], [], [], left)
         if not r:
             continue
-        chunk = os.read(fd, 65536)
+        try:
+            chunk = os.read(fd, 65536)
+        except OSError:
+            chunk = b""     # 伪终端的从端全部关闭后主端读出 EIO
         if not chunk:
             break       # EOF：VMM 退出（或关掉了输出）
         emit(chunk)
@@ -293,9 +324,13 @@ def main(argv):
 
     if sent < len(steps):
         note(f"VMM output ended before {labels[sent]} was sent")
+    # 管道模式下 wfd 属于 proc.stdin，要经文件对象关，否则它析构时再关一次
     try:
-        proc.stdin.close()
-    except BrokenPipeError:
+        if proc.stdin is not None:
+            proc.stdin.close()
+        else:
+            os.close(wfd)
+    except OSError:
         pass
     try:
         rc = proc.wait(timeout=max(deadline - time.monotonic(), 0))

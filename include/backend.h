@@ -8,13 +8,16 @@
  *   - 一个后端只接一个前端：两个前端共用一个后端时，收到的数据该给谁、
  *     谁的缓存算数都没有定义；
  *   - 每个后端都有前端：没有前端的后端是漏写了 --device，后端照样会被
- *     打开，guest 里却没有对应的设备，看起来一切正常。
+ *     打开，guest 里却没有对应的设备，看起来一切正常。可以在运行时由
+ *     device_add 接上前端的后端（optional）例外。
  *
  * 每类后端的结构体以 BACKEND_HDR 开头，字段既能按 nd->id 直接访问，也能
  * 作为 struct backend_hdr 交给 backend_link。
  */
 #ifndef BACKEND_H
 #define BACKEND_H
+
+#include <stdbool.h>
 
 /* id 的长度上限。QEMU 对 id 没有长度限制，这里只是为了定长存储 */
 #define BACKEND_ID_MAX  32
@@ -43,6 +46,7 @@ struct backend_kind {
     const char *opt;        /* 定义它的选项，如 "--netdev" */
     const char *prop;       /* --device 里引用它的属性，如 "netdev" */
     const char *frontend;   /* 需要它的前端，如 "a NIC"，用于“没有前端”的提示 */
+    bool        optional;   /* 允许没有前端 */
     /* d 引用的 id，没有引用时为 NULL */
     const char *(*ref)(const struct vmm_device *d);
     /* 把解析出的后端交给 d */

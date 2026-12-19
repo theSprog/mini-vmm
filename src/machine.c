@@ -4,8 +4,8 @@
 
 #include "vmm.h"
 #include "machine.h"
-#include "console.h"
 #include "power.h"
+#include "smp.h"
 #include "boot/linux_boot.h"
 #include "boot/payload.h"
 #include "devices/debug_port.h"
@@ -16,6 +16,8 @@
 #include "devices/serial8250.h"
 #include "block/blockdev.h"
 #include "net/netdev.h"
+#include "chardev/chardev.h"
+#include "devices/hotplug.h"
 
 int machine_init(struct machine *m, struct vmm_vm *vm,
                  struct event_loop *loop)
@@ -35,6 +37,41 @@ int machine_init(struct machine *m, struct vmm_vm *vm,
     r = serial8250_attach(vm, &m->com1, SERIAL_COM1_BASE, SERIAL_COM1_IRQ);
     if (r == VMM_OK)
         r = vmm_register_reset(vm, "serial8250", serial8250_reset, &m->com1);
+    return r;
+}
+
+/* COM1 当 stdio 的默认前端：没有端口用 chardev=引用 stdio 时，终端的输入
+ * 进串口。串口 FIFO 满了就丢，和真的 UART 一样 */
+static size_t com1_receive(void *opaque, const uint8_t *buf, size_t len)
+{
+    struct serial8250 *s = opaque;
+    size_t i;
+
+    for (i = 0; i < len; i++)
+        serial8250_push_rx(s, buf[i]);
+    return len;
+}
+
+static const struct chardev_frontend com1_fe = { .receive = com1_receive };
+
+static void user_quit(void *opaque)
+{
+    struct vmm_vm *vm = opaque;
+
+    vm->user_stop = true;
+    vm_request_quit(vm);
+}
+
+/* chardev 在设备 attach 之前打开：端口 attach 时据此知道 host 侧是否已连上
+ * （stdio 总是连着的）。guest 输入要等 evl_start 之后才会进来 */
+static int open_chardevs(struct machine *m)
+{
+    int r = chardev_stdio_open(m->loop, user_quit, m->vm);
+
+    if (r == VMM_OK)
+        m->console = true;
+    if (r == VMM_OK)
+        r = chardev_open_all(m->loop);
     return r;
 }
 
@@ -86,11 +123,19 @@ static int pc_attach(struct machine *m)
         if (r != VMM_OK)
             return r;
     }
+    r = open_chardevs(m);
+    if (r != VMM_OK)
+        return r;
     for (i = 0; i < cfg->nr_devices; i++) {
         r = vmm_device_attach(&cfg->devices[i], &ctx);
         if (r != VMM_OK)
             return r;
     }
+    if (!chardev_stdio()->user)
+        chardev_set_frontend(chardev_stdio(), &com1_fe, &m->com1);
+    r = hotplug_init(&ctx, vm->cfg.devices, cfg->nr_devices);
+    if (r != VMM_OK)
+        return r;
     /* 网卡 attach 时登记了收帧回调，之后才能打开后端开始收帧 */
     for (i = 0; i < cfg->nr_netdevs; i++) {
         r = netdev_open(cfg->netdevs[i], m->loop);
@@ -114,10 +159,6 @@ int machine_boot(struct machine *m)
     r = linux_boot_load(vm, &m->pci, &m->boot);
     if (r != VMM_OK)
         return r;
-    r = console_start(vm, &m->com1, m->loop);
-    if (r != VMM_OK)
-        return r;
-    m->console = true;
     /* 只有 PC 平台有复位来源（i8042）。要在第一次 KVM_RUN 之前存，存下的
      * 才是上电状态 */
     return vm_power_on_save(vm);
@@ -133,5 +174,5 @@ int machine_reload(void *opaque)
 void machine_stop(struct machine *m)
 {
     if (m->console)
-        console_stop();
+        chardev_close_all();
 }

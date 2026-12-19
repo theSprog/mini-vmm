@@ -36,7 +36,7 @@ struct machine {
     struct serial8250  com1;
     struct pci_bus     pci;        /* 只有 PC 平台初始化 */
     struct boot_devices boot;      /* 设备 attach 时登记，装载 Linux 时用 */
-    bool               console;    /* host stdin 已接到 COM1，退出时要恢复终端 */
+    bool               console;    /* chardev 已打开，退出时要关掉并恢复终端 */
 };
 
 int  machine_init(struct machine *m, struct vmm_vm *vm,

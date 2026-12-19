@@ -13,6 +13,7 @@
 #include "virtio/blk.h"
 #include "virtio/net.h"
 #include "virtio/rng.h"
+#include "virtio/serial.h"
 
 static const struct vmm_device_type *const device_types[] = {
     &ahci_device_type,
@@ -26,6 +27,10 @@ static const struct vmm_device_type *const device_types[] = {
     &virtio_net_mmio_device_type,
     &virtio_rng_pci_device_type,
     &virtio_rng_mmio_device_type,
+    &virtio_serial_pci_device_type,
+    &virtio_serial_mmio_device_type,
+    &virtconsole_device_type,
+    &virtserialport_device_type,
 };
 
 #define NR_DEVICE_TYPES  (sizeof(device_types) / sizeof(device_types[0]))
@@ -39,7 +44,34 @@ void vmm_device_list_types(FILE *f)
         fprintf(f, "  %-14s %s\n", device_types[i]->name, device_types[i]->desc);
 }
 
-int vmm_device_parse(const char *arg, struct vmm_device *out)
+/* 类型自己的属性，加上每种设备都有的 id */
+static int check_keys(const struct opts *o, const struct vmm_device_type *t)
+{
+    const char *allowed[64];
+    size_t n = 0;
+
+    while (t->props[n] && n < sizeof(allowed) / sizeof(allowed[0]) - 2) {
+        allowed[n] = t->props[n];
+        n++;
+    }
+    allowed[n++] = "id";
+    allowed[n] = NULL;
+    return opts_check_keys(o, allowed);
+}
+
+/* 属性 key 的值拷贝到 *out，没有这个属性时 *out 为 NULL */
+static int copy_prop(const struct opts *o, const char *key, char **out)
+{
+    const char *v = opts_get(o, key);
+
+    *out = NULL;
+    if (!v)
+        return VMM_OK;
+    *out = strdup(v);
+    return *out ? VMM_OK : VMM_ERR_NOMEM;
+}
+
+int vmm_device_parse(const char *arg, struct vmm_device *out, bool hotplug)
 {
     const struct vmm_device_type *t = NULL;
     struct opts o;
@@ -66,34 +98,46 @@ int vmm_device_parse(const char *arg, struct vmm_device *out)
         r = VMM_ERR_INVAL;
         goto out;
     }
-    r = opts_check_keys(&o, t->props);
+    if (hotplug && !t->unplug) {
+        vmm_err("device_add %s: '%s' does not support hotplug", arg, driver);
+        r = VMM_ERR_UNSUPPORTED;
+        goto out;
+    }
+    r = check_keys(&o, t);
     if (r != VMM_OK)
         goto out;
 
+    memset(out, 0, sizeof(*out));
     out->type = t;
     out->arg = arg;
-    out->net = NULL;
-    out->netdev_id = NULL;
-    out->blk = NULL;
-    out->drive_id = NULL;
-    if (opts_get(&o, "netdev")) {
-        out->netdev_id = strdup(opts_get(&o, "netdev"));
-        if (!out->netdev_id) {
-            r = VMM_ERR_NOMEM;
-            goto out;
-        }
+    r = copy_prop(&o, "id", &out->id);
+    if (r == VMM_OK && out->id && !opts_id_wellformed(out->id)) {
+        vmm_err("--device %s: invalid id '%s' (a letter followed by letters, "
+                "digits, '-', '.' or '_')", arg, out->id);
+        r = VMM_ERR_INVAL;
     }
-    if (opts_get(&o, "drive")) {
-        out->drive_id = strdup(opts_get(&o, "drive"));
-        if (!out->drive_id) {
-            r = VMM_ERR_NOMEM;
-            goto out;
-        }
-    }
-    r = t->create(&o, &out->dev);
+    if (r == VMM_OK)
+        r = copy_prop(&o, "netdev", &out->netdev_id);
+    if (r == VMM_OK)
+        r = copy_prop(&o, "drive", &out->drive_id);
+    if (r == VMM_OK)
+        r = copy_prop(&o, "chardev", &out->chardev_id);
+    if (r == VMM_OK)
+        r = t->create(&o, &out->dev);
+    if (r != VMM_OK)
+        vmm_device_free_props(out);
 out:
     opts_free(&o);
     return r;
+}
+
+void vmm_device_free_props(struct vmm_device *d)
+{
+    free(d->id);
+    free(d->netdev_id);
+    free(d->drive_id);
+    free(d->chardev_id);
+    d->id = d->netdev_id = d->drive_id = d->chardev_id = NULL;
 }
 
 int vmm_device_attach(const struct vmm_device *d,

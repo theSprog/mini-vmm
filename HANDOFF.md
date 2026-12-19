@@ -36,7 +36,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 
 ## 测试环境
 
-- **测试要在带 pty 的环境下也跑一遍。** 通过无 pty 的 ssh 运行时 stdin 不是终端，碰不到进程组和 SIGTTOU 那类问题（见 `src/console.c` 的注释），而用户是在交互式终端里跑测试的。用 `python3 -c 'import pty; pty.spawn(["/bin/sh","-c","..."])'` 复现。不要用 `script` 管道，它会挂住；也不要在 pty 里用 `bash -c`，它会被用户的 profile 切到 zsh。
+- **测试要在带 pty 的环境下也跑一遍。** 通过无 pty 的 ssh 运行时 stdin 不是终端，碰不到进程组和 SIGTTOU 那类问题（见 `src/chardev/stdio.c` 的注释），而用户是在交互式终端里跑测试的。用 `python3 -c 'import pty; pty.spawn(["/bin/sh","-c","..."])'` 复现。不要用 `script` 管道，它会挂住；也不要在 pty 里用 `bash -c`，它会被用户的 profile 切到 zsh。
 - **人工运行 VMM 时用 `timeout --foreground`**，不带 `--foreground` 时 VMM 会被放进后台进程组，guest 输入被禁用。
 - 给 guest shell 送命令、写断言标记的规则见 `tests/README.md`。
 
@@ -62,7 +62,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `blog/10`、`blog/11` |
 | PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/irqchip.c`、split 模式的 `src/devices/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/38` |
 | 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/06`、`blog/07`、`blog/39`、`blog/40` |
-| I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/console.c` | `blog/14` |
+| I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/chardev/stdio.c` | `blog/14` |
 | exit 统计、KVM 二进制统计 | `src/exit_stats.c`、`src/kvm_stats.c`、`src/vcpu.c` 和 `src/io_bus.c` 的分发路径 | `blog/15` |
 | PCI 总线、BAR 路由、PCI0 的 `_CRS`/`_PRT`、AML 编码 | `src/pci/`、`src/boot/aml.c`、`src/boot/acpi.c`、`src/boot/mptable.c` | `blog/16`、`blog/17` |
 | gdb 远程协议、整机暂停、guest debug 与断点 | `src/gdb/`、`src/vcpu.c` 的 `KVM_EXIT_DEBUG`、`src/smp.c` 的 `vm_request_stop` | `blog/30` |
@@ -74,6 +74,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/48` |
 | virtio MMIO transport、设备类型和 transport 的绑定、ACPI 与内核命令行两种发现方式及各自的中断线 | `src/virtio/mmio_transport.c`、`src/virtio/bind.c`、`include/boot/boot_devices.h`、`src/boot/acpi.c` 和 `src/boot/linux_boot.c` 里描述 virtio-mmio 的部分 | `blog/51` |
 | vhost 前端、vhost-vdpa 后端、offloaded virtio 设备、call eventfd 在 irqfd 与中转之间切换 | `src/vhost/`、`src/virtio/virtio.c` 的 offloaded 分支、`src/pci/msi.c` 的 `msix_irqfd_changed` | `blog/50` |
+| chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/53` |
 
 ## 已知的小缺口
 

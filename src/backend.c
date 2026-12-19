@@ -58,7 +58,7 @@ int backend_link(const struct backend_kind *k, struct vmm_device *devs,
     }
 
     for (i = 0; i < nr; i++)
-        if (!bes[i]->user) {
+        if (!bes[i]->user && !k->optional) {
             vmm_err("%s %s: not used by any --device (%s needs %s=%s)",
                     k->opt, bes[i]->arg, k->frontend, k->prop,
                     bes[i]->id);

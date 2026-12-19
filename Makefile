@@ -59,6 +59,11 @@ SRCS := \
 	src/devices/pci_test.c \
 	src/devices/edu.c \
 	src/devices/device.c \
+	src/devices/hotplug.c \
+	src/chardev/chardev.c \
+	src/chardev/chardev_monitor.c \
+	src/chardev/socket.c \
+	src/chardev/stdio.c \
 	src/backend.c \
 	src/net/netdev.c \
 	src/net/tap.c \
@@ -66,7 +71,6 @@ SRCS := \
 	src/opts.c \
 	src/devices/rtc.c \
 	src/devices/pvpanic.c \
-	src/console.c \
 	src/io/event_loop.c \
 	src/kvm_stats.c \
 	src/exit_stats.c \
@@ -86,6 +90,8 @@ SRCS := \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
 	src/virtio/net.c \
+	src/virtio/serial.c \
+	src/virtio/serial_monitor.c \
 	src/vhost/vhost.c \
 	src/vhost/vdpa.c
 
@@ -281,6 +287,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_mmio_test \
              $(BUILD)/tests/virtio_blk_test \
              $(BUILD)/tests/virtio_net_test \
+             $(BUILD)/tests/virtio_serial_test \
+             $(BUILD)/tests/chardev_test \
              $(BUILD)/tests/vdpa_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
@@ -443,6 +451,16 @@ $(BUILD)/tests/virtio_net_test: tests/unit/virtio_net_test.c src/virtio/net.c \
                                 src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread -Wl,--wrap=vq_kick_enable
+
+$(BUILD)/tests/virtio_serial_test: tests/unit/virtio_serial_test.c src/virtio/serial.c \
+                                   src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/chardev_test: tests/unit/chardev_test.c src/chardev/chardev.c \
+                             src/chardev/socket.c src/chardev/stdio.c src/backend.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhost.c \
                          src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \

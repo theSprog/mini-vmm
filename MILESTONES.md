@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | vfio-pci · postcopy · vfio-migration |
@@ -583,10 +583,10 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 
 依赖: virtio-pci · 参考: OASIS VirtIO Spec（Console Device）、`linux/virtio_console.h`
 
-- [ ] guest 能以 `console=hvc0` 把控制台放到 virtio-console 上，登录和交互正常
-- [ ] 协商 `VIRTIO_CONSOLE_F_MULTIPORT` 后经 control queue 完成端口的添加、命名和打开状态通知，带名字的端口在 host 侧对应 unix socket，guest 内 `/dev/virtio-ports/<name>` 与 host 双向通信
-- [ ] monitor 命令在运行时增删端口，guest 里的设备节点随之出现和消失；host 端 socket 断开时 guest 侧读到端口关闭
-- [ ] 协商 `VIRTIO_CONSOLE_F_SIZE` 后，host 终端改变窗口大小，guest 里 `stty size` 随之改变
+- [x] guest 能以 `console=hvc0` 把控制台放到 virtio-console 上，登录和交互正常
+- [x] 协商 `VIRTIO_CONSOLE_F_MULTIPORT` 后经 control queue 完成端口的添加、命名和打开状态通知，带名字的端口在 host 侧对应 unix socket，guest 内 `/dev/virtio-ports/<name>` 与 host 双向通信
+- [x] monitor 命令在运行时增删端口，guest 里的设备节点随之出现和消失；host 端 socket 断开时 guest 侧读到端口关闭
+- [x] 协商 `VIRTIO_CONSOLE_F_SIZE` 后，host 终端改变窗口大小，guest 里 `stty size` 随之改变
 
 ### virtio-scsi — SCSI 控制器
 

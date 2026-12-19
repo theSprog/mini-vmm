@@ -56,6 +56,11 @@ extern int vmm_log_level;   /* 0=err 1=warn 2=info 3=debug */
 void vmm_log(int level, const char *file, int line, const char *fmt, ...)
     __attribute__((format(printf, 4, 5)));
 
+/* 把本线程之后的第一条 ERR 日志另存一份到 buf（日志照常打印），buf 为 NULL
+ * 时停止。解析和挂接设备的函数只经 vmm_err 报告原因，monitor 命令用它把这个
+ * 原因放进 ERR 回复，否则客户端只能去翻 VMM 的 stderr */
+void vmm_log_capture(char *buf, size_t size);
+
 #define vmm_err(...)   vmm_log(0, __FILE__, __LINE__, __VA_ARGS__)
 #define vmm_warn(...)  vmm_log(1, __FILE__, __LINE__, __VA_ARGS__)
 #define vmm_info(...)  vmm_log(2, __FILE__, __LINE__, __VA_ARGS__)

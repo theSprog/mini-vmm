@@ -17,6 +17,8 @@
 #include "devices/device.h"
 #include "net/netdev.h"
 #include "block/blockdev.h"
+#include "chardev/chardev.h"
+#include "devices/hotplug.h"
 
 /* 长模式 payload 的默认载入地址。
  * 必须避开 [0x1000, 0x205000)（GDT + 四级页表最坏情况占用），
@@ -114,11 +116,16 @@ void vmm_usage(const char *prog)
 "                           slots 1, 2, ... in command line order.\n"
 "                           Syntax follows QEMU -device: ',,' is a literal\n"
 "                           comma, a property may appear only once.\n"
+"                           Every device accepts id=ID, unique per VM.\n"
 "                           --device help lists the drivers\n"
 "  --netdev TYPE,id=ID[,PROP=VALUE...]\n"
 "                         linux: add a network backend for the NIC whose\n"
 "                           netdev= names ID; each backend serves exactly\n"
 "                           one NIC. --netdev help lists the types\n"
+"  --chardev TYPE,id=ID[,PROP=VALUE...]\n"
+"                         linux: add a character backend for the serial port\n"
+"                           whose chardev= names ID; a chardev may stay unused\n"
+"                           until device_add. --chardev help lists the types\n"
 "  --drive id=ID,file=PATH[,format=raw][,readonly=on]\n"
 "                         linux: add a raw disk image for the disk controller\n"
 "                           whose drive= names ID; each drive serves exactly\n"
@@ -197,6 +204,7 @@ struct parse_state {
     /* 这两个选项的默认值也是合法的取值，只看 cfg 分不出用户写没写 */
     bool irqchip_given;
     bool reinject_given;
+    bool chardev_given;
 };
 
 /* ---- 每个选项一个处理函数：arg 是选项的参数（不带参数的选项为 NULL），
@@ -411,7 +419,7 @@ static int opt_device(struct parse_state *st, char *arg)
         exit(0);
     }
     if (check_room(cfg->nr_devices, "--device") != VMM_OK ||
-        vmm_device_parse(arg, &cfg->devices[cfg->nr_devices]) != VMM_OK)
+        vmm_device_parse(arg, &cfg->devices[cfg->nr_devices], false) != VMM_OK)
         return VMM_ERR_INVAL;
     cfg->nr_devices++;
     return VMM_OK;
@@ -430,6 +438,18 @@ static int opt_netdev(struct parse_state *st, char *arg)
         return VMM_ERR_INVAL;
     cfg->nr_netdevs++;
     return VMM_OK;
+}
+
+static int opt_chardev(struct parse_state *st, char *arg)
+{
+    struct chardev *c;
+
+    if (!strcmp(arg, "help")) {
+        chardev_list_types(stdout);
+        exit(0);
+    }
+    st->chardev_given = true;
+    return chardev_parse("--chardev", arg, false, &c);
 }
 
 static int opt_drive(struct parse_state *st, char *arg)
@@ -510,6 +530,7 @@ static const struct cli_option options[] = {
     { "--device",         true,  opt_device },
     { "--netdev",         true,  opt_netdev },
     { "--drive",          true,  opt_drive },
+    { "--chardev",        true,  opt_chardev },
     { "--walk",           true,  opt_walk },
     { "--dump",           true,  opt_dump },
 };
@@ -581,6 +602,7 @@ static int check_payload_mode(const struct parse_state *st)
         { cfg->nr_devices,   "--device requires --mode linux" },
         { cfg->nr_netdevs,   "--netdev requires --mode linux" },
         { cfg->nr_drives,    "--drive requires --mode linux" },
+        { st->chardev_given, "--chardev requires --mode linux" },
         { cfg->no_reboot,    "--no-reboot requires --mode linux" },
         /* 裸 payload 模式不创建任何中断控制器 */
         { st->irqchip_given,  "--kernel-irqchip requires --mode linux" },
@@ -658,12 +680,16 @@ int vmm_config_parse_args(struct vmm_config *cfg, int argc, char **argv)
     if (r != VMM_OK)
         return r;
 
-    /* --netdev、--drive 可以写在引用它们的 --device 之后，所以引用要等
-     * 全部解析完。两边都检查完再返回，一次报出所有引用错误 */
+    /* --netdev、--drive、--chardev 可以写在引用它们的 --device 之后，所以
+     * 引用要等全部解析完。全部检查完再返回，一次报出所有引用错误 */
     r = netdev_link(cfg->devices, cfg->nr_devices,
                     cfg->netdevs, cfg->nr_netdevs);
     if (blockdev_link(cfg->devices, cfg->nr_devices,
-                      cfg->drives, cfg->nr_drives) != VMM_OK || r != VMM_OK)
+                      cfg->drives, cfg->nr_drives) != VMM_OK)
+        r = VMM_ERR_INVAL;
+    if (chardev_link(cfg->devices, cfg->nr_devices) != VMM_OK)
+        r = VMM_ERR_INVAL;
+    if (vmm_device_check_ids(cfg->devices, cfg->nr_devices) != VMM_OK || r != VMM_OK)
         return VMM_ERR_INVAL;
 
     if (is_linux) {

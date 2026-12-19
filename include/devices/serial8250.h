@@ -38,7 +38,7 @@ struct serial8250 {
     uint8_t dll;
     uint8_t dlm;
 
-    /* 接收 FIFO：由 I/O 线程（src/console.c 的回调）写入，guest 读 RBR 取出 */
+    /* 接收 FIFO：由 I/O 线程（chardev 的前端回调）写入，guest 读 RBR 取出 */
     uint8_t  rx_buf[SERIAL_RX_BUF];
     uint32_t rx_head;
     uint32_t rx_tail;

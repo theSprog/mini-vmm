@@ -113,7 +113,7 @@ src/
   mem.c  mem_backend.c  guest 内存区域与 GPA → HVA；承载 guest RAM 的 host 内存（--mem-backend）
   io_bus.c  io_lock.c   PIO/MMIO 地址表与分发；设备大锁及 I/O 线程对 vCPU 的让出
   kvm_wrappers.c        KVM ioctl 封装
-  console.c  log.c      host stdin → 串口；日志
+  log.c                 日志
   monitor*.c            运行时控制接口的协议与命令
   exit_stats.c  kvm_stats.c   exit 统计与 KVM 二进制统计
   arch/                 vendor 相关（amd/ 同时服务 AMD 和海光）
@@ -123,6 +123,7 @@ src/
   virtio/               virtqueue（split、packed）、transport、设备语义
   vhost/                把 virtqueue 交给内核处理方的前端（vhost ioctl）；vhost-vdpa 后端
   block/  net/          磁盘与网络后端
+  chardev/              字符后端（终端、unix socket）：按 id 引用，前端是串口或 virtio console 端口
   io/                   事件循环（I/O 线程）
   gdb/                  gdb 远程协议与 guest 调试
 include/                与 src/ 同构的头文件

@@ -17,8 +17,9 @@
 #include "mem_backend.h"
 
 #define VMM_MAX_VCPUS        32
-/* --device 的上限：PCI 总线 32 个 slot 去掉 host bridge（pci/pci.h） */
-#define VMM_MAX_DEVICES      31
+/* --device 的上限。PCI 设备另受总线 slot 数限制，由 PCI 总线在 attach 时
+ * 报错；不占 slot 的设备（virtio-serial 的端口）也算在这里，所以留出余量 */
+#define VMM_MAX_DEVICES      64
 
 /* 默认 guest RAM：128 MiB。
  * 注意：长模式 payload 要往 GPA 0x500000 (5 MiB) 写数据，2 MiB 内存是不够的，
@@ -71,8 +72,8 @@ struct vmm_config {
     /* VM 停下后把 exit 统计写到这里（--exit-stats），"-" 表示 stderr */
     const char *exit_stats_path;
 
-    /* --device 给出的 PCI 设备，按命令行顺序占 slot 1 起的位置。
-     * 上限是总线上除 host bridge 之外的 slot 数。 */
+    /* --device 给出的设备，按命令行顺序 attach；PCI 设备按这个顺序占
+     * slot 1 起的位置 */
     struct vmm_device devices[VMM_MAX_DEVICES];
     int         nr_devices;
 

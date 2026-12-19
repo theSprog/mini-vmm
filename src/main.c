@@ -21,6 +21,9 @@
 #include "machine.h"
 #include "net/netdev.h"
 #include "block/blockdev.h"
+#include "chardev/chardev.h"
+#include "devices/hotplug.h"
+#include "virtio/serial.h"
 #include "smp.h"
 #include "io/event_loop.h"
 #include "exit_stats.h"
@@ -77,6 +80,13 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
     /* PCI 总线只在 PC 平台初始化 */
     if (r == VMM_OK && m->pci.vm)
         r = pci_monitor_register(mon, &m->pci);
+    /* 运行时增删的设备和后端只在 PC 平台有 */
+    if (r == VMM_OK && m->pci.vm)
+        r = hotplug_monitor_register(mon);
+    if (r == VMM_OK && m->pci.vm)
+        r = chardev_monitor_register(mon, loop);
+    if (r == VMM_OK && m->pci.vm)
+        r = virtio_serial_monitor_register(mon);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;
@@ -150,7 +160,7 @@ int main(int argc, char **argv)
     if (r != VMM_OK)
         goto close_stats;
 
-    /* 后端 fd 在 guest 启动前注册（console_start 等），evl_start 放在
+    /* 后端 fd 在 guest 启动前注册（chardev 等），evl_start 放在
      * vm_run 之前，这样注册阶段处理器表只有主线程在写 */
     r = evl_init(&loop);
     if (r == VMM_OK)
@@ -181,6 +191,8 @@ out:
         monitor_close(&mon);
     /* 先于 vm_destroy：gdbstub 线程可能还在用 vCPU fd 和 guest 内存 */
     gdbstub_destroy(&vm);
+    /* 启动失败时 machine_stop 没有机会运行，socket 文件和终端在这里收拾 */
+    chardev_close_all();
     evl_destroy(&loop);
     for (i = 0; i < cfg.nr_netdevs; i++)
         netdev_close(cfg.netdevs[i]);
