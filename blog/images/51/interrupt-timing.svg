@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="400" viewBox="0 0 1000 400" role="img" aria-labelledby="t d">
+<title id="t">电平中断应答与 EOI</title><desc id="d">设备置位后拉高 IRQ；Guest 读状态，再写 ACK 清除设备位及 IRQ 电平，最后执行中断结束操作。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:16px}.small{font-size:14px;fill:#526577}.wave{fill:none;stroke:#26846d;stroke-width:3;stroke-linejoin:round}.guide{stroke:#aebbc7;stroke-dasharray:5 5}</style>
+<rect width="1000" height="400" rx="12" fill="#fff"/>
+<text x="30" y="32" font-size="19" font-weight="600">一次电平触发的 MMIO 队列中断</text>
+<g class="guide"><path d="M240 57 V326 M400 57 V293 M550 57 V326 M780 57 V326"/></g>
+<g text-anchor="middle" class="small"><text x="240" y="50">设备事件</text><text x="400" y="50">读 Status</text><text x="550" y="50">写 ACK</text><text x="780" y="50">EOI</text></g>
+<text x="31" y="104">Status bit 0</text><text x="31" y="179">IRQ level</text><text x="31" y="257">CPU 服务阶段</text>
+<text x="180" y="83" class="small">1</text><text x="180" y="126" class="small">0</text>
+<text x="180" y="158" class="small">H</text><text x="180" y="201" class="small">L</text>
+<path d="M212 122 H240 V79 H550 V122 H963" class="wave"/><path d="M212 197 H240 V154 H550 V197 H963" fill="none" stroke="#b7792a" stroke-width="3" stroke-linejoin="round"/>
+<rect x="338" y="230" width="442" height="36" rx="5" fill="#e3ecf6" stroke="#7696b7"/><text x="559" y="253" text-anchor="middle">Guest IRQ handler</text>
+<path d="M400 230 V204 M550 230 V204 M780 230 V204" fill="none" stroke="#7696b7" stroke-width="2"/>
+<path d="M240 287 H550" stroke="#b7792a" stroke-width="2"/><path d="M240 281 V293 M550 281 V293" stroke="#b7792a" stroke-width="2"/><text x="395" y="310" text-anchor="middle" class="small">设备线路由待应答事件保持</text>
+<path d="M338 331 H780" stroke="#7696b7" stroke-width="2"/><path d="M338 325 V337 M780 325 V337" stroke="#7696b7" stroke-width="2"/><text x="559" y="354" text-anchor="middle" class="small">中断控制器与 CPU 的服务边界</text>
+<text x="500" y="386" class="small" text-anchor="middle">假设只有一次队列事件、无其他待应答位；时序为概念示意。</text>
+</svg>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="405" viewBox="0 0 1000 405" role="img" aria-labelledby="t d">
+<title id="t">同一次中断扫描多个 Virtqueue</title><desc id="d">VQ0 先产生完成项，中断扫描期间 VQ2 增加完成项，因而也可以被本次扫描发现。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:16px}.head{font-weight:600;font-size:18px}.small{font-size:14px;fill:#526577}.e{fill:#fff;stroke:#b9c5cf}.old{fill:#e2e8ee;stroke:#b9c5cf}.new{fill:#bde6d9;stroke:#29856b;stroke-width:1.5}.pos{fill:#29856b}.tick{fill:#25364a}</style>
+<rect width="1000" height="405" rx="12" fill="#fff"/>
+<text x="32" y="33" class="head">中断到达</text><text x="370" y="33" class="head">扫描期间</text><text x="710" y="33" class="head">扫描到 VQ 2</text>
+<defs><g id="empty"><rect width="36" height="40" rx="4" class="e"/></g><g id="old"><rect width="36" height="40" rx="4" class="old"/></g><g id="new"><rect width="36" height="40" rx="4" class="new"/></g><g id="ring"><use href="#old"/><use href="#old" x="40"/><use href="#empty" x="80"/><use href="#empty" x="120"/><use href="#empty" x="160"/></g></defs>
+<rect x="25" y="50" width="310" height="280" rx="8" fill="#f9fafc" stroke="#bdc8d4"/><rect x="345" y="50" width="310" height="280" rx="8" fill="#f9fafc" stroke="#bdc8d4"/><rect x="665" y="50" width="310" height="280" rx="8" fill="#f9fafc" stroke="#bdc8d4"/>
+<g>
+<text x="43" y="109">VQ 0</text><text x="43" y="187">VQ 1</text><text x="43" y="265">VQ 2</text>
+<use href="#ring" x="108" y="83"/><use href="#new" x="188" y="83"/><use href="#ring" x="108" y="161"/><use href="#ring" x="108" y="239"/>
+</g>
+<g transform="translate(320 0)">
+<text x="43" y="109">VQ 0</text><text x="43" y="187">VQ 1</text><text x="43" y="265">VQ 2</text>
+<use href="#ring" x="108" y="83"/><use href="#new" x="188" y="83"/><use href="#ring" x="108" y="161"/><use href="#ring" x="108" y="239"/><use href="#new" x="188" y="239"/>
+<rect x="96" y="74" width="217" height="58" rx="5" fill="none" stroke="#4f7fb6" stroke-width="2"/>
+</g>
+<g transform="translate(640 0)">
+<text x="43" y="109">VQ 0</text><text x="43" y="187">VQ 1</text><text x="43" y="265">VQ 2</text>
+<use href="#ring" x="108" y="83"/><use href="#new" x="188" y="83"/><use href="#ring" x="108" y="161"/><use href="#ring" x="108" y="239"/><use href="#new" x="188" y="239"/>
+<rect x="96" y="230" width="217" height="58" rx="5" fill="none" stroke="#4f7fb6" stroke-width="2"/>
+</g>
+<rect x="53" y="350" width="22" height="18" rx="3" class="old"/><text x="83" y="365" class="small">已消费的完成项</text><rect x="229" y="350" width="22" height="18" rx="3" class="new"/><text x="259" y="365" class="small">本次可见的完成项</text><rect x="460" y="350" width="22" height="18" rx="3" fill="none" stroke="#4f7fb6" stroke-width="2"/><text x="490" y="365" class="small">当前检查的队列</text>
+<text x="500" y="392" class="small" text-anchor="middle">示意仅描述完成项被发现的时机，不要求在硬中断中同步消费所有完成项。</text>
+</svg>

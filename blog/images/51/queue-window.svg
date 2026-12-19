@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="460" viewBox="0 0 1000 460" role="img" aria-labelledby="t d">
+<title id="t">QueueSel 的寄存器窗口</title><desc id="d">共享寄存器窗口由 QueueSel 选择一组队列状态。QueueNotify 独立选择队列。每个队列具有独立的内存区域。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#25364a;font-size:16px}.small{font-size:14px;fill:#526577}.head{font-size:18px;font-weight:600}.wire{fill:none;stroke:#7d8fa0;stroke-width:2}.hot{stroke:#1d8a72;stroke-width:3;fill:none}.m{fill:#e3ecf6;stroke:#7696b7}</style>
+<rect width="1000" height="460" rx="12" fill="#fff"/>
+<text x="38" y="34" class="head">MMIO 窗口</text><text x="488" y="34" class="head">设备内部队列状态</text><text x="805" y="34" class="head">Guest Memory</text>
+<rect x="37" y="59" width="273" height="338" rx="8" fill="#f9fafc" stroke="#9eafbe"/>
+<text x="55" y="81" class="small">0x030</text><rect x="124" y="67" width="169" height="36" rx="4" fill="#d9f1e8" stroke="#29856b"/><text x="208" y="90" text-anchor="middle">QueueSel = 1</text>
+<rect x="51" y="123" width="245" height="187" rx="5" fill="#fff" stroke="#7696b7"/><text x="173" y="149" text-anchor="middle">共享队列配置寄存器</text>
+<g text-anchor="middle"><rect x="67" y="162" width="213" height="28" rx="3" class="m"/><text x="174" y="182">NumMax / Num</text><rect x="67" y="196" width="213" height="28" rx="3" class="m"/><text x="174" y="216">Desc / Driver / Device</text><rect x="67" y="230" width="213" height="28" rx="3" class="m"/><text x="174" y="250">Ready</text><rect x="67" y="264" width="213" height="28" rx="3" class="m"/><text x="174" y="284">...</text></g>
+<rect x="51" y="334" width="245" height="46" rx="5" fill="#fbead3" stroke="#b7792a"/><text x="173" y="353" text-anchor="middle">QueueNotify = 2</text><text x="173" y="371" class="small" text-anchor="middle">选择独立于 QueueSel</text>
+<g text-anchor="middle">
+<rect x="480" y="66" width="242" height="80" rx="6" fill="#f4f6f8" stroke="#a9b6c2"/><text x="601" y="90">VQ 0</text><text x="601" y="126" class="small">Num · 地址 · Ready</text>
+<rect x="480" y="173" width="242" height="80" rx="6" fill="#d9f1e8" stroke="#29856b" stroke-width="2"/><text x="601" y="197">VQ 1</text><text x="601" y="233" class="small">Num · 地址 · Ready</text>
+<rect x="480" y="280" width="242" height="80" rx="6" fill="#f4f6f8" stroke="#a9b6c2"/><text x="601" y="304">VQ 2</text><text x="601" y="340" class="small">Num · 地址 · Ready</text></g>
+<path d="M293 85 H378 V189" class="hot"/>
+<circle cx="378" cy="213" r="24" fill="#fff" stroke="#29856b" stroke-width="2"/><text x="378" y="219" text-anchor="middle">1</text>
+<path d="M296 213 H354 M402 213 H480" class="hot"/>
+<path d="M405 210 L446 106 H480 M405 216 L446 320 H480" fill="none" stroke="#c1ccd5" stroke-width="2" stroke-dasharray="6 5"/>
+<path d="M296 357 H431 V357 H480" fill="none" stroke="#b7792a" stroke-width="2.5"/>
+<g stroke="#7696b7" fill="#e3ecf6"><rect x="810" y="78" width="160" height="56" rx="4"/><rect x="810" y="185" width="160" height="56" rx="4"/><rect x="810" y="292" width="160" height="56" rx="4"/></g>
+<g stroke="#7696b7"><path d="M862 78 V134 M916 78 V134 M862 185 V241 M916 185 V241 M862 292 V348 M916 292 V348"/></g>
+<g class="small" text-anchor="middle"><text x="836" y="110">Desc</text><text x="889" y="110">Avail</text><text x="943" y="110">Used</text><text x="836" y="217">Desc</text><text x="889" y="217">Avail</text><text x="943" y="217">Used</text><text x="836" y="324">Desc</text><text x="889" y="324">Avail</text><text x="943" y="324">Used</text></g>
+<path d="M722 106 H810 M722 213 H810 M722 320 H810" class="wire"/>
+<text x="501" y="425" text-anchor="middle" class="small">绿色连接是当前寄存器窗口；橙色连接是独立的通知路径。</text>
+</svg>

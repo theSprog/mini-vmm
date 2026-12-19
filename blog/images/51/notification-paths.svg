@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="540" viewBox="0 0 1030 540" role="img" aria-labelledby="t d">
+<title id="t">MMIO 的通知快路径与回程中断</title><desc id="d">Guest 使用 ioeventfd 直接唤醒后端；回程经过 QEMU 设备状态，再由虚拟中断控制器通知 Guest。共享内存独立于信号路径。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:17px}.head{font-size:19px;font-weight:600}.small{font-size:14px;fill:#526577}.node{fill:#fff;stroke:#9eafbe;stroke-width:1.5}.kick{fill:none;stroke:#29856b;stroke-width:3}.irq{fill:none;stroke:#b7792a;stroke-width:3}.mem{fill:none;stroke:#7696b7;stroke-width:2;stroke-dasharray:6 5}</style>
+<defs><marker id="g" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#29856b"/></marker><marker id="o" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto"><path d="M0 0 L8 4 L0 8 Z" fill="#b7792a"/></marker></defs>
+<rect width="1030" height="540" rx="12" fill="#fff"/>
+<rect x="24" y="24" width="982" height="152" rx="9" fill="#f8fafc" stroke="#bdc8d4"/><text x="45" y="51" class="head">Guest</text>
+<rect x="202" y="64" width="305" height="86" rx="6" class="node"/><text x="354" y="93" text-anchor="middle">virtio-mmio Driver</text><text x="354" y="116" class="small" text-anchor="middle">QueueNotify</text><text x="354" y="136" class="small" text-anchor="middle">InterruptStatus / ACK</text>
+<rect x="720" y="64" width="260" height="86" rx="5" fill="#e3ecf6" stroke="#7696b7"/><path d="M806 64 V116 M893 64 V116" stroke="#7696b7"/><g text-anchor="middle"><text x="763" y="99">Desc</text><text x="849" y="99">Avail</text><text x="936" y="99">Used</text><text x="850" y="130" class="small">共享 Guest Memory</text></g>
+<path d="M507 106 H720" class="mem"/>
+<rect x="24" y="192" width="982" height="149" rx="9" fill="#f8fafc" stroke="#bdc8d4"/><text x="45" y="219" class="head">KVM / Host Kernel</text>
+<rect x="154" y="243" width="252" height="72" rx="6" fill="#d9f1e8" stroke="#29856b"/><text x="280" y="270" text-anchor="middle">ioeventfd</text><text x="280" y="293" text-anchor="middle" class="small">地址 + 数据匹配</text>
+<rect x="506" y="243" width="204" height="72" rx="6" fill="#fbead3" stroke="#b7792a"/><text x="608" y="270" text-anchor="middle">虚拟 IRQ Controller</text><text x="608" y="293" text-anchor="middle" class="small">中断投递</text>
+<rect x="24" y="357" width="982" height="151" rx="9" fill="#f8fafc" stroke="#bdc8d4"/><text x="45" y="384" class="head">VMM / I/O 后端</text>
+<rect x="154" y="400" width="252" height="76" rx="6" class="node"/><text x="280" y="430" text-anchor="middle">Backend Worker</text><text x="280" y="453" text-anchor="middle" class="small">处理 Virtqueue</text>
+<rect x="506" y="400" width="204" height="76" rx="6" fill="#fbead3" stroke="#b7792a"/><text x="608" y="429" text-anchor="middle">QEMU 设备模型</text><text x="608" y="452" class="small" text-anchor="middle">更新 InterruptStatus</text>
+<path d="M280 150 V243" class="kick" marker-end="url(#g)"/><path d="M280 315 V400" class="kick" marker-end="url(#g)"/><text x="290" y="170" class="small">MMIO 写</text><text x="290" y="352" class="small">kick eventfd</text>
+<path d="M406 438 H506" class="irq" marker-end="url(#o)"/><text x="456" y="425" text-anchor="middle" class="small">call fd</text>
+<path d="M608 400 V315" class="irq" marker-end="url(#o)"/><path d="M608 243 V181 H455 V150" class="irq" marker-end="url(#o)"/><text x="617" y="335" class="small">IRQ line</text>
+<path d="M404 400 V386 H850 V150" class="mem"/><text x="863" y="289" class="small">共享内存访问</text>
+<path d="M507 132 H712 V162 H730 V380 H690 V400" fill="none" stroke="#a88b59" stroke-width="1.6" stroke-dasharray="5 5"/><text x="740" y="208" class="small">Status/ACK</text><text x="740" y="226" class="small">寄存器访问</text>
+<text x="515" y="529" class="small" text-anchor="middle">典型 MMIO 软件设备模型；后端可位于 QEMU 或 vhost 内核，图中为逻辑职责而非固定进程拓扑。</text>
+</svg>

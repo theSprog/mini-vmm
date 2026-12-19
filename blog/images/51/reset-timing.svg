@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="330" viewBox="0 0 1000 330" role="img" aria-labelledby="t d">
+<title id="t">Transport Version 2 与 Version 3 的 Reset 完成边界</title><desc id="d">同步版本的写操作返回时复位完成，异步版本写操作先返回，驱动等待 Status 为零。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:16px}.head{font-weight:600;font-size:19px}.small{font-size:14px;fill:#526577}.axis{stroke:#8ea0b0;stroke-width:1.5}.sync{fill:#d9f1e8;stroke:#29856b;stroke-width:1.5}.async{fill:#fbead3;stroke:#b7792a;stroke-width:1.5}</style>
+<rect width="1000" height="330" rx="12" fill="#fff"/>
+<text x="32" y="29" class="head">Version 2</text><text x="32" y="176" class="head">Version 3</text>
+<g stroke="#b9c5cf" stroke-dasharray="5 5"><path d="M230 40 V126 M570 40 V126 M230 184 V274 M570 184 V274 M350 184 V274"/></g>
+<path d="M150 126 H958 M150 274 H958" class="axis"/>
+<g text-anchor="middle">
+<rect x="230" y="49" width="340" height="32" rx="4" class="sync"/><text x="400" y="71">设备执行 Reset</text>
+<rect x="230" y="91" width="340" height="26" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="400" y="109" class="small">Status 写操作</text>
+<circle cx="570" cy="126" r="5" fill="#29856b"/><text x="230" y="148" class="small">写 Status = 0</text><text x="570" y="148" class="small">返回 = Reset 完成</text>
+<rect x="230" y="197" width="340" height="32" rx="4" class="async"/><text x="400" y="219">设备执行 Reset</text>
+<rect x="230" y="239" width="120" height="26" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="290" y="257" class="small">Status 写</text>
+<rect x="350" y="239" width="220" height="26" rx="4" fill="#fff" stroke="#b7792a" stroke-dasharray="5 3"/><text x="460" y="257" class="small">Driver 轮询 Status</text>
+<circle cx="350" cy="274" r="4" fill="#b7792a"/><circle cx="570" cy="274" r="5" fill="#29856b"/>
+<text x="350" y="297" class="small">写操作返回</text><text x="570" y="297" class="small">读回 0：完成</text>
+</g>
+<text x="35" y="69" class="small">设备侧</text><text x="35" y="109" class="small">驱动侧</text><text x="35" y="217" class="small">设备侧</text><text x="35" y="257" class="small">驱动侧</text>
+<text x="958" y="148" class="small" text-anchor="end">时间 →</text><text x="958" y="297" class="small" text-anchor="end">时间 →</text>
+<text x="500" y="318" class="small" text-anchor="middle">时间长度仅用于表达同步与异步语义，不代表实测耗时。</text>
+</svg>

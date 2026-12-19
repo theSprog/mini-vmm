@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="340" viewBox="0 0 1000 340" role="img" aria-labelledby="t d">
+<title id="t">InterruptACK 与 EOI</title><desc id="d">CPU 通过 InterruptACK 应答 Virtio 设备，通过 EOI 完成中断控制器侧的服务状态处理。图示为逻辑关系，省略 Local APIC 等中间层。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:16px}.head{font-size:19px;font-weight:600}.small{font-size:14px;fill:#526577}.node{fill:#e3ecf6;stroke:#7696b7;stroke-width:1.5}.wire{fill:none;stroke:#7d8fa0;stroke-width:2}.ack{fill:none;stroke:#29856b;stroke-width:2.5}.eoi{fill:none;stroke:#b7792a;stroke-width:2.5}</style>
+<rect width="1000" height="340" rx="12" fill="#fff"/>
+<rect x="70" y="112" width="240" height="88" rx="6" class="node"/><text x="190" y="150" text-anchor="middle" class="head">Virtio 设备</text><text x="190" y="180" text-anchor="middle" class="small">事件状态</text>
+<rect x="380" y="112" width="240" height="88" rx="6" class="node"/><text x="500" y="150" text-anchor="middle" class="head">IOAPIC</text><text x="500" y="180" text-anchor="middle" class="small">中断状态</text>
+<rect x="690" y="112" width="240" height="88" rx="6" class="node"/><text x="810" y="150" text-anchor="middle" class="head">CPU</text><text x="810" y="180" text-anchor="middle" class="small">执行 Handler</text>
+<path d="M310 156 H380 M620 156 H690" class="wire"/>
+<path d="M810 112 V50 H190 V106" class="ack"/><path d="M190 112 l-6 -10 h12 z" fill="#29856b"/>
+<text x="500" y="36" text-anchor="middle" class="small" fill="#29856b">InterruptACK</text>
+<path d="M810 200 V270 H500 V206" class="eoi"/><path d="M500 200 l-6 10 h12 z" fill="#b7792a"/>
+<text x="655" y="300" text-anchor="middle" class="small" fill="#b7792a">EOI（控制器侧）</text>
+</svg>

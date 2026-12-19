@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1020" height="455" viewBox="0 0 1020 455" role="img" aria-labelledby="t d">
+<title id="t">两种 Transport 的 Linux 设备模型层次</title><desc id="d">PCI 设备与平台设备分别承载相同的 virtio 功能设备，MMIO 空槽不生成 virtio device。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#24364a;font-size:17px} .sub{font-size:14px;fill:#526577}.head{font-size:19px;font-weight:600}.frame{fill:#f8fafc;stroke:#9eafbe}.wire{stroke:#708399;stroke-width:2;fill:none}.virt{fill:#e0f2ec;stroke:#24866b;stroke-width:1.5}</style>
+<rect width="1020" height="455" rx="14" fill="#fff"/>
+<rect x="24" y="25" width="460" height="405" rx="12" class="frame"/>
+<rect x="506" y="25" width="490" height="405" rx="12" class="frame"/>
+<text x="46" y="58" class="head">virtio-pci</text><text x="529" y="58" class="head">virtio-mmio</text>
+<text x="45" y="108" class="sub">设备发现</text><text x="528" y="108" class="sub">设备发现</text>
+<rect x="160" y="82" width="290" height="51" rx="5" fill="#e3ebf5" stroke="#7696b7"/><text x="305" y="112" text-anchor="middle">PCI Bus / Configuration Space</text>
+<rect x="650" y="82" width="318" height="51" rx="5" fill="#e3ebf5" stroke="#7696b7"/><text x="809" y="112" text-anchor="middle">Device Tree / ACPI / cmdline</text>
+<path d="M305 133 V157 H169 V174 M305 157 H371 V174" class="wire"/>
+<path d="M809 133 V157 H648 V174 M809 157 H777 V174 M809 157 H904 V174" class="wire"/>
+<text x="45" y="160" class="sub">Transport</text>
+<rect x="63" y="174" width="212" height="61" rx="6" fill="#dce7f4" stroke="#7796b8"/><text x="169" y="199" text-anchor="middle">PCI Device</text><text x="169" y="221" class="sub" text-anchor="middle">0000:00:03.0</text>
+<rect x="298" y="174" width="146" height="61" rx="6" fill="#dce7f4" stroke="#7796b8"/><text x="371" y="199" text-anchor="middle">PCI Device</text><text x="371" y="221" class="sub" text-anchor="middle">另一个设备</text>
+<text x="528" y="149" class="sub">Platform Device（预留窗口）</text>
+<rect x="591" y="174" width="112" height="61" rx="6" fill="#dce7f4" stroke="#7796b8"/><text x="647" y="198" text-anchor="middle">Slot 0</text><text x="647" y="220" class="sub" text-anchor="middle">ID = 1</text>
+<rect x="722" y="174" width="112" height="61" rx="6" fill="#dce7f4" stroke="#7796b8"/><text x="778" y="198" text-anchor="middle">Slot 1</text><text x="778" y="220" class="sub" text-anchor="middle">ID = 2</text>
+<rect x="853" y="174" width="112" height="61" rx="6" fill="#fff" stroke="#9eafbe" stroke-dasharray="6 5"/><text x="909" y="198" text-anchor="middle">Slot 2</text><text x="909" y="220" class="sub" text-anchor="middle">ID = 0</text>
+<path d="M169 235 V273 M371 235 V273 M647 235 V273 M778 235 V273" class="wire"/>
+<path d="M909 235 V254" class="wire" stroke-dasharray="4 4"/>
+<path d="M900 255 L918 273 M918 255 L900 273" stroke="#a8b6c3" stroke-width="2"/>
+<line x1="39" y1="254" x2="973" y2="254" stroke="#b6c3cc" stroke-dasharray="4 5"/>
+<g text-anchor="middle">
+<rect x="85" y="274" width="168" height="53" rx="6" class="virt"/><text x="169" y="297">virtio-net</text><text x="169" y="317" class="sub">virtio0</text>
+<rect x="299" y="274" width="144" height="53" rx="6" class="virt"/><text x="371" y="297">virtio-blk</text><text x="371" y="317" class="sub">virtio1</text>
+<rect x="591" y="274" width="112" height="53" rx="6" class="virt"/><text x="647" y="297">virtio-net</text><text x="647" y="317" class="sub">virtio0</text>
+<rect x="722" y="274" width="112" height="53" rx="6" class="virt"/><text x="778" y="297">virtio-blk</text><text x="778" y="317" class="sub">virtio1</text>
+<text x="909" y="300" class="sub">空槽</text>
+</g>
+<path d="M169 327 V354 M371 327 V354 M647 327 V354 M778 327 V354" class="wire"/>
+<g text-anchor="middle"><rect x="85" y="354" width="168" height="44" rx="22" fill="#fff" stroke="#24866b"/><text x="169" y="381">网络接口</text><rect x="299" y="354" width="144" height="44" rx="22" fill="#fff" stroke="#24866b"/><text x="371" y="381">块设备</text><rect x="591" y="354" width="112" height="44" rx="22" fill="#fff" stroke="#24866b"/><text x="647" y="381">网络接口</text><rect x="722" y="354" width="112" height="44" rx="22" fill="#fff" stroke="#24866b"/><text x="778" y="381">块设备</text></g>
+<text x="510" y="446" class="sub" text-anchor="middle">设备模型示意；网络和块设备的具体命名由 Guest 决定</text>
+</svg>

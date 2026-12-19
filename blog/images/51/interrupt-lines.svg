@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="380" viewBox="0 0 1000 380" role="img" aria-labelledby="t d">
+<title id="t">设备级共享 IRQ 与多个 MSI-X 向量</title><desc id="d">MMIO 的队列事件和配置事件汇入两位 InterruptStatus，并通过一条 IRQ 通知。PCI MSI-X 可以采用独立向量。</desc>
+<style>text{font-family:"Noto Sans CJK SC","Microsoft YaHei",sans-serif;fill:#25364a;font-size:16px}.head{font-size:19px;font-weight:600}.small{font-size:14px;fill:#526577}.w{stroke-width:2.5;fill:none;stroke:#71879d}</style>
+<rect width="1000" height="380" rx="12" fill="#fff"/>
+<text x="30" y="33" class="head">virtio-mmio · 设备级中断</text><text x="530" y="33" class="head">virtio-pci · MSI-X 示例</text>
+<rect x="25" y="57" width="458" height="283" rx="8" fill="#f9fafc" stroke="#bdc8d4"/><rect x="517" y="57" width="458" height="283" rx="8" fill="#f9fafc" stroke="#bdc8d4"/>
+<g text-anchor="middle">
+<rect x="43" y="78" width="102" height="44" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="94" y="106">RX VQ</text>
+<rect x="43" y="151" width="102" height="44" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="94" y="179">TX VQ</text>
+<rect x="43" y="224" width="102" height="44" rx="4" fill="#e9e4f6" stroke="#8b76b1"/><text x="94" y="252">Config</text>
+<rect x="189" y="114" width="112" height="118" rx="6" fill="#fff" stroke="#b7792a"/><text x="245" y="137" class="small">InterruptStatus</text>
+<rect x="200" y="148" width="91" height="31" rx="3" fill="#e3ecf6" stroke="#7696b7"/><text x="245" y="169">bit 0</text>
+<rect x="200" y="187" width="91" height="31" rx="3" fill="#e9e4f6" stroke="#8b76b1"/><text x="245" y="208">bit 1</text>
+<rect x="357" y="146" width="107" height="55" rx="6" fill="#d9f1e8" stroke="#29856b"/><text x="410" y="168">IRQ</text><text x="410" y="188" class="small">一条线</text>
+</g>
+<path d="M145 100 H167 V163 H200 M145 173 H167 V163 M145 246 H177 V202 H200" class="w"/>
+<path d="M291 163 H321 V174 H357 M291 202 H321 V174" fill="none" stroke="#29856b" stroke-width="2.5"/><circle cx="321" cy="174" r="4" fill="#29856b"/>
+<text x="254" y="312" text-anchor="middle" class="small">一个中断源，两个事件类别</text>
+<g text-anchor="middle"><rect x="535" y="78" width="114" height="44" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="592" y="106">RX VQ</text><rect x="535" y="151" width="114" height="44" rx="4" fill="#e3ecf6" stroke="#7696b7"/><text x="592" y="179">TX VQ</text><rect x="535" y="224" width="114" height="44" rx="4" fill="#e9e4f6" stroke="#8b76b1"/><text x="592" y="252">Config</text>
+<rect x="824" y="78" width="132" height="44" rx="4" fill="#d9f1e8" stroke="#29856b"/><text x="890" y="106">Vector A</text><rect x="824" y="151" width="132" height="44" rx="4" fill="#d9f1e8" stroke="#29856b"/><text x="890" y="179">Vector B</text><rect x="824" y="224" width="132" height="44" rx="4" fill="#d9f1e8" stroke="#29856b"/><text x="890" y="252">Vector C</text></g>
+<path d="M649 100 H824 M649 173 H824 M649 246 H824" fill="none" stroke="#29856b" stroke-width="2.5"/>
+<text x="736" y="91" text-anchor="middle" class="small">消息</text><text x="746" y="312" text-anchor="middle" class="small">可以分配独立向量，也允许共享</text>
+<text x="500" y="366" text-anchor="middle" class="small">向量可以承担事件来源识别；共享线路则需要结合设备状态寄存器。</text>
+</svg>
