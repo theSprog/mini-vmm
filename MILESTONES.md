@@ -32,9 +32,9 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-net · vhost-vsock · vhost-user-blk · blk-io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · virtio-net-rss · virtio-fs · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | vfio-pci · postcopy · vfio-migration |
+| 12 | virtio-net-mq · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 13 | virtio-gpu-venus · vduse · vhost-net · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
 | 16 | vf-migration |
 
@@ -553,6 +553,16 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 - [x] 支持 checksum offload 和 TSO，guest 和 TAP 两侧的 offload 设置一致
 - [x] 同一负载下和 emu-net 对比每包的 exit 次数和吞吐，结论写进笔记
 
+### virtio-net-mq — 网卡多队列
+
+依赖: virtio-net · 参考: OASIS VirtIO Spec（Network Device 的 Virtqueues、Automatic receive steering in multiqueue mode）、`linux/virtio_net.h`、`linux/if_tun.h`、Linux `drivers/net/tun.c`
+
+块设备的请求都由 guest 发起，从哪个队列来就回哪个队列，多队列只是多开几个队列。网卡的接收是外面主动送来的，设备得自己决定一个包进哪个接收队列，所以网卡的多队列带着自己的规则：队列按收发对组织，guest 用控制命令决定用几对，同一条流的收发要落在同号的一对上。分流由多队列 TAP 在 host 内核里完成，设备只要让 TAP 队列和 virtqueue 一一对应。
+
+- [ ] `--netdev tap,queues=N` 以多队列模式打开 TAP，virtio-net 提供 `VIRTIO_NET_F_MQ`，`max_virtqueue_pairs` 为 N；N=1 时 guest 看到的设备不变
+- [ ] 控制队列的位置跟随协商结果（协商了 MQ 在 2N，没协商在 2）；复位后只用第一对队列，`VQ_PAIRS_SET` 改变对数时 TAP 队列跟着挂上或摘下
+- [ ] guest 在某个发送队列上发出一条流之后，这条流的回包进入同号的接收队列；多条流同时传输时各队列都有中断
+
 ### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
 
 依赖: virtio-blk, virtio-net · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`
@@ -700,7 +710,7 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 vDPA 设备的数据面直接说 virtio 的环格式，控制面由厂商自己定义，内核用 vDPA 总线把它们统一成 vhost 接口。对 VMM 来说它就是一个 vhost 后端：guest 看到的仍是标准的 virtio-net、virtio-blk，环由“硬件”直接处理，VMM 只做配置。vdpa_sim 在内核里模拟这样一块硬件，不需要真实网卡。vhost 协议的前端（内存表、vring 地址、kick/call fd）和 vhost-net 共用一份实现，两者先做哪个，就在哪个里面写出这份实现。
 
 - [x] `--device virtio-net-pci,vdpa=/dev/vhost-vdpa-N` 和 virtio-blk 的同样形式可用，feature、配置空间从 vDPA 设备读取，guest 侧和用户态后端完全一样
-- [x] guest RAM 经 `VHOST_IOTLB_UPDATE` 交给 vDPA 设备，guest 内存布局变化时同步更新；vring 地址、kick fd（交给 ioeventfd）、call fd（交给 irqfd）都直接连到 KVM，数据面上没有用户态 exit
+- [x] guest RAM 经 `VHOST_IOTLB_UPDATE` 交给 vDPA 设备；vring 地址、kick fd（交给 ioeventfd）、call fd（交给 irqfd）都直接连到 KVM，数据面上没有用户态 exit
 - [x] 设备状态（`VHOST_VDPA_GET_STATUS`/`SET_STATUS`）和 guest 的复位、feature 协商一致，guest 复位后能重新协商
 - [x] 同一负载下对比用户态后端和 vhost-vdpa 的 exit 和吞吐，结论写进笔记
 
@@ -718,11 +728,11 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 ### vhost-net — 网络数据面进内核
 
-依赖: ioeventfd-irqfd, virtio-net · 参考: `linux/vhost.h`、Linux `drivers/vhost/net.c`
+依赖: ioeventfd-irqfd, virtio-net-mq · 参考: `linux/vhost.h`、Linux `drivers/vhost/net.c`
 
 - [ ] 启动参数可以在用户态后端和 vhost-net 之间切换，guest 侧完全一样
-- [ ] virtio-net 支持多队列（`VIRTIO_NET_F_MQ`），TAP 以多队列模式打开，每对队列一个 vhost 线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
-- [ ] 内存表、vring 地址、kick/call fd 正确交给 vhost，guest 内存布局变化时同步更新
+- [ ] 每对队列交给一个 vhost-net 实例，各自一个内核线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
+- [ ] 内存表、vring 地址、kick/call fd 正确交给 vhost；控制队列仍由用户态处理
 - [ ] 同一负载下对比用户态后端和 vhost-net 的吞吐，结论写进笔记
 
 ### virtio-net-rss — 接收侧扩展与 eBPF 分流
@@ -756,12 +766,25 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 - [ ] 接入外部 virtiofsd，guest `mount -t virtiofs` 后能读写 host 目录
 - [ ] 文件的创建、删除、重命名、权限、mmap 在 host 和 guest 两侧看到的结果一致
 
-### blk-io-uring — 异步磁盘后端
+### iothread-mq — 多个 I/O 线程并行处理队列
 
-依赖: virtio-blk, nvme, event-loop · 参考: `io_uring(7)`
+依赖: event-loop, virtio-blk, virtio-net-mq · 参考: `epoll(7)`、QEMU `docs/devel/multiple-iothreads.rst`（只作实现参考）
+
+guest 开了多少个队列，用户态后端都只有一个 I/O 线程在处理，而且所有设备都在同一把 `io_lock` 下工作，即使多开线程也会被这把锁串成一条。要让多个队列真正并行，先要把大锁拆开，再把队列分给不同的线程。
+
+- [ ] `io_lock` 拆成按设备的锁（需要时细到队列），锁的层次写在代码里，测试能检查加锁顺序
+- [ ] 可以开多个 I/O 线程，virtio-blk、virtio-net 的队列按参数分配到线程上，同一设备的不同队列能在不同线程上同时处理
+- [ ] 同一负载下对比单 I/O 线程和多 I/O 线程的吞吐与 host CPU 占用，结论写进笔记
+
+### io-uring — 完成模型的 I/O 提交
+
+依赖: virtio-blk, virtio-net, nvme, event-loop · 参考: `io_uring(7)`、`epoll(7)`
+
+epoll 是就绪模型：内核告诉线程哪个 fd 可以读写，读写本身仍是线程发起的同步调用。普通文件对 epoll 永远就绪，所以磁盘 I/O 只能同步执行，一个线程同时只有一个请求在路上。io_uring 是完成模型：一次提交多个读写，内核异步完成后交回结果，一个线程就能让很多请求同时在路上。
 
 - [ ] 磁盘后端可以在同步 `preadv/pwritev` 和 io_uring 之间切换，所有块设备都能用
-- [ ] 高队列深度负载下对比两种后端，结论写进笔记
+- [ ] TAP 后端可以在 epoll 加 `read/write` 和 io_uring 之间切换
+- [ ] 高队列深度的磁盘负载和同一网络负载下分别对比两种方式，结论写进笔记，用就绪模型和完成模型的差别解释两类后端收益的不同
 - [ ] 同一镜像、同一 fio 负载下对比 emu-blk、nvme、virtio-blk 三种前端每次 IO 的 exit 次数和吞吐，结论写进笔记
 
 ### shmem-channel — 共享内存设备

@@ -20,7 +20,7 @@
  * I/O 是同步的，在调用者的线程上完成，调用者持着设备锁：AHCI 在写寄存器的
  * vCPU 线程上，virtio-blk 在 I/O 线程上。
  * 这是先慢路径后快路径里的“慢路径”：一次 guest 命令对应一次阻塞的
- * preadv/pwritev，执行流一眼能看完；异步提交留给 blk-io-uring 里程碑，
+ * preadv/pwritev，执行流一眼能看完；异步提交留给 io-uring 里程碑，
  * 到时这里的同步实现就是对照组。
  *
  * 生命周期分两个阶段，和 --netdev 一致（见 net/netdev.h）：

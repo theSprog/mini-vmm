@@ -31,7 +31,7 @@
  * 所以 guest 看到的 PxCI 位要么还没置上，要么已经完成清掉；PxCMD.CR
  * 只在 ST=1 且端口没有因错误停下时为 1。磁盘读写也在这里同步完成
  * （blk_preadv/blk_pwritev），这期间 vCPU 停在这次 exit 里，其他设备
- * 也拿不到 io_lock。异步块 I/O 是 blk-io-uring 里程碑的内容，先保留同步
+ * 也拿不到 io_lock。异步块 I/O 是 io-uring 里程碑的内容，先保留同步
  * 这条慢路径，以后才有加速前后的对照。
  *
  * 盘（ATA8-ACS）：512 字节扇区，LBA28 和 48 位地址，DMA 读写，volatile
@@ -46,7 +46,7 @@
  * 命令时回一个 I=0 的 D2H FIS（清 PxCI），完成时回 Set Device Bits FIS
  * （ACT 里是完成的 tag，清 PxSACT，置 PxIS.SDBS）。因为命令在写 PxCI 时
  * 同步执行完，同一时刻在设备里的 NCQ 命令最多一条，队列真正被填满要等
- * 异步后端（blk-io-uring）；协议本身、PxSACT 与 PxCI 的分工、SDB FIS 和
+ * 异步后端（io-uring）；协议本身、PxSACT 与 PxCI 的分工、SDB FIS 和
  * 出错后的恢复流程都与真实盘一样。NCQ 命令出错时设备停止接受命令，直到
  * 软件用 READ LOG EXT 读出 NCQ Command Error 日志（10h），ATA8-ACS 第
  * 4.15.1 节因此要求 NCQ 盘支持 GPL（字 84/87 bit 5）；GPL 又要求支持日志
