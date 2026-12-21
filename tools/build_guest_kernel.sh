@@ -30,22 +30,24 @@ readonly BASE_DEFCONFIG="x86_64_defconfig"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly ROOT
-readonly FRAGMENT="$ROOT/tools/guest-kernel.config"
+readonly BASE_FRAGMENT="$ROOT/tools/guest-kernel.config"
 
 usage() {
     cat <<EOF
-Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [-j N]
+Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [--fragment FILE]... [-j N]
 
 Build the guest kernel used by mini-vmm's e2e tests: $BASE_DEFCONFIG plus
 tools/guest-kernel.config, built out of tree. Prints the paths of vmlinux and
 bzImage on stdout when done; progress goes to stderr.
 
 Options:
-  --src DIR   Linux source tree at commit $KERNEL_COMMIT
-              ($KERNEL_VERSION), or set LINUX_SRC; it is never written to
-  --out DIR   build directory (default: guest-kernel/ in the repository)
-  -j N        parallel jobs (default: number of CPUs, at most 8)
-  -h, --help  show this help
+  --src DIR        Linux source tree at commit $KERNEL_COMMIT
+                   ($KERNEL_VERSION), or set LINUX_SRC; it is never written to
+  --out DIR        build directory (default: guest-kernel/ in the repository)
+  --fragment FILE  extra Kconfig fragment applied after tools/guest-kernel.config,
+                   for debug configurations such as KASAN; may be repeated
+  -j N             parallel jobs (default: number of CPUs, at most 8)
+  -h, --help       show this help
 
 EXAMPLE:
   git -C ~/linux worktree add --detach ~/linux-guest $KERNEL_COMMIT
@@ -59,7 +61,8 @@ NOTE:
   The default build directory is outside build/ so that 'make clean' does not
   throw away a kernel build.
   .config is regenerated from scratch on every run; options listed in the
-  fragment are checked afterwards and the build stops if Kconfig changed any.
+  fragments are checked afterwards and the build stops if Kconfig changed any.
+  Module.symvers is produced as well so the tree can build out-of-tree modules.
   The source tree must have no in-tree build artifacts (kbuild refuses O= builds
   otherwise); run 'make mrproper' in it if needed.
   Exit codes: 0 success, 1 build or configuration failure, 2 usage error,
@@ -84,6 +87,7 @@ trap 'printf "build_guest_kernel: interrupted\n" >&2; exit $EXIT_INTERRUPTED' IN
 
 src="${LINUX_SRC:-}"
 out="$ROOT/guest-kernel"
+fragments=("$BASE_FRAGMENT")
 ncpu="$(nproc)"
 jobs=$(( ncpu < 8 ? ncpu : 8 ))
 
@@ -91,6 +95,7 @@ while [ $# -gt 0 ]; do
     case "$1" in
     --src)  [ $# -ge 2 ] || usage_error "--src needs a directory"; src="$2"; shift 2 ;;
     --out)  [ $# -ge 2 ] || usage_error "--out needs a directory"; out="$2"; shift 2 ;;
+    --fragment) [ $# -ge 2 ] || usage_error "--fragment needs a file"; fragments+=("$2"); shift 2 ;;
     -j)     [ $# -ge 2 ] || usage_error "-j needs a number"; jobs="$2"; shift 2 ;;
     -h|--help) usage; exit "$EXIT_OK" ;;
     *)      usage_error "unknown argument: $1" ;;
@@ -100,7 +105,9 @@ done
 [ -n "$src" ] || usage_error "no source tree given: use --src DIR or set LINUX_SRC"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || usage_error "-j expects a positive integer, got '$jobs'"
 [ -f "$src/Makefile" ] && [ -f "$src/Kconfig" ] || die "$src does not look like a Linux source tree"
-[ -f "$FRAGMENT" ] || die "config fragment missing: $FRAGMENT"
+for fragment in "${fragments[@]}"; do
+    [ -f "$fragment" ] || die "config fragment missing: $fragment"
+done
 src="$(cd "$src" && pwd)"
 
 version="$(make -s -C "$src" kernelversion)"
@@ -132,35 +139,37 @@ flock -n 9 || die "another build is running in $out (lock: $out/.build.lock)"
 
 log "Linux $version from $src, building in $out"
 
-log "configure: $BASE_DEFCONFIG + ${FRAGMENT#"$ROOT"/}"
+log "configure: $BASE_DEFCONFIG + ${fragments[*]}"
 make -s -C "$src" O="$out" "$BASE_DEFCONFIG" >&2
 # -m：只合并不调用 make，否则 merge_config.sh 会以 alldefconfig 而不是上面的
 # defconfig 为底重新生成
-( cd "$src" && scripts/kconfig/merge_config.sh -m -Q -O "$out" "$out/.config" "$FRAGMENT" ) >&2
+( cd "$src" && scripts/kconfig/merge_config.sh -m -Q -O "$out" "$out/.config" "${fragments[@]}" ) >&2
 make -s -C "$src" O="$out" olddefconfig >&2
 
 # merge_config.sh 只对被覆盖的值告警、olddefconfig 会静默改掉依赖不满足的选项，
 # 两者都不失败。这里逐条核对片段里的每个值都原样留在了最终 .config 里。
 bad=0
-while IFS= read -r line; do
-    case "$line" in
-    CONFIG_*=*) want="$line" ;;
-    "# CONFIG_"*" is not set") want="$line" ;;
-    *) continue ;;
-    esac
-    if ! grep -qxF -- "$want" "$out/.config"; then
-        name="${want#\# }"; name="${name%%[= ]*}"
-        got="$(grep -E "^(# )?${name}[= ]" "$out/.config" || echo "(absent)")"
-        printf 'build_guest_kernel: fragment wants "%s", .config has "%s"\n' "$want" "$got" >&2
-        bad=1
-    fi
-done < "$FRAGMENT"
-[ "$bad" -eq 0 ] || die "Kconfig did not accept the fragment as written (unmet dependencies?)"
+for fragment in "${fragments[@]}"; do
+    while IFS= read -r line; do
+        case "$line" in
+        CONFIG_*=*) want="$line" ;;
+        "# CONFIG_"*" is not set") want="$line" ;;
+        *) continue ;;
+        esac
+        if ! grep -qxF -- "$want" "$out/.config"; then
+            name="${want#\# }"; name="${name%%[= ]*}"
+            got="$(grep -E "^(# )?${name}[= ]" "$out/.config" || echo "(absent)")"
+            printf 'build_guest_kernel: fragment wants "%s", .config has "%s"\n' "$want" "$got" >&2
+            bad=1
+        fi
+    done < "$fragment"
+done
+[ "$bad" -eq 0 ] || die "Kconfig did not accept the fragments as written (unmet dependencies?)"
 
 # scripts_gdb 不在 vmlinux/bzImage 的依赖里（只挂在 all 上），单独列出才会
 # 在构建目录里生成 gdb 自动加载的 vmlinux-gdb.py
-log "build: make -j$jobs vmlinux bzImage scripts_gdb"
-make -s -C "$src" O="$out" -j"$jobs" vmlinux bzImage scripts_gdb >&2
+log "build: make -j$jobs vmlinux bzImage modules scripts_gdb"
+make -s -C "$src" O="$out" -j"$jobs" vmlinux bzImage modules scripts_gdb >&2
 
 release="$(make -s -C "$src" O="$out" kernelrelease)"
 log "done: Linux $release"

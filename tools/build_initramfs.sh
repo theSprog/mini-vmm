@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # tools/build_initramfs.sh — linux-boot 等 e2e 用的最小 busybox initramfs
 #
-# 用法：tools/build_initramfs.sh [输出文件]   默认 build/initramfs.cpio.gz
+# 用法：tools/build_initramfs.sh [输出文件] [--add 源[:目的]]...
+#       默认 build/initramfs.cpio.gz
 #
 # 依赖一个静态链接的 busybox（Ubuntu: apt install busybox-static，
 # 或者 BUSYBOX=/path/to/busybox 指定）。initramfs 里没有动态链接器，
@@ -11,17 +12,34 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-case "${1:-}" in
-    -h|--help)
-        echo "usage: tools/build_initramfs.sh [OUTPUT]   (default build/initramfs.cpio.gz)"
-        echo "Pack static busybox plus every tools/guest/*.c (compiled with \$CC, static) into a gzip cpio."
-        echo "Environment: BUSYBOX=/path/to/static/busybox, CC=compiler."
-        exit 0 ;;
-    -*)
-        echo "unknown option: $1 (see --help)" >&2
-        exit 2 ;;
-esac
-OUT="${1:-$ROOT/build/initramfs.cpio.gz}"
+
+usage() {
+    cat <<EOF
+usage: tools/build_initramfs.sh [OUTPUT] [--add SRC[:DEST]]...   (default build/initramfs.cpio.gz)
+
+Pack static busybox plus every tools/guest/*.c (compiled with \$CC, static) into a gzip cpio.
+
+  --add SRC[:DEST]  also pack SRC at DEST (absolute path in the initramfs,
+                    default /root/<basename>); may be repeated
+  -h, --help        show this help
+
+Environment: BUSYBOX=/path/to/static/busybox, CC=compiler.
+EOF
+}
+
+OUT=""
+adds=()
+while [ $# -gt 0 ]; do
+    case "$1" in
+    --add) [ $# -ge 2 ] || { echo "--add needs SRC[:DEST]" >&2; exit 2; }
+           adds+=("$2"); shift 2 ;;
+    -h|--help) usage; exit 0 ;;
+    -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
+    *) [ -z "$OUT" ] || { echo "unexpected argument: $1 (see --help)" >&2; exit 2; }
+       OUT="$1"; shift ;;
+    esac
+done
+OUT="${OUT:-$ROOT/build/initramfs.cpio.gz}"
 BUSYBOX="${BUSYBOX:-$(command -v busybox || true)}"
 
 if [ -z "$BUSYBOX" ] || [ ! -x "$BUSYBOX" ]; then
@@ -130,6 +148,25 @@ cat > "$STAGE/etc/profile" <<'EOF'
 export PATH=/bin:/sbin:/usr/bin:/usr/sbin
 export PS1='[guest \w]# '
 EOF
+
+for spec in "${adds[@]}"; do
+    add_src="${spec%%:*}"
+    if [ "$add_src" = "$spec" ]; then
+        add_dest="/root/$(basename "$add_src")"
+    else
+        add_dest="${spec#*:}"
+    fi
+    [ -f "$add_src" ] || { echo "--add source not found: $add_src" >&2; exit 1; }
+    case "$add_dest" in
+    /*) ;;
+    *) echo "--add destination must be absolute: $add_dest" >&2; exit 2 ;;
+    esac
+    case "/$add_dest/" in
+    *"/../"*) echo "--add destination must not contain ..: $add_dest" >&2; exit 2 ;;
+    esac
+    mkdir -p "$STAGE$(dirname "$add_dest")"
+    cp "$add_src" "$STAGE$add_dest"
+done
 
 # 内核在执行 /init 之前就要打开 /dev/console 作为 PID 1 的 stdin/stdout/stderr，
 # 此时 /init 还没来得及挂 devtmpfs，所以设备节点必须预先放进 cpio。
