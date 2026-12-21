@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
@@ -597,6 +597,19 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 - [x] 协商 `VIRTIO_CONSOLE_F_MULTIPORT` 后经 control queue 完成端口的添加、命名和打开状态通知，带名字的端口在 host 侧对应 unix socket，guest 内 `/dev/virtio-ports/<name>` 与 host 双向通信
 - [x] monitor 命令在运行时增删端口，guest 里的设备节点随之出现和消失；host 端 socket 断开时 guest 侧读到端口关闭
 - [x] 协商 `VIRTIO_CONSOLE_F_SIZE` 后，host 终端改变窗口大小，guest 里 `stty size` 随之改变
+
+### virtio-9p — 共享 host 目录
+
+依赖: virtio-pci, event-loop · 参考: `include/uapi/linux/virtio_9p.h`、`include/uapi/linux/virtio_ids.h`（`VIRTIO_ID_9P`）、Linux `net/9p/trans_virtio.c`、`net/9p/protocol.c`、`include/net/9p/9p.h`、`Documentation/filesystems/9p.rst`；实现参考 QEMU `hw/9pfs/`
+
+9p 是 QEMU 和 Linux 定义的设备（`VIRTIO_ID_9P`），不在 OASIS VirtIO 规范里；协议是 9P2000.L。设备只有一个 request virtqueue，每条消息是 7 字节头加 9P body，config 空间给出挂载 tag。后端把 9P 操作映射到 host 目录上的文件操作，guest 用 `mount -t 9p -o trans=virtio,version=9p2000.L <tag>` 挂载。和 virtio-fs 相比，9p 每个文件操作一次 virtqueue 往返，实现简单，作为共享文件系统的对照。
+
+- [ ] `--device virtio-9p-pci,...` 提供 `VIRTIO_ID_9P` 设备，`VIRTIO_9P_MOUNT_TAG` 的 config 空间给出 tag，guest 能通过 `/sys/bus/virtio/drivers/9pnet_virtio/virtioN/mount_tag` 读到
+- [ ] guest 挂载后，读、写、创建、删除、重命名、mkdir、目录遍历、stat、truncate、chmod、symlink 的结果和错误码（ENOENT、EEXIST、EACCES 等）与 host 一致，host 侧看到同样的目录内容
+- [ ] 支持多个 9p 设备实例，每个实例导出自己的 host 目录和 tag
+- [ ] guest 提供的路径（含 `..`、绝对路径和指向共享目录外的 symlink）无法访问共享目录之外，拒绝时输出诊断；fid、offset、count、length 的溢出和越界在解引用前拒绝
+- [ ] 请求在 I/O 线程处理，不阻塞 vCPU；队列满、guest 复位、卸载和断开时，fid、打开的 fd 和未完成的请求都被清理，没有泄漏
+- [ ] 同一负载下和 virtio-fs 对比每次文件操作的 exit 次数、延迟和吞吐，结论写进笔记
 
 ### virtio-scsi — SCSI 控制器
 
