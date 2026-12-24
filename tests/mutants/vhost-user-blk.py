@@ -53,7 +53,7 @@ MUTANTS = [
       "if ((vu->protocol & BIT(VHOST_USER_PROTOCOL_F_MQ)) &&\n        get_u64",
       "if (get_u64", tests=TF),
     m("too-many-queues", "more queues than the back end has cannot work", U,
-      "if (max == 0 || want > max)", "if (max == 0)", tests=TF),
+      "if (want > max) {", "if (0) {", tests=TF),
     m("queues-limit-off-by-one", "all VIRTIO_MAX_QUEUES queues can be used", U,
       "        max = VIRTIO_MAX_QUEUES;\n", "        max = VIRTIO_MAX_QUEUES - 1;\n", tests=TF),
     m("mmap-offset-zero", "each region starts at its own offset in the RAM file", U,

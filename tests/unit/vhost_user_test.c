@@ -1,6 +1,6 @@
 /* tests/unit/vhost_user_test.c — 队列交给 vhost-user 后端进程的 virtio 设备
  *
- * 链接真实的 vhost/user.c、user_blk.c、user_msg.c、vhost.c 和 virtio.c。后端是
+ * 链接真实的 vhost/user.c、user_blk.c、user_fs.c、user_msg.c、vhost.c 和 virtio.c。后端是
  * socketpair 另一头的一个线程（struct peer），按协议回答并把收到的消息依次记成
  * 日志，次序就是判据。transport 和事件循环是桩。
  *
@@ -17,6 +17,7 @@
  * 真实后端上的行为由 e2e 的 vhost-user-blk 套件测。
  */
 #define _GNU_SOURCE
+#include <endian.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
@@ -42,6 +43,7 @@
 #include "io/event_loop.h"
 #include "vhost/user.h"
 #include "vhost/user_blk.h"
+#include "vhost/user_fs.h"
 #include "vhost/user_msg.h"
 #include "virtio/blk.h"
 #include "vhost_user_wire.h"
@@ -445,7 +447,13 @@ static void *peer_main(void *arg)
 /* 设备和驱动                                                          */
 /* ------------------------------------------------------------------ */
 
-static struct vhost_user_blk g_b;
+/* 被测的设备，一次测一种。两种的第一个成员都是 vu */
+static union {
+    struct vhost_user_blk b;
+    struct vhost_user_fs  f;
+} g_u;
+#define g_b g_u.b
+#define g_f g_u.f
 #define VU (&g_b.vu)
 #define VD (&g_b.vu.vd)
 static bool g_peer_on;
@@ -501,7 +509,7 @@ static void peer_fresh(void)
     g_nr_evl = 0;
     g_notify_config = 0;
     memset(g_notify, 0, sizeof(g_notify));
-    memset(&g_b, 0, sizeof(g_b));
+    memset(&g_u, 0, sizeof(g_u));
     g_irqfd = -1;
     g_vm.nr_vcpus = 2;
 }
@@ -548,18 +556,28 @@ static int attach(void)
     return virtio_init(VD, &g_vm, NULL);
 }
 
-static int open_blk(unsigned queues)
+static int opened(int r)
 {
-    int r;
-
-    g_connect_to = connect_peer();
-    r = vhost_user_blk_open(&g_b, "/run/disk.sock", queues, "blk", &g_vm, NULL);
     if (r != VMM_OK) {
         g_b.vu.sock = -1;           /* 失败时已由 vhost_user_open 关掉 */
         VD->nr_queues = 0;          /* 队列还没有初始化 */
         return r;
     }
     return attach();
+}
+
+static int open_blk(unsigned queues)
+{
+    g_connect_to = connect_peer();
+    return opened(vhost_user_blk_open(&g_b, "/run/disk.sock", queues, "blk", &g_vm, NULL));
+}
+
+static int open_fs(const char *tag)
+{
+    g_connect_to = connect_peer();
+    if (vhost_user_fs_set_tag(&g_f, tag, "fs") != VMM_OK)
+        return VMM_ERR_INVAL;
+    return opened(vhost_user_fs_open(&g_f, "/run/fs.sock", "fs", &g_vm, NULL));
 }
 
 static uint64_t offered(void)
@@ -747,29 +765,56 @@ static void test_open_refused(void)
     }
 }
 
-/* 协议实现不认识磁盘：换一个设备类型，配置空间由本进程提供 */
-static void test_other_device(void)
+/* 协议实现不认识磁盘：换成文件系统，第一个队列有专门的用途，配置空间由本进程提供 */
+static void test_fs(void)
 {
-    static const struct vhost_user_class fs = {
-        .device_id = VIRTIO_ID_FS, .features = F(5), .queue_size = 1024, .config_len = 40,
-    };
-    char tag[40] = "myfs";
-    int sock;
+    char tag[38];
 
-    T_CASE("another device type with its own config space uses the same front end");
+    T_CASE("a file system: hiprio queue, request queues, config space from the VMM");
     peer_fresh();
     g_p.protocol &= ~W_P_CONFIG;
-    g_p.features |= F(5);
-    sock = connect_peer();
-    CHECK(vhost_user_init(VU, sock, "fs", &fs, 0, tag, "fs", &g_vm, NULL) == VMM_OK,
-          "opened:\n%s", g_logs);
+    g_p.features |= F(0);
+    CHECK(open_fs("myfs") == VMM_OK, "opened:\n%s", g_logs);
     CHECK_PEER("GETF GETP SETP OWNER QNUM MEM:2/2", "the config space is not requested");
-    CHECK_U64(VD->device_id, VIRTIO_ID_FS, "device type");
-    CHECK_U64(VD->queue_size, 1024, "queue size");
-    CHECK_U64(offered(), F(5) | F(VIRTIO_F_VERSION_1) | F(VIRTIO_RING_F_EVENT_IDX) |
-              F(VIRTIO_RING_F_INDIRECT_DESC), "its own feature bits, not those of a disk");
-    CHECK(attach() == VMM_OK, "queues");
-    CHECK(VD->config == tag && VD->config_len == 40 && !strcmp(tag, "myfs"), "config space");
+    CHECK_U64(VD->device_id, 26, "device type");
+    CHECK_U64(offered(), F(VIRTIO_F_VERSION_1) | F(VIRTIO_RING_F_EVENT_IDX) |
+              F(VIRTIO_RING_F_INDIRECT_DESC), "no notification queue, no disk features");
+    CHECK_U64(VD->nr_queues, 3, "hiprio and a request queue per vCPU");
+    CHECK_U64(VD->queues[2].max_size, 1024, "queue size");
+    CHECK_U64(VD->config_len, 40, "config space");
+    CHECK(!memcmp(VD->config, "myfs\0\0\0\0", 8), "tag, padded with zeros");
+    CHECK(!memcmp((uint8_t *)VD->config + 36, "\2\0\0\0", 4), "num_request_queues without hiprio");
+
+    T_CASE("a file system: the number of request queues");
+    peer_fresh();
+    g_vm.nr_vcpus = 1;
+    CHECK(open_fs("a") == VMM_OK && VD->nr_queues == 2, "one vCPU: %u", VD->nr_queues);
+    peer_fresh();
+    g_vm.nr_vcpus = 16;
+    CHECK(open_fs("a") == VMM_OK && VD->nr_queues == 4, "limited by the back end: %u",
+          VD->nr_queues);
+    CHECK_U64(le32toh(g_f.cfg.num_request_queues), 3, "num_request_queues");
+    peer_fresh();
+    g_p.queues = 1000;
+    g_vm.nr_vcpus = 100;
+    CHECK(open_fs("a") == VMM_OK && VD->nr_queues == VIRTIO_MAX_QUEUES, "limited by us: %u",
+          VD->nr_queues);
+    peer_fresh();
+    g_p.queues = 1;
+    CHECK(open_fs("a") != VMM_OK, "hiprio alone is not a file system");
+    CHECK_SAID("/run/fs.sock has 1 queues, the device needs at least 2");
+
+    T_CASE("a file system: the tag has 1 to 36 bytes");
+    peer_fresh();
+    memset(tag, 'x', sizeof(tag));
+    tag[36] = 0;
+    CHECK(vhost_user_fs_set_tag(&g_f, tag, "fs") == VMM_OK, "36 bytes");
+    CHECK(!memcmp(g_f.cfg.tag, tag, 36) && !g_f.cfg.num_request_queues, "fills the field exactly");
+    tag[36] = 'x';
+    tag[37] = 0;
+    CHECK(vhost_user_fs_set_tag(&g_f, tag, "fs") != VMM_OK, "37 bytes");
+    CHECK_SAID("fs: tag= must be 1 to 36 bytes, got 37");
+    CHECK(vhost_user_fs_set_tag(&g_f, "", "fs") != VMM_OK, "empty");
 }
 
 /* ------------------------------------------------------------------ */
@@ -1105,7 +1150,7 @@ int main(int argc, char **argv)
     ram_init();
     test_open();
     test_open_refused();
-    test_other_device();
+    test_fs();
     test_start();
     test_interrupts();
     test_stop();

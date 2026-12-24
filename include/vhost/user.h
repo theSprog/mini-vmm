@@ -65,6 +65,8 @@ struct vhost_user_class {
      * 空间的位 */
     uint64_t features;
     uint16_t queue_size;            /* 每个队列的最大 Queue Size，2 的幂 */
+    /* 其中有多少个队列各有专门的用途，数量不随 vCPU 增加，编号在其余队列之前 */
+    uint16_t fixed_queues;
     unsigned config_len;            /* 配置空间的长度，不超过 VHOST_USER_MAX_CONFIG */
     /* true：配置空间由后端提供，打开时读一次进 config。false：内容由调用方填，
      * 后端不必支持 CONFIG */
@@ -99,8 +101,9 @@ struct vhost_user {
 /* 连接 path，按 cls 和后端填好 vu->vd，把 guest RAM 交给后端，eventfd 登记到还没
  * 启动的事件循环 loop。之后由调用方把 &vu->vd 交给 transport。
  *
- * nr_queues 为 0 时取 vCPU 数和后端支持的队列数里较小的，否则必须不超过后端支持
- * 的。config 有 cls->config_len 字节，归调用方，成为 vd->config。失败时已记日志 */
+ * nr_queues 不含 cls->fixed_queues，它们总是有的。为 0 时取 vCPU 数和后端在专用
+ * 队列之外还支持的队列数里较小的，否则必须不超过后者。config 有 cls->config_len
+ * 字节，归调用方，成为 vd->config。失败时已记日志 */
 int vhost_user_open(struct vhost_user *vu, const char *path, const struct vhost_user_class *cls,
                     unsigned nr_queues, void *config, const char *name, struct vmm_vm *vm,
                     struct event_loop *loop);

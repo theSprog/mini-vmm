@@ -11,6 +11,7 @@
 #include "devices/pci_test.h"
 #include "devices/pvpanic.h"
 #include "virtio/blk_device.h"
+#include "virtio/fs_device.h"
 #include "virtio/net.h"
 #include "virtio/rng.h"
 #include "virtio/serial.h"
@@ -23,6 +24,8 @@ static const struct vmm_device_type *const device_types[] = {
     &pvpanic_device_type,
     &virtio_blk_pci_device_type,
     &virtio_blk_mmio_device_type,
+    &virtio_fs_pci_device_type,
+    &virtio_fs_mmio_device_type,
     &virtio_net_pci_device_type,
     &virtio_net_mmio_device_type,
     &virtio_rng_pci_device_type,

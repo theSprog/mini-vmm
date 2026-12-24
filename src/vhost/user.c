@@ -447,23 +447,29 @@ static int negotiate(struct vhost_user *vu, const struct vhost_user_class *cls)
     return set(vu, &m);
 }
 
-static int choose_queues(struct vhost_user *vu, unsigned want, unsigned nr_vcpus)
+static int choose_queues(struct vhost_user *vu, unsigned fixed, unsigned want, unsigned nr_vcpus)
 {
     uint64_t max = 1;
 
     if ((vu->protocol & BIT(VHOST_USER_PROTOCOL_F_MQ)) &&
         get_u64(vu, VHOST_USER_GET_QUEUE_NUM, &max) != VMM_OK)
         return VMM_ERR_SYS;
-    if (max == 0 || want > max) {
-        vmm_err("%s: %u queues requested, the vhost-user back end %s has %llu", vu->vd.name,
-                want, vu->path, (unsigned long long)max);
+    if (max <= fixed) {
+        vmm_err("%s: the vhost-user back end %s has %llu queues, the device needs at least %u",
+                vu->vd.name, vu->path, (unsigned long long)max, fixed + 1);
         return VMM_ERR_INVAL;
     }
     if (max > VIRTIO_MAX_QUEUES)
         max = VIRTIO_MAX_QUEUES;
+    max -= fixed;
+    if (want > max) {
+        vmm_err("%s: %u queues requested, the vhost-user back end %s has %llu", vu->vd.name,
+                want, vu->path, (unsigned long long)max);
+        return VMM_ERR_INVAL;
+    }
     if (!want)
         want = nr_vcpus < max ? nr_vcpus : (unsigned)max;
-    vu->vd.nr_queues = want;
+    vu->vd.nr_queues = fixed + want;
     return VMM_OK;
 }
 
@@ -561,7 +567,7 @@ int vhost_user_init(struct vhost_user *vu, int sock, const char *path,
     }
     r = negotiate(vu, cls);
     if (r == VMM_OK)
-        r = choose_queues(vu, nr_queues, (unsigned)vm->nr_vcpus);
+        r = choose_queues(vu, cls->fixed_queues, nr_queues, (unsigned)vm->nr_vcpus);
     if (r == VMM_OK && cls->backend_config)
         r = read_config(vu, config, cls->config_len);
     if (r == VMM_OK)

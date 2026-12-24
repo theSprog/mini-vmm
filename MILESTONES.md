@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
 | 16 | vf-migration |
@@ -777,8 +777,8 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 依赖: vhost-user-blk · 参考: OASIS VirtIO Spec（File System Device）、virtiofsd 文档
 
-- [ ] 接入外部 virtiofsd，guest `mount -t virtiofs` 后能读写 host 目录
-- [ ] 文件的创建、删除、重命名、权限、mmap 在 host 和 guest 两侧看到的结果一致
+- [x] 接入外部 virtiofsd，guest `mount -t virtiofs` 后能读写 host 目录
+- [x] 文件的创建、删除、重命名、权限、mmap 在 host 和 guest 两侧看到的结果一致
 
 ### iothread-mq — 多个 I/O 线程并行处理队列
 

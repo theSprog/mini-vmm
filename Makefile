@@ -90,6 +90,7 @@ SRCS := \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
 	src/virtio/blk_device.c \
+	src/virtio/fs_device.c \
 	src/virtio/net.c \
 	src/virtio/serial.c \
 	src/virtio/serial_monitor.c \
@@ -98,7 +99,8 @@ SRCS := \
 	src/vhost/vdpa.c \
 	src/vhost/user_msg.c \
 	src/vhost/user.c \
-	src/vhost/user_blk.c
+	src/vhost/user_blk.c \
+	src/vhost/user_fs.c
 
 # build/vhost-user-blk：独立的磁盘后端进程，virtio 和块后端的代码与 VMM 是同一份
 VUBLK_SRCS := \
@@ -508,6 +510,7 @@ $(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/v
 
 $(BUILD)/tests/vhost_user_test: tests/unit/vhost_user_test.c tests/unit/vhost_user_wire.h \
                                src/vhost/user.c src/vhost/user_msg.c src/vhost/user_blk.c \
+                               src/vhost/user_fs.c \
                                src/vhost/vhost.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread

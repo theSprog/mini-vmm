@@ -237,6 +237,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E51 | 串口输入的反压（`serial8250_test` 和 `legacy-devices` suite，判据是 `include/devices/serial8250.h` 里 `serial8250_receive` 与 `rx_space` 的约定、`include/chardev/chardev.h` 的前端少收与 `chardev_resume`，以及 16550 回环时外部输入断开）：设备层面，比 FIFO 长的输入只收下 FIFO 装得下的部分、满了不再收也不覆盖未读字节，guest 读 RBR、FCR 清空接收 FIFO、退出回环、整机复位都通知输入方，回环时不收外部输入，读出的字节保持顺序；真实 VMM 上，一次写进 stdin、远长于 FIFO 的命令完整到达 guest 的 shell | **PASS** — `serial8250_test`；`legacy-devices`。对照：前端照旧报全部收下、或者不把通知接到 chardev 时 e2e 用例变红，单元 mutant 全部变红（`tests/mutate.py legacy-devices`）；修复前同一条命令在 guest 里被截在 FIFO 的长度上，shell 等不到换行而超时 | `make test unit legacy-devices`；`tests/mutate.py legacy-devices` |
 | E52 | vhost-net 后端（`vhost_net_test`、`netdev_test`、`event_loop_test` 和 `vhost-net` suite，判据是 Linux `drivers/vhost/net.c`、`drivers/vhost/vhost.c` 对用户态的要求（先 SET_OWNER，设了后端的 vring 不能改大小和位置，后端设成 -1 返回后不再访问环，环内容非法时写 VRING_ERR），`drivers/net/tun.c` 的 TUNSETTXFILTER 语义，OASIS VirtIO 1.4 Network Device 的 VQ_PAIRS_SET（命令放回之后不再往多出来的接收队列放包）和 Setting MAC Address Filtering，以及没改过的 Linux virtio_net 驱动）：设备层面，每对队列一个实例、内存表覆盖每个 RAM slot、只交出协商到的环 feature，启动前排空 TAP、只有第一对开始接收，没协商 MQ 时 2 号队列留在本进程，复位先停全部队列再动 TAP 并收回 kick，减少对数先停接收再摘队列、失败时恢复，关 offload 时停接收并排空，过滤器里有本机地址和广播、放不下时放宽，中断在 irqfd 与中转之间跟着路由切换，VRING_ERR 和启动失败使设备要求复位、复位之前的错误不影响重新启动的设备；真实内核上，帧在环和 TAP 之间双向通过，avail index 越界触发 VRING_ERR、复位后恢复；真实 guest 上，协商到的 feature 与用户态后端相同，I/O 线程不为收发醒来，VMM 不发 MSI-X 消息，host 不停发包时整机复位后照常收发 | **PASS** — `vhost_net_test`；`netdev_test`；`event_loop_test`；`vhost-net`。对照：单元 mutant 全部变红（`tests/mutate.py vhost-net`） | `make test unit vhost-net`；`tests/mutate.py vhost-net`；吞吐对比 `tests/net_iperf.py --netdev-props vhost=off --netdev-props vhost=on` |
 | E53 | vhost-user（`vhost_user_test`、`vhost_user_backend_test` 和 `vhost-user-blk` suite，判据是 QEMU `docs/interop/vhost-user.rst`（消息布局与编号、Ring states、REPLY_ACK、GET_VRING_BASE 之前做完在途请求），OASIS VirtIO 1.3 的 Device Status 与 Block Device，以及两个独立实现 `qemu-storage-daemon` 和 QEMU 的 `vhost-user-blk-pci`）：两头用同一份头文件，互相测只能证明彼此一致，所以单元测试的对端另写一份编号和布局，e2e 里 front end 对 QEMU 的后端、back end 对 QEMU 的 front end；front end 层面，每条设置消息都要求应答，KICK 最后发，停环前等 used.idx 追上 avail.idx、后端断开或报错时不再等，断开后设备要求复位且不能重新协商，非磁盘的设备类型走同一份代码；back end 层面，三套地址互不相同时换算正确，越界的 buffer 只弄坏环，启动与启用分开控制，换内存表不影响运行中的环；真实 guest 上，数据路径不经过 VMM，重启时在途请求先做完，后端被杀时报出是哪一个且 VM 继续运行 | **PASS** — `vhost_user_test`；`vhost_user_backend_test`；`vhost-user-blk`。对照：mutant 全部变红（`tests/mutate.py vhost-user-blk`） | `make test unit vhost-user-blk`；`tests/mutate.py vhost-user-blk` |
+| E54 | virtio-fs（`vhost_user_test` 的文件系统用例和 `virtio-fs` suite，判据是 OASIS VirtIO 的 File System Device，以及独立实现 virtiofsd 和 Linux 的 virtiofs 驱动）：请求由 virtiofsd 解释，VMM 只负责队列和配置空间，单元测试核对队列总数是 hiprio 加上 vCPU 数与后端余量中较小的、`num_request_queues` 不含 hiprio、tag 占满 36 字节、后端只有一个队列时拒绝；e2e 的 oracle 是两侧一致：同一条命令在 guest 挂载点和 host 目录各执行一次并逐行比较，每类改动再核对一个具体结果，因为两边都没变时也相同；host 的改动只在 guest 向它核对时可见，所以等过 virtiofsd 的缓存期限再比较，mmap 用例靠 `fstat` 触发核对 | **PASS** — `vhost_user_test`；`virtio-fs`。对照：mutant 全部变红（`tests/mutate.py virtio-fs`） | `make test unit virtio-fs`；`tests/mutate.py virtio-fs` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
@@ -286,6 +287,8 @@ make test vhost-net                # E52
 tests/mutate.py vhost-net          # E52 对照
 make test vhost-user-blk           # E53
 tests/mutate.py vhost-user-blk     # E53 对照
+make test virtio-fs                # E54
+tests/mutate.py virtio-fs          # E54 对照（含 e2e mutant）
 make test virtio-mmio              # E47（vDPA 用例的模拟设备由 sudo tools/setup_vdpa.sh 创建）
 tests/mutate.py virtio-mmio        # E47 对照（含 e2e mutant，基线要求 vDPA 用例不 SKIP）
 make test virtqueue-packed         # E48
@@ -296,7 +299,7 @@ make test arch-distro              # E31（需要 tools/build_arch_image.sh 生�
 ARCH_DISTRO_BASELINE=1 tests/e2e/arch-distro.sh -a   # E31 基线
 ARCH_DISTRO_ONLINE=1 tests/e2e/arch-distro.sh -a     # E31 真实外网（需要 pasta）
 TMPDIR=$PWD/build tests/mutate.py arch-distro       # E31 对照
-make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40 E41 E42 E44 E45 E46 E47 E48 E49 E50 E51 E52（源码层 mutant）
+make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40 E41 E42 E44 E45 E46 E47 E48 E49 E50 E51 E52 E53 E54（源码层 mutant）
 make test tables                   # E8
 FUZZ_TIME=300 make test fuzz       # E4 E5 E6 E40 E48
 ./build/fuzz/elf_loader_fuzz         build/fuzz/artifacts/elf-crash-50a488df453d94bf401917e701686c4e8ae6bed5
