@@ -15,11 +15,10 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
-#include <sys/un.h>
 
 #include "vmm.h"
 #include "monitor.h"
+#include "unix_listen.h"
 #include "io/event_loop.h"
 
 /* 错误信息里的上限直接取自宏，改宏时信息跟着变 */
@@ -657,52 +656,11 @@ int monitor_init(struct monitor *m)
 
 int monitor_listen(struct monitor *m, const char *path, struct event_loop *l)
 {
-    struct sockaddr_un addr;
-    struct stat st;
-    mode_t old;
-    int fd, r;
+    /* monitor 能让 VMM 退出、读 guest 寄存器，unix_listen 只让当前用户连 */
+    int fd = unix_listen("--monitor", path, MON_MAX_CLIENTS);
 
-    memset(&addr, 0, sizeof(addr));
-    addr.sun_family = AF_UNIX;
-    if (strlen(path) >= sizeof(addr.sun_path)) {
-        vmm_err("--monitor %s: path too long for a unix socket (max %zu bytes)",
-                path, sizeof(addr.sun_path) - 1);
-        return VMM_ERR_INVAL;
-    }
-    memcpy(addr.sun_path, path, strlen(path) + 1);
-
-    if (lstat(path, &st) == 0) {
-        if (!S_ISSOCK(st.st_mode)) {
-            vmm_err("--monitor %s: exists and is not a socket, refusing to "
-                    "replace it", path);
-            return VMM_ERR_INVAL;
-        }
-        /* 上一次没有正常退出留下的 socket 文件，bind 前必须删掉 */
-        if (unlink(path) < 0) {
-            vmm_err("--monitor %s: cannot remove stale socket: %s", path,
-                    strerror(errno));
-            return VMM_ERR_SYS;
-        }
-    }
-
-    fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (fd < 0) {
-        vmm_err("monitor: socket: %s", strerror(errno));
+    if (fd < 0)
         return VMM_ERR_SYS;
-    }
-    /* monitor 能让 VMM 退出、读 guest 寄存器，只给当前用户。umask 是进程
-     * 级的，这里还在单线程的启动阶段，临时改动不会影响别的线程 */
-    old = umask(0077);
-    r = bind(fd, (struct sockaddr *)&addr, sizeof(addr));
-    umask(old);
-    if (r < 0 || listen(fd, MON_MAX_CLIENTS) < 0) {
-        vmm_err("--monitor %s: %s: %s", path, r < 0 ? "bind" : "listen",
-                strerror(errno));
-        close(fd);
-        if (r == 0)
-            unlink(path);
-        return VMM_ERR_SYS;
-    }
     m->listen_fd = fd;
     m->loop = l;
     m->path = strdup(path);

@@ -16,11 +16,11 @@
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
-#include <sys/stat.h>
 #include <sys/un.h>
 
 #include "vmm.h"
 #include "opts.h"
+#include "unix_listen.h"
 #include "io/event_loop.h"
 #include "chardev/chardev_impl.h"
 
@@ -181,55 +181,17 @@ static void on_listen(void *opaque, int fd, uint32_t events)
     chardev_event(c, CHARDEV_OPENED);
 }
 
-/* 已存在的 path 是 socket 时删掉重建（上次运行留下的），别的文件不碰 */
-static int unlink_stale(const char *id, const char *path)
-{
-    struct stat st;
-
-    if (lstat(path, &st) != 0)
-        return errno == ENOENT ? VMM_OK : VMM_ERR_SYS;
-    if (!S_ISSOCK(st.st_mode)) {
-        vmm_err("chardev %s: %s exists and is not a socket", id, path);
-        return VMM_ERR_INVAL;
-    }
-    unlink(path);
-    return VMM_OK;
-}
-
 static int socket_open(struct chardev *c)
 {
     struct chr_socket *s = sk(c);
-    struct sockaddr_un sa = { .sun_family = AF_UNIX };
-    int r;
+    char what[128];
 
-    r = unlink_stale(c->id, s->path);
-    if (r != VMM_OK)
-        return r;
-    s->listen_fd = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
-    if (s->listen_fd < 0) {
-        vmm_err("chardev %s: socket: %s", c->id, strerror(errno));
+    snprintf(what, sizeof(what), "chardev %s", c->id);
+    s->listen_fd = unix_listen(what, s->path, 1);
+    if (s->listen_fd < 0)
         return VMM_ERR_SYS;
-    }
-    memcpy(sa.sun_path, s->path, strlen(s->path) + 1);
-    if (bind(s->listen_fd, (struct sockaddr *)&sa, sizeof(sa)) != 0) {
-        vmm_err("chardev %s: bind %s: %s", c->id, s->path, strerror(errno));
-        goto fail;
-    }
     s->created = true;
-    if (listen(s->listen_fd, 1) != 0) {
-        vmm_err("chardev %s: listen %s: %s", c->id, s->path, strerror(errno));
-        goto fail;
-    }
-    if (listen_on(c) != VMM_OK)
-        goto fail;
-    return VMM_OK;
-fail:
-    if (s->created)
-        unlink(s->path);
-    s->created = false;
-    close(s->listen_fd);
-    s->listen_fd = -1;
-    return VMM_ERR_SYS;
+    return listen_on(c);        /* 失败时由 socket_close 收拾 */
 }
 
 static ssize_t socket_write(struct chardev *c, const void *buf, size_t len)

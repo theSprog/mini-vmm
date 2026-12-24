@@ -452,7 +452,7 @@ $(BUILD)/tests/aml_test: tests/unit/aml_test.c src/boot/aml.c
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/monitor_test: tests/unit/monitor_test.c src/monitor.c \
-                             src/io/event_loop.c
+                             src/io/event_loop.c src/unix_listen.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
@@ -578,7 +578,8 @@ $(BUILD)/tests/virtio_serial_test: tests/unit/virtio_serial_test.c src/virtio/se
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/chardev_test: tests/unit/chardev_test.c src/chardev/chardev.c \
-                             src/chardev/socket.c src/chardev/stdio.c src/backend.c src/opts.c
+                             src/chardev/socket.c src/chardev/stdio.c src/backend.c src/opts.c \
+                             src/unix_listen.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

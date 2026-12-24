@@ -15,6 +15,7 @@
 SER = "src/virtio/serial.c"
 CHR = "src/chardev/chardev.c"
 SOCK = "src/chardev/socket.c"
+LISTEN = "src/unix_listen.c"
 STDIO = "src/chardev/stdio.c"
 T = ["virtio_serial_test"]
 TC = ["chardev_test"]
@@ -225,15 +226,15 @@ MUTANTS = [
     dict(
         name="stale-socket-kept",
         breaks="a socket file left by an earlier run is replaced, otherwise bind fails",
-        file=SOCK,
-        old="    unlink(path);",
-        new="    (void)path;",
+        file=LISTEN,
+        old="    if (unlink(path) != 0) {",
+        new="    if (false) {",
         tests=TC,
     ),
     dict(
         name="non-socket-removed",
         breaks="path= naming a regular file is refused, never deleted",
-        file=SOCK,
+        file=LISTEN,
         old="    if (!S_ISSOCK(st.st_mode)) {",
         new="    if (false) {",
         tests=TC,

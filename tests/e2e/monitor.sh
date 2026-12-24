@@ -64,7 +64,7 @@ head1 "socket 路径"
 run_case "路径上是普通文件：拒绝启动，文件保留" \
     "$VMM" --mode long64 --monitor "$WORK/regular" "$SERIAL64"
 expect_rc 1
-expect_has "--monitor $WORK/regular: exists and is not a socket, refusing to replace it"
+expect_has "--monitor: $WORK/regular exists and is not a socket"
 check "the regular file is still there" test -f "$WORK/regular"
 end_case
 
@@ -72,7 +72,7 @@ LONGPATH="$WORK/$(printf 'p%.0s' $(seq 1 120))"
 run_case "路径超过 sun_path 的长度：拒绝启动" \
     "$VMM" --mode long64 --monitor "$LONGPATH" "$SERIAL64"
 expect_rc 1
-expect_has "path too long for a unix socket (max 107 bytes)"
+expect_has "--monitor: a socket path must be 1 to 107 bytes"
 end_case
 
 make_stale_socket "$SOCK"
