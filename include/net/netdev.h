@@ -20,6 +20,11 @@
  * 前端用 netdev_set_queues 决定用前几个队列，其余的从 TAP 上摘下
  * （TUNSETQUEUE IFF_DETACH_QUEUE），内核不再往那里送帧。
  *
+ * vhost=on：收发由内核的 vhost-net 直接在 TAP 队列和 guest 的 virtqueue 之间
+ * 进行，前端把队列 fd 交给它（vhost/net.h）。这时后端不读 TAP、上面三个动作都
+ * 不发生，也没有逐帧的计数；挂几个队列、offload、接收过滤仍由前端经本接口设在
+ * TAP 上。只有登记时声明 vhost 的前端能用。
+ *
  * 生命周期分两个阶段，和 --device 一致（见 devices/device.h）：
  *   解析阶段  netdev_parse 检查参数，只分配对象，不打开任何 fd；所有
  *            --device、--netdev 都解析完之后，netdev_link 把每个前端的
@@ -91,6 +96,10 @@ struct netdev_frontend {
      * 才让 guest 看到，一批帧只需一次发布和一次中断；返回 FULL 之后的这次
      * 调用让 guest 看到已经交付的帧，它才会去补充缓冲 */
     void (*rx_batch_end)(void *opaque, unsigned qi);
+    /* 可选。netdev_close 关闭队列 fd 之前调用，I/O 线程已经停止。前端在这里
+     * 停掉别的使用者（vhost-net） */
+    void (*close)(void *opaque);
+    bool vhost;         /* vhost=on 时前端会把队列交给 vhost-net */
     bool vnet_hdr;      /* 帧前面带 NETDEV_VNET_HDR_LEN 字节的 virtio 网络头 */
 };
 
@@ -138,6 +147,7 @@ struct netdev {
     void       *opaque;
 
     unsigned    nr_queues;          /* queues=，至少 1 */
+    bool        vhost;              /* vhost=on */
     /* 挂在 TAP 上的是前 nr_attached 个队列，其余摘下。由 netdev_set_queues
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
@@ -146,7 +156,7 @@ struct netdev {
     struct netdev_queue q[];        /* nr_queues 个 */
 };
 
-/* --netdev 的参数值，如 "tap,id=n0,ifname=tap0,queues=4"。对象用 free() 释放
+/* --netdev 的参数值，如 "tap,id=n0,ifname=tap0,queues=4,vhost=on"。对象用 free() 释放
  * （只在出错和测试里需要）。失败时已打印原因 */
 int  netdev_parse(const char *arg, struct netdev **out);
 
@@ -163,7 +173,8 @@ int  netdev_link(struct vmm_device *devs, int nr_devs,
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
                          void *opaque);
 
-/* 打开 TAP 的每个队列，把它们和各自唤醒用的 eventfd 注册到 loop。必须在
+/* 打开 TAP 的每个队列，把它们和各自唤醒用的 eventfd 注册到 loop（vhost=on 时
+ * 不注册，读 TAP 的只有 vhost-net）。必须在
  * evl_start 之前、前端登记之后调用。打开之后挂着的是 netdev_set_queues 定下的
  * 前几个队列（没调用过就是全部）。失败时已打印原因，包括怎样预先建好 TAP
  * 的提示。 */
@@ -186,6 +197,18 @@ int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int io
  * TUN_F_CSUM 为前提，不满足时返回 VMM_ERR_INVAL。失败时已打印原因，TAP
  * 保持原来的设置 */
 int  netdev_set_offload(struct netdev *nd, unsigned tun_flags);
+
+/* 让 TAP 丢掉目的地址不在 addrs（n 个）里的帧；allmulti 时组播全部放行。
+ * 广播也要列出来才放行。n 为 0 时不过滤。内核只有 8 个精确匹配的位置，多出来的
+ * 组播地址按哈希放行，多出来的单播地址使过滤整个失效，所以结果只会更宽。作用于
+ * 整个接口，已经排在队列里的帧不受影响。只在 vhost=on 时需要：别的情况下前端
+ * 自己逐帧过滤。失败时已打印原因 */
+int  netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
+                          unsigned n);
+
+/* 丢掉此刻排在各个 TAP 队列里的帧，之后才到的帧可能也丢几个。只在 vhost=on 且
+ * 没有别人在读 TAP 时调用。失败时已打印原因 */
+int  netdev_rx_drain(struct netdev *nd);
 
 /* 前端给队列 qi 补充了 RX 缓冲之后调用，任意线程。后端没有暂停时几乎没有
  * 开销（一次原子交换），所以前端每次补充缓冲都可以调用。 */

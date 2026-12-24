@@ -93,6 +93,7 @@ SRCS := \
 	src/virtio/serial.c \
 	src/virtio/serial_monitor.c \
 	src/vhost/vhost.c \
+	src/vhost/net.c \
 	src/vhost/vdpa.c
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
@@ -289,7 +290,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
-             $(BUILD)/tests/vdpa_test
+             $(BUILD)/tests/vdpa_test \
+             $(BUILD)/tests/vhost_net_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
 # 严格版负责报出未对齐访问这类未定义行为（unit suite 用它），
@@ -466,6 +468,12 @@ $(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhos
                          src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
                          src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
                          src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/vhost/vhost.c \
+                              src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
+                              src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

@@ -343,8 +343,10 @@ static void queue_run(struct virtio_queue *q)
     unsigned qi = (unsigned)(q - vd->queues);
     bool more;
 
-    /* 写 eventfd 之后、拿到锁之前，驱动可能已经复位或重新配置了设备 */
-    if (!device_live(vd) || !q->enabled)
+    /* 写 eventfd 之后、拿到锁之前，驱动可能已经复位或重新配置了设备，队列也
+     * 可能刚交给进程外。这时吃掉的计数不影响处理方：它靠 eventfd 的唤醒
+     * 得知 kick，不看计数 */
+    if (!device_live(vd) || !q->enabled || q->offloaded)
         return;
     /* 环是启用时映射的，Bus Master 之后被关掉时不能再用 */
     if (!vd->transport->dma_enabled(vd)) {
@@ -376,6 +378,16 @@ static void queue_on_kick(void *opaque, int fd, uint32_t events)
     pthread_mutex_unlock(&q->vd->vm->io_lock);
 }
 
+void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
+{
+    struct virtio_queue *q = &vd->queues[qi];
+
+    if (q->offloaded == on)
+        return;
+    q->offloaded = on;
+    evl_mod(vd->loop, q->kick_fd, on ? 0 : EPOLLIN);
+}
+
 int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loop)
 {
     unsigned i;
@@ -386,6 +398,7 @@ int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loo
         return VMM_ERR_INVAL;
     }
     vd->vm = vm;
+    vd->loop = loop;
     for (i = 0; i < vd->nr_queues; i++) {
         struct virtio_queue *q = &vd->queues[i];
 

@@ -85,8 +85,8 @@ MUTANTS = [
         name="stale-kick-consumes",
         breaks="2.1.2: the device must not consume buffers before DRIVER_OK",
         file=VIO,
-        old="    if (!device_live(vd) || !q->enabled)\n        return;\n",
-        new="    if (!q->enabled)\n        return;\n",
+        old="    if (!device_live(vd) || !q->enabled || q->offloaded)\n",
+        new="    if (!q->enabled || q->offloaded)\n",
         tests=T,
     ),
     dict(

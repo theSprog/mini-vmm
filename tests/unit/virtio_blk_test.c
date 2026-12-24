@@ -75,6 +75,13 @@ int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn,
     return VMM_OK;
 }
 
+/* 没有队列交给进程外处理，不该有人来改 kick 的事件 */
+int evl_mod(struct event_loop *loop, int fd, uint32_t events)
+{
+    (void)loop; (void)fd; (void)events;
+    abort();
+}
+
 static unsigned io_run(void)
 {
     unsigned i, n = 0;

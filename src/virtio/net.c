@@ -11,6 +11,7 @@
 #include "opts.h"
 #include "net/checksum.h"
 #include "net/netdev.h"
+#include "vhost/net.h"
 #include "vhost/vdpa.h"
 #include "virtio/net.h"
 #include "virtio/bind.h"
@@ -64,12 +65,21 @@ static unsigned tun_offloads(uint64_t guest)
  * 的帧交给它 */
 static int set_guest_offloads(struct virtio_net *n, uint64_t offloads)
 {
-    int r = netdev_set_offload(n->net, tun_offloads(offloads));
+    /* vhost-net 把 TAP 里的帧原样交给 guest，排着的帧可能用了要关掉的 offload，
+     * 所以关掉之后、恢复接收之前把它们排空。没启动时停和恢复都不做事 */
+    bool drain = n->vhost && (n->guest_offloads & ~offloads);
+    int r;
 
+    if (drain && vhost_net_set_rx(n->vhost, 0) != VMM_OK)
+        return VMM_ERR_SYS;
+    r = netdev_set_offload(n->net, tun_offloads(offloads));
     if (r == VMM_OK) {
         vmm_dbg("%s: guest offloads 0x%llx", n->vd.name, (unsigned long long)offloads);
         n->guest_offloads = offloads;
     }
+    if (drain && ((r == VMM_OK && netdev_rx_drain(n->net) != VMM_OK) ||
+                  vhost_net_set_rx(n->vhost, n->pairs) != VMM_OK))
+        return VMM_ERR_SYS;
     return r;
 }
 
@@ -441,18 +451,44 @@ static bool ctrl_read(struct ctrl_reader *r, void *dst, size_t len)
         (uint8_t)VIRTIO_NET_ERR;                                              \
     })
 
+/* 交给 vhost-net 时把 f 和本机地址 mac 设成 TAP 的过滤器。内核先用完 8 个精确
+ * 匹配的位置，之后只剩组播还能按哈希匹配，所以单播排在前面 */
+static int tap_filter(struct virtio_net *n, const struct virtio_net_filter *f,
+                      const uint8_t mac[6])
+{
+    uint8_t a[2 + 2 * VIRTIO_NET_MAC_TABLE][6];
+    unsigned c = 0;
+
+    if (!n->vhost)
+        return VMM_OK;
+    if (!f->promisc && !f->uni_overflow) {
+        memcpy(a[c++], mac, ETH_ALEN);
+        memcpy(a[c], f->uni, f->n_uni * ETH_ALEN);
+        c += f->n_uni;
+        memset(a[c++], 0xFF, ETH_ALEN);
+        memcpy(a[c], f->multi, f->n_multi * ETH_ALEN);
+        c += f->n_multi;
+    }
+    return netdev_set_rx_filter(n->net, f->allmulti || f->multi_overflow,
+                                (const uint8_t (*)[6])a, c);
+}
+
 static uint8_t ctrl_rx(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
 {
+    struct virtio_net_filter f = n->filter;
     uint8_t on;
 
     if (r->left != 1 || !ctrl_read(r, &on, 1))
         return ctrl_err(n, "RX command %u needs exactly one byte of data", cmd);
     switch (cmd) {
-    case VIRTIO_NET_CTRL_RX_PROMISC:  n->filter.promisc  = on; break;
-    case VIRTIO_NET_CTRL_RX_ALLMULTI: n->filter.allmulti = on; break;
+    case VIRTIO_NET_CTRL_RX_PROMISC:  f.promisc  = on; break;
+    case VIRTIO_NET_CTRL_RX_ALLMULTI: f.allmulti = on; break;
     default:
         return ctrl_err(n, "RX command %u needs VIRTIO_NET_F_CTRL_RX_EXTRA", cmd);
     }
+    if (tap_filter(n, &f, n->cfg.mac) != VMM_OK)
+        return VIRTIO_NET_ERR;
+    n->filter = f;
     vmm_dbg("%s: rx promisc %d allmulti %d", n->vd.name, n->filter.promisc,
             n->filter.allmulti);
     return VIRTIO_NET_OK;
@@ -483,6 +519,7 @@ static bool ctrl_mac_list(struct ctrl_reader *r, uint8_t (*t)[6], unsigned *cnt,
 static uint8_t ctrl_mac(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
 {
     struct virtio_net_filter f = n->filter;
+    uint8_t mac[ETH_ALEN];
 
     switch (cmd) {
     case VIRTIO_NET_CTRL_MAC_TABLE_SET:
@@ -490,6 +527,8 @@ static uint8_t ctrl_mac(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r
         if (!ctrl_mac_list(r, f.uni, &f.n_uni, &f.uni_overflow) ||
             !ctrl_mac_list(r, f.multi, &f.n_multi, &f.multi_overflow) || r->left)
             return ctrl_err(n, "MAC table entries do not match the data length");
+        if (tap_filter(n, &f, n->cfg.mac) != VMM_OK)
+            return VIRTIO_NET_ERR;
         n->filter = f;
         vmm_dbg("%s: mac table %u unicast%s, %u multicast%s", n->vd.name, f.n_uni,
                 f.uni_overflow ? " (overflow)" : "", f.n_multi,
@@ -500,8 +539,11 @@ static uint8_t ctrl_mac(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r
             return ctrl_err(n, "MAC_ADDR_SET without VIRTIO_NET_F_CTRL_MAC_ADDR");
         if (r->left != ETH_ALEN)
             return ctrl_err(n, "MAC_ADDR_SET needs exactly 6 bytes of data");
+        ctrl_read(r, mac, ETH_ALEN);
+        if (tap_filter(n, &f, mac) != VMM_OK)
+            return VIRTIO_NET_ERR;
         /* spec 要求在消费这条命令之前更新配置空间里的 mac */
-        ctrl_read(r, n->cfg.mac, ETH_ALEN);
+        memcpy(n->cfg.mac, mac, ETH_ALEN);
         n->vd.config_generation++;
         vmm_dbg("%s: mac %02x:%02x:%02x:%02x:%02x:%02x", n->vd.name, n->cfg.mac[0],
                 n->cfg.mac[1], n->cfg.mac[2], n->cfg.mac[3], n->cfg.mac[4], n->cfg.mac[5]);
@@ -530,8 +572,29 @@ static uint8_t ctrl_offloads(struct virtio_net *n, uint8_t cmd, struct ctrl_read
     return set_guest_offloads(n, v) == VMM_OK ? VIRTIO_NET_OK : VIRTIO_NET_ERR;
 }
 
-/* VQ_PAIRS_SET（spec 5.1.6.5.6）。TAP 先跟上，再改 pairs：pairs 一变，接收就
- * 只往前 pairs 对放，TAP 改不了时命令失败、两边都保持原来的对数 */
+/* 改成用 v 对。TAP 先跟上，再改 pairs：pairs 一变，本进程的接收就只往前 pairs
+ * 对放。TAP 改不了时两边都保持原来的对数。
+ *
+ * vhost-net 可能已经从要摘下的 TAP 队列预取了帧，先停它的接收，预取的帧退回 TAP、
+ * 随着摘下一起清空，否则它们会在命令归还之后才进接收队列。增加时反过来，挂上之后
+ * 才开始接收 */
+static int set_pairs(struct virtio_net *n, unsigned v)
+{
+    int r;
+
+    if (n->vhost && v < n->pairs && vhost_net_set_rx(n->vhost, v) != VMM_OK)
+        return VMM_ERR_SYS;
+    r = netdev_set_queues(n->net, v);
+    if (r == VMM_OK)
+        n->pairs = v;
+    else
+        netdev_set_queues(n->net, n->pairs);
+    if (n->vhost && vhost_net_set_rx(n->vhost, n->pairs) != VMM_OK)
+        return VMM_ERR_SYS;
+    return r;
+}
+
+/* VQ_PAIRS_SET（spec 5.1.6.5.6） */
 static uint8_t ctrl_mq(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
 {
     uint16_t v;
@@ -543,12 +606,9 @@ static uint8_t ctrl_mq(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
     v = le16toh(v);
     if (v < VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN || v > n->max_pairs)
         return ctrl_err(n, "VQ_PAIRS_SET %u outside 1..%u", v, n->max_pairs);
-    if (netdev_set_queues(n->net, v) != VMM_OK) {
-        netdev_set_queues(n->net, n->pairs);
+    if (set_pairs(n, v) != VMM_OK)
         return VIRTIO_NET_ERR;
-    }
     vmm_dbg("%s: %u queue pairs", n->vd.name, v);
-    n->pairs = v;
     return VIRTIO_NET_OK;
 }
 
@@ -685,6 +745,9 @@ static void net_reset(struct virtio_dev *vd)
 {
     struct virtio_net *n = (struct virtio_net *)vd;
 
+    /* 下面改 TAP 之前先停：返回之后内核不能再碰 guest 内存 */
+    if (n->vhost)
+        vhost_net_stop(n->vhost);
     if (memcmp(n->cfg.mac, n->perm_mac, ETH_ALEN)) {
         memcpy(n->cfg.mac, n->perm_mac, ETH_ALEN);
         vd->config_generation++;
@@ -692,6 +755,7 @@ static void net_reset(struct virtio_dev *vd)
     n->mrg_rxbuf = false;
     memset(&n->filter, 0, sizeof(n->filter));
     n->filter.promisc = true;
+    tap_filter(n, &n->filter, n->cfg.mac);
     memset(n->rx_pushed, 0, sizeof(n->rx_pushed));
     /* 复位后只用第一对（spec 5.1.6.5.6.1）。TAP 摘不下时接收照样只往第一对放，
      * 别的队列来的帧丢弃（virtio_net_receive） */
@@ -705,11 +769,39 @@ static void net_reset(struct virtio_dev *vd)
     n->guest_offloads = 0;
 }
 
+/* 没协商 MQ 时只有第一对是收发队列，2 号是控制队列，留在本进程 */
+static void net_driver_ok(struct virtio_dev *vd)
+{
+    struct virtio_net *n = (struct virtio_net *)vd;
+
+    if (n->vhost &&
+        vhost_net_start(n->vhost, n->mq ? n->max_pairs : 1, n->pairs) != VMM_OK)
+        virtio_device_error(vd, "vhost-net did not start");
+}
+
+static void net_irq_routing_changed(struct virtio_dev *vd)
+{
+    struct virtio_net *n = (struct virtio_net *)vd;
+
+    if (n->vhost)
+        vhost_net_irq_routing_changed(n->vhost);
+}
+
 static const struct virtio_dev_ops net_ops = {
-    .handle_queue    = net_handle_queue,
-    .accept_features = net_accept_features,
-    .reset           = net_reset,
+    .handle_queue        = net_handle_queue,
+    .accept_features     = net_accept_features,
+    .reset               = net_reset,
+    .driver_ok           = net_driver_ok,
+    .irq_routing_changed = net_irq_routing_changed,
 };
+
+void virtio_net_backend_close(void *opaque)
+{
+    struct virtio_net *n = opaque;
+
+    if (n->vhost)
+        vhost_net_close(n->vhost);
+}
 
 void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
                      const uint8_t mac[6])
@@ -740,10 +832,12 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
 /* --device virtio-net-pci / virtio-net-mmio                           */
 /* ------------------------------------------------------------------ */
 
-/* vdpa= 时网卡整个由 vDPA 设备提供（vhost/vdpa.h），net 不用 */
+/* vdpa= 时网卡整个由 vDPA 设备提供（vhost/vdpa.h），net 不用；vhost 只在 netdev
+ * 的 vhost=on 时用 */
 struct net_glue {
     struct virtio_bind bind;
     struct virtio_net  net;
+    struct vhost_net   vhost;
     uint8_t            mac[ETH_ALEN];
     char              *vdpa_path;
     struct vdpa_dev    vdpa;
@@ -752,6 +846,8 @@ struct net_glue {
 static const struct netdev_frontend net_frontend = {
     .receive      = virtio_net_receive,
     .rx_batch_end = virtio_net_rx_batch_end,
+    .close        = virtio_net_backend_close,
+    .vhost        = true,
     .vnet_hdr     = true,
 };
 
@@ -809,7 +905,18 @@ static int net_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
                 dev->net->id, dev->net->nr_queues, VIRTIO_NET_MAX_PAIRS);
         return VMM_ERR_INVAL;
     }
+    if (dev->net->vhost && d->bind.packed) {
+        vmm_err("%s: packed=on does not work with vhost=on on netdev %s, vhost-net only "
+                "implements split virtqueues", d->bind.name, dev->net->id);
+        return VMM_ERR_INVAL;
+    }
     virtio_net_init(&d->net, d->bind.name, dev->net, d->mac);
+    if (dev->net->vhost) {
+        r = vhost_net_open(&d->vhost, &d->net.vd, dev->net, ctx->vm, ctx->loop);
+        if (r != VMM_OK)
+            return r;
+        d->net.vhost = &d->vhost;
+    }
     netdev_set_frontend(dev->net, &net_frontend, &d->net);
     /* 复位状态只用第一对，TAP 打开时就只挂第一个队列 */
     netdev_set_queues(dev->net, 1);

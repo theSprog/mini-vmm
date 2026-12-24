@@ -1,6 +1,6 @@
 # ref — 入库的规范与手册
 
-里程碑 `参考` 字段里拿不到稳定在线副本、又要反复查阅的硬件手册放在这里。厂商常常改链接或给下载加访问限制，入库后实现和笔记里引用的章节号始终对应同一份文件。Linux 头文件、内核源码、VirtIO spec 这类有稳定版本号可查的资料不入库。
+里程碑 `参考` 字段里拿不到稳定在线副本、又要反复查阅的硬件手册放在这里。厂商常常改链接或给下载加访问限制，入库后实现和笔记里引用的章节号始终对应同一份文件。VirtIO spec 也入库，因为它的章节号随版本变：网卡的 Device Operation 在 1.3 里是 5.1.6，在 1.4 里是 5.1.9，所以引用时写小节标题，或者写明版本。Linux 头文件、内核源码这类随手可查的资料不入库。
 
 | 文件 | 文档 | 用于 | 来源 | sha256 |
 |---|---|---|---|---|
@@ -14,6 +14,7 @@
 | `8259A_PIC_231468.pdf` | Intel 8259A Programmable Interrupt Controller 数据手册（order 231468-003），24 页 | split-irqchip：ICW1-4、OCW1-3、优先级与 EOI、级联、poll | 取自 MIT 6.828 镜像 `https://pdos.csail.mit.edu/6.828/2018/readings/hardware/8259A.pdf` | `c15120c15ca70152d6432b8b0adaedc184973cc970129a6f499e4953f5594674` |
 | `82C54_PIT_231244.pdf` | Intel 82C54 CHMOS Programmable Interval Timer 数据手册（order 231244-006），18 页。82C54 是 8254 的 CHMOS 版本，编程接口相同 | split-irqchip：控制字、六种计数模式、锁存与 read-back、门控 | 取自 MIT 6.828 镜像 `https://pdos.csail.mit.edu/6.828/2018/readings/hardware/82C54.pdf` | `27365597189e604133b92b0258af4e942870c4e2a18dde596b804938e624eb94` |
 | `82371AB_PIIX4_290562.pdf` | Intel 82371AB PCI-ISA IDE Xcelerator (PIIX4) 数据手册（order 290562-001），254 页 | split-irqchip：ELCR1/ELCR2（4.2.2.9 起，端口 0x4D0/0x4D1），NMISC（4.2.4.1，端口 0x61 的扬声器门控与 OUT2 回读）。这两组寄存器由南桥定义，不在 8259A、8254 的手册里 | Intel 原链接 `https://www.intel.com/Assets/PDF/datasheet/290562.pdf` 对脚本下载返回 403，取自 Internet Archive 的 Intel 原文件 `https://web.archive.org/web/2016id_/http://www.intel.com/Assets/PDF/datasheet/290562.pdf` | `93e3900796fee17c1294fceaf7215a2be4f707a79a6c7a6ae3d3cacf29665362` |
+| `virtio-v1.4-cs01.pdf` | OASIS Virtual I/O Device (VIRTIO) Version 1.4，Committee Specification 01 | 所有 virtio、vhost 里程碑 | `https://docs.oasis-open.org/virtio/virtio/v1.4/cs01/virtio-v1.4-cs01.pdf` | `497b7b989b5161444e87866c264a46be90911b8f4738eadf4dd4f52eb37c8727` |
 | `ACPI_Spec_6_5_Aug29.pdf` | Advanced Configuration and Power Interface (ACPI) Specification Release 6.5（UEFI Forum），1126 页 | acpi-events：PM1 事件与控制寄存器（4.8.1、4.8.3）、固定电源按钮（4.8.2.2.1）、睡眠控制寄存器（4.8.3.7）、FADT 的 SCI_INT 与 PWR_BUTTON 标志（5.2.9）、MADT 中断源覆盖（5.2.12.5）；后续 cpu-hotplug、mem-hotplug 的 GPE 与设备通知也查这份 | `https://uefi.org/sites/default/files/resources/ACPI_Spec_6_5_Aug29.pdf`，站点用 Cloudflare 人机验证挡住脚本下载，需要在浏览器里下载 | `9cbe9f1767a29eb42289fd915286c80a9d3793bccb938bd50dfbc590645f3fcc` |
 
 换版本时更新 sha256，并检查代码注释里引用的章节号是否还对得上。

@@ -46,12 +46,14 @@ static void warn_if_down(const char *id, const char *ifname)
     close(s);
 }
 
-/* 打开之后的设置。offload 无条件清零：TUNSETOFFLOAD 的结果记在接口上，
- * 预先建好的持久 TAP 会留着上一个使用者的设置。没有网络头的前端拿到 GSO
- * 大帧或者只有部分校验和的帧，既分辨不出来也处理不了；有网络头的前端在
- * guest 协商之前也不能收到这些帧 */
+/* 打开之后的设置。offload 和接收过滤无条件清零：TUNSETOFFLOAD 和
+ * TUNSETTXFILTER 的结果记在接口上，预先建好的持久 TAP 会留着上一个使用者的
+ * 设置。没有网络头的前端拿到 GSO 大帧或者只有部分校验和的帧，既分辨不出来也
+ * 处理不了；有网络头的前端在 guest 协商之前也不能收到这些帧。留下的过滤会让
+ * 发给这个 guest 的帧在内核里无声地消失 */
 static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
 {
+    struct tun_filter accept_all = { .count = 0 };
     int sz = NETDEV_VNET_HDR_LEN;
 
     if (vnet_hdr && ioctl(fd, TUNSETVNETHDRSZ, &sz) < 0) {
@@ -60,6 +62,10 @@ static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
     }
     if (ioctl(fd, TUNSETOFFLOAD, 0UL) < 0) {
         vmm_err("netdev %s: TAP %s: TUNSETOFFLOAD 0: %s", id, ifname, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    if (ioctl(fd, TUNSETTXFILTER, &accept_all) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETTXFILTER: %s", id, ifname, strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;
@@ -149,4 +155,20 @@ int tap_set_queue(const char *id, const char *ifname, int fd, bool attach)
         return VMM_ERR_SYS;
     }
     return VMM_OK;
+}
+
+int tap_queue_len(const char *id, const char *ifname)
+{
+    struct ifreq ifr;
+    int s, r;
+
+    memset(&ifr, 0, sizeof(ifr));
+    memcpy(ifr.ifr_name, ifname, strlen(ifname) + 1);
+    s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+    r = s < 0 ? -1 : ioctl(s, SIOCGIFTXQLEN, &ifr);
+    if (r < 0)
+        vmm_err("netdev %s: TAP %s: SIOCGIFTXQLEN: %s", id, ifname, strerror(errno));
+    if (s >= 0)
+        close(s);
+    return r < 0 ? -1 : ifr.ifr_qlen;
 }

@@ -112,8 +112,8 @@ MUTANTS = [
         name="mac-set-no-generation",
         breaks="2.4.1: a config change the driver can race with bumps config_generation",
         file=NET,
-        old="        ctrl_read(r, n->cfg.mac, ETH_ALEN);\n        n->vd.config_generation++;\n",
-        new="        ctrl_read(r, n->cfg.mac, ETH_ALEN);\n",
+        old="        memcpy(n->cfg.mac, mac, ETH_ALEN);\n        n->vd.config_generation++;\n",
+        new="        memcpy(n->cfg.mac, mac, ETH_ALEN);\n",
         tests=T,
     ),
     dict(
@@ -256,8 +256,8 @@ MUTANTS = [
         name="reset-keeps-filter",
         breaks="after reset the device receives everything until the driver sets a filter",
         file=NET,
-        old="    n->filter.promisc = true;\n    memset(n->rx_pushed, 0, sizeof(n->rx_pushed));\n",
-        new="    memset(n->rx_pushed, 0, sizeof(n->rx_pushed));\n",
+        old="    n->filter.promisc = true;\n    tap_filter(n, &n->filter, n->cfg.mac);\n",
+        new="    tap_filter(n, &n->filter, n->cfg.mac);\n",
         tests=T,
     ),
     dict(

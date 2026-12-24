@@ -6,8 +6,9 @@
  *   - 回调里删掉同一批结果里还没派发的 fd，它的回调不再被调用；
  *   - 同一批里删掉一个 fd 再注册新 fd，陈旧事件不能派发给新 fd
  *     （新 fd 是空管道，回调被调用就说明派发错了）；
- *   - I/O 线程运行期间，别的线程调用 evl_add / evl_del / evl_mod 被拒绝；
- *   - evl_mod 改变关心的事件后，原来的回调照常收到事件；
+ *   - I/O 线程运行期间，别的线程调用 evl_add / evl_del 被拒绝；
+ *   - evl_mod 改变关心的事件后，原来的回调照常收到事件，I/O 线程运行期间
+ *     从别的线程调用也一样；
  *   - fd 不支持 poll 时返回 VMM_ERR_UNSUPPORTED；
  *   - 写端关闭后回调能收到 EOF/HUP 并删掉自己，循环不会空转。
  *
@@ -278,12 +279,47 @@ static void case_mod(void)
     CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
     sem_wait(&p.done);
     CHECK_U64(p.calls, 1, "callback after evl_mod");
-    CHECK_U64(evl_mod(&l, fds[0], 0), (uint64_t)VMM_ERR_INVAL,
-              "evl_mod from main while running");
     evl_destroy(&l);
     sem_destroy(&p.done);
     close(fds[0]);
     close(fds[1]);
+}
+
+/* I/O 线程阻塞在 epoll_wait 里时从主线程打开事件，它要立刻醒来派发；关掉之后
+ * 新来的数据不再派发，用另一个 fd 的回调证明那之后 I/O 线程确实又跑过一轮 */
+static void case_mod_other_thread(void)
+{
+    struct thread_probe p = { .calls = 0 }, tick = { .calls = 0 };
+    struct event_loop l;
+    int fds[2], t[2];
+
+    T_CASE("evl_mod from another thread while the I/O thread runs");
+    make_pipe(fds);
+    make_pipe(t);
+    sem_init(&p.done, 0, 0);
+    sem_init(&tick.done, 0, 0);
+    CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
+    CHECK_U64(evl_add(&l, fds[0], 0, on_probe, &p), VMM_OK, "evl_add events=0");
+    CHECK_U64(evl_add(&l, t[0], EPOLLIN, on_probe, &tick), VMM_OK, "evl_add the other fd");
+    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    put_byte(fds[1]);
+    put_byte(t[1]);
+    sem_wait(&tick.done);
+    CHECK_U64(p.calls, 0, "not dispatched with events=0");
+    CHECK_U64(evl_mod(&l, fds[0], EPOLLIN), VMM_OK, "evl_mod -> EPOLLIN");
+    sem_wait(&p.done);
+    CHECK_U64(p.calls, 1, "dispatched after evl_mod");
+    CHECK_U64(evl_mod(&l, fds[0], 0), VMM_OK, "evl_mod -> 0");
+    put_byte(fds[1]);
+    put_byte(t[1]);
+    sem_wait(&tick.done);
+    evl_stop(&l);
+    CHECK_U64(p.calls, 1, "not dispatched after evl_mod -> 0");
+    evl_destroy(&l);
+    sem_destroy(&p.done);
+    sem_destroy(&tick.done);
+    close(fds[0]); close(fds[1]);
+    close(t[0]); close(t[1]);
 }
 
 static void case_unpollable_fd(void)
@@ -359,6 +395,7 @@ int main(int argc, char **argv)
     case_reuse_in_batch();
     case_foreign_thread_rejected();
     case_mod();
+    case_mod_other_thread();
     case_unpollable_fd();
     case_eof_self_delete();
     return T_SUMMARY();

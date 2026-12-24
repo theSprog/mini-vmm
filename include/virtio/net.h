@@ -15,8 +15,18 @@
  * 接收队列放包。发送队列不受 virtqueue_pairs 限制：驱动在命令之前放进去的帧
  * 仍要发出去，之后驱动不再往那里放。
  *
- * 所有队列都在同一个 I/O 线程上依次处理，多队列在这里带不来并行，guest 侧的
- * 多队列语义（每对各自的中断、按流分队列）照样成立。
+ * 收发队列有两种处理方，guest 看到的设备完全一样：
+ *   本进程（默认）  所有队列都在同一个 I/O 线程上依次处理，多队列带不来并行，
+ *                  guest 侧的多队列语义（每对各自的中断、按流分队列）照样成立。
+ *   vhost-net      netdev 的 vhost=on。每对队列一个内核线程，在 DRIVER_OK 时交
+ *                  出去、复位时收回（vhost/net.h）。控制队列始终留在本进程，
+ *                  因为 vhost-net 只搬运帧，不认识命令。
+ * 下面“发送”“接收”“接收缓冲”三段只适用于本进程处理；交给 vhost-net 之后本设备
+ * 看不到帧，控制命令改用别的办法达到同样的效果：
+ *   对数    VQ_PAIRS_SET 减少时先停多出来的接收，再摘 TAP 队列，见 set_pairs。
+ *   offload 减少时停下接收、排空 TAP 再恢复，见 set_guest_offloads。
+ *   过滤    把 MAC 表设成 TAP 的过滤器，见 tap_filter。内核的精确匹配位置放不下
+ *           时放行得更宽，规范的 Setting MAC Address Filtering 一节允许这样。
  *
  * 后端是 net/netdev.h 的 TAP，带 virtio 网络头打开。校验和与 TSO 的元数据在
  * guest 和 host 内核之间原样传递，设备不做分段：
@@ -86,6 +96,8 @@
     ((1ULL << VIRTIO_NET_F_GUEST_CSUM) | (1ULL << VIRTIO_NET_F_GUEST_TSO4) |  \
      (1ULL << VIRTIO_NET_F_GUEST_TSO6))
 
+struct vhost_net;
+
 struct virtio_net_filter {
     bool    promisc, allmulti;
     bool    uni_overflow, multi_overflow;   /* 表装不下：这一类全部接收 */
@@ -103,6 +115,7 @@ struct virtio_net_stats {
 struct virtio_net {
     struct virtio_dev        vd;
     struct netdev           *net;
+    struct vhost_net        *vhost;         /* NULL 时收发由本进程处理 */
     struct virtio_net_config cfg;
     uint8_t                  perm_mac[6];   /* mac= 的值，复位时恢复 */
 
@@ -142,6 +155,9 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
 enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
                                          const uint8_t *frame, size_t len);
 void virtio_net_rx_batch_end(void *opaque, unsigned qi);
+
+/* netdev 关闭时的回调（struct netdev_frontend 的 close） */
+void virtio_net_backend_close(void *opaque);
 
 extern const struct vmm_device_type virtio_net_pci_device_type;
 extern const struct vmm_device_type virtio_net_mmio_device_type;

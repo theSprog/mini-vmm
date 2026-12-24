@@ -177,6 +177,13 @@ int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn,
     return VMM_OK;
 }
 
+/* 整个设备都 offloaded 时 kick 根本不登记，不该有人来改它 */
+int evl_mod(struct event_loop *loop, int fd, uint32_t events)
+{
+    (void)loop; (void)fd; (void)events;
+    abort();
+}
+
 static bool evl_has(int fd)
 {
     unsigned i;
@@ -672,7 +679,7 @@ static void case_open(void)
     CHECK_U64(g_v.vd.dev_features, BIT(0) | BIT(5) | BIT(55) | BIT(VIRTIO_F_VERSION_1) |
               BIT(VIRTIO_RING_F_EVENT_IDX), "offered features");
     CHECK_U64(g_nr_evl, NR_VQS + 1, "a relay eventfd per queue and one for config");
-    CHECK_U64(g_dev.config_call, g_v.config_relay.fd, "config call is the relay");
+    CHECK_U64(g_dev.config_call, g_v.config_fd, "config call is the relay");
 
     dev_fresh();
     g_dev.backend &= ~BIT(VHOST_BACKEND_F_IOTLB_BATCH);
@@ -733,7 +740,7 @@ static void case_driver_ok(void)
              RING(0, 0), RING(0, 1), RING(0, 2), RING(1, 0), RING(1, 1), RING(1, 2));
     CHECK_LOG(g_dev.log, want, "queues set up and enabled before DRIVER_OK, queue 2 untouched");
     CHECK_U64(g_dev.kick[0], g_v.vd.queues[0].kick_fd, "kick is the ioeventfd eventfd");
-    CHECK_U64(g_dev.call[0], g_v.call_relay[0].fd, "MSI-X off: interrupts are relayed");
+    CHECK_U64(g_dev.call[0], g_v.call[0].relay_fd, "MSI-X off: interrupts are relayed");
     CHECK(!evl_has(g_v.vd.queues[0].kick_fd), "the I/O thread does not poll kick eventfds");
 
     /* MMIO 路径上的通知也写到同一个 eventfd，由设备取走 */
@@ -756,14 +763,14 @@ static void case_relay_intx(void)
     T_CASE("relay over INTx");
     fresh();
     driver_start();
-    signal_fd(g_v.call_relay[0].fd);
+    signal_fd(g_v.call[0].relay_fd);
     io_run();
     CHECK_LOG(g_irq_log, "1", "INTx raised");
     CHECK_U64(r(VIRTIO_PCI_ISR_OFF, 1), 1, "queue interrupt in ISR");
 
     /* 复位之前设备写的中转计数，复位之后才被 I/O 线程读到 */
     g_irq_log[0] = 0;
-    signal_fd(g_v.call_relay[1].fd);
+    signal_fd(g_v.call[1].relay_fd);
     w(STATUS, 1, 0);
     CHECK(strstr(g_dev.log, "STATUS:0") != NULL, "reset reached the device");
     io_run();
@@ -779,14 +786,14 @@ static void case_irqfd(void)
     msix_on();
     driver_start_vec(1, VIRTIO_MSI_NO_VECTOR);
     fd = pci_msix_irqfd(&g_vp.pci, 1);
-    CHECK(fd >= 0 && fd != g_v.call_relay[0].fd, "entry 1 has an irqfd");
+    CHECK(fd >= 0 && fd != g_v.call[0].relay_fd, "entry 1 has an irqfd");
     CHECK_U64(g_dev.call[0], fd, "queue 0 interrupts go straight to KVM");
-    CHECK_U64(g_dev.call[1], g_v.call_relay[1].fd, "no vector: relayed");
+    CHECK_U64(g_dev.call[1], g_v.call[1].relay_fd, "no vector: relayed");
 
     /* 屏蔽：换回中转，设备的中断变成 pending */
     bar1_w(16 * 1 + 12, PCI_MSIX_ENTRY_CTRL_MASKBIT);
-    CHECK_U64(g_dev.call[0], g_v.call_relay[0].fd, "masked: relayed");
-    signal_fd(g_v.call_relay[0].fd);
+    CHECK_U64(g_dev.call[0], g_v.call[0].relay_fd, "masked: relayed");
+    signal_fd(g_v.call[0].relay_fd);
     io_run();
     CHECK_LOG(g_msi_log, "", "nothing sent while masked");
     CHECK_U64(bar1_r(PCI_MSIX_BAR_PBA) & 2, 2, "pending bit set");
@@ -807,13 +814,13 @@ static void case_irqfd(void)
 
     /* 运行中改队列的向量：设备手上的 call 跟着换 */
     queue_vector(0, VIRTIO_MSI_NO_VECTOR);
-    CHECK_U64(g_dev.call[0], g_v.call_relay[0].fd, "vector unmapped while running: relayed");
+    CHECK_U64(g_dev.call[0], g_v.call[0].relay_fd, "vector unmapped while running: relayed");
     queue_vector(0, 1);
     CHECK_U64(g_dev.call[0], fd, "vector mapped again: irqfd");
 
     /* MSI-X 关掉：INTx 只能经本进程 */
     cfg_w(msix_cap() + PCI_MSIX_FLAGS, 2, 0);
-    CHECK_U64(g_dev.call[0], g_v.call_relay[0].fd, "MSI-X off: relayed");
+    CHECK_U64(g_dev.call[0], g_v.call[0].relay_fd, "MSI-X off: relayed");
 }
 
 /* 摘下期间写进 irqfd 的计数是复位之前的通知，复位时读掉，KVM 下次挂上时
@@ -856,14 +863,14 @@ static void case_config(void)
 
     driver_start();
     gen = (uint8_t)r(VIRTIO_PCI_COMMON_CFGGENERATION, 1);
-    signal_fd(g_v.config_relay.fd);
+    signal_fd(g_v.config_fd);
     io_run();
     CHECK_U64((uint8_t)r(VIRTIO_PCI_COMMON_CFGGENERATION, 1), (uint8_t)(gen + 1),
               "generation bumped");
     CHECK_U64(r(VIRTIO_PCI_ISR_OFF, 1), VIRTIO_PCI_ISR_CONFIG, "config interrupt");
 
     g_dev.status_or = VIRTIO_CONFIG_S_NEEDS_RESET;
-    signal_fd(g_v.config_relay.fd);
+    signal_fd(g_v.config_fd);
     io_run();
     CHECK_U64(r(STATUS, 1), S_RUNNING | VIRTIO_CONFIG_S_NEEDS_RESET,
               "the device's NEEDS_RESET reaches the guest");

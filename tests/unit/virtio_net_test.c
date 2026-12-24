@@ -29,6 +29,7 @@
 #include "net/netdev.h"
 #include "virtio/net.h"
 #include "virtio/bind.h"
+#include "vhost/net.h"
 #include "vhost/vdpa.h"
 #include "harness.h"
 
@@ -76,6 +77,13 @@ int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn,
     return VMM_OK;
 }
 
+/* 没有队列交给进程外处理，不该有人来改 kick 的事件 */
+int evl_mod(struct event_loop *loop, int fd, uint32_t events)
+{
+    (void)loop; (void)fd; (void)events;
+    abort();
+}
+
 static unsigned io_run(void)
 {
     unsigned i, n = 0;
@@ -113,13 +121,39 @@ int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
     (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop;
     abort();
 }
+/* 收发都在本进程处理（vhost=off），下面这些不该被调用 */
+int  vhost_net_open(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *nd,
+                    struct vmm_vm *vm, struct event_loop *loop)
+{
+    (void)vn; (void)vd; (void)nd; (void)vm; (void)loop;
+    abort();
+}
+int  vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
+{
+    (void)vn; (void)pairs; (void)rx_pairs;
+    abort();
+}
+void vhost_net_stop(struct vhost_net *vn) { (void)vn; abort(); }
+int  vhost_net_set_rx(struct vhost_net *vn, unsigned n) { (void)vn; (void)n; abort(); }
+void vhost_net_irq_routing_changed(struct vhost_net *vn) { (void)vn; abort(); }
+void vhost_net_close(struct vhost_net *vn) { (void)vn; abort(); }
+int  netdev_rx_drain(struct netdev *nd) { (void)nd; abort(); }
+int  netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
+                          unsigned n)
+{
+    (void)nd; (void)allmulti; (void)addrs; (void)n;
+    abort();
+}
+
 /* create 会调它；transport 属性的解析由 virtio_pci_test、virtio_mmio_test 覆盖 */
+static bool g_packed;
 int  virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
                           const struct opts *o)
 {
     (void)o;
     b->kind = kind;
     b->name = name;
+    b->packed = g_packed;
     return VMM_OK;
 }
 
@@ -1360,6 +1394,24 @@ static void case_device_opts(void)
         CHECK(strstr(g_last_log, "at most"), "log: %s", g_last_log);
     }
     free(dev);
+
+    T_CASE("--device virtio-net-pci,packed=on: a vhost=on netdev is refused");
+    {
+        static struct netdev vh = { .nr_queues = 1, .vhost = true };
+        struct vmm_attach_ctx ctx = { .vm = &g_vm };
+        struct vmm_device d = { .net = &vh };
+
+        strcpy(vh.id, "n0");
+        g_packed = true;
+        CHECK_U64(opts_parse(&o, "--device", "netdev=n0", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "create");
+        opts_free(&o);
+        g_packed = false;
+        d.dev = dev;
+        CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "attach");
+        CHECK(strstr(g_last_log, "split virtqueues"), "log: %s", g_last_log);
+        free(dev);
+    }
 }
 
 int main(int argc, char **argv)

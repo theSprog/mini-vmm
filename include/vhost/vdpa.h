@@ -37,12 +37,6 @@
  * 所以要求 guest RAM 是共享的文件映射（--mem-backend memfd），不满足就在
  * 启动时报错。guest 运行期间 RAM 布局不变，映射只在打开时建一次。
  *
- * 中断：每个队列一个中转 eventfd，I/O 线程读到后调 virtio_queue_raise，
- * 由 transport 按 INTx、MSI-X 屏蔽等状态处理。transport 的 queue_irqfd
- * 给出可以直接写的 irqfd 时（MSI-X 打开、向量没屏蔽），把它交给设备做
- * call eventfd，中断由 KVM 直接注入；路由变化时（屏蔽、改向量、复位）
- * 换回中转 eventfd。同一个 fd 不重复下发。
- *
  * 参考：linux/vhost.h、linux/vhost_types.h，内核 drivers/vhost/vdpa.c；
  * OASIS VirtIO 1.3 第 2、3 章。
  */
@@ -51,28 +45,18 @@
 
 #include <stdint.h>
 
+#include "vhost/vhost.h"
 #include "virtio/virtio.h"
 
 struct event_loop;
 struct vmm_vm;
-struct vdpa_dev;
-
-/* 一个中转 eventfd 和它的去处 */
-struct vdpa_relay {
-    struct vdpa_dev *v;
-    unsigned         qi;            /* 队列号；配置变更的中转不用 */
-    int              fd;
-};
 
 struct vdpa_dev {
     struct virtio_dev vd;           /* 必须是第一个成员，回调里由 vd 转回 */
     int               fd;           /* /dev/vhost-vdpa-N */
     uint64_t          features;     /* 设备提供的全部 feature */
-    struct vdpa_relay call_relay[VIRTIO_MAX_QUEUES];
-    struct vdpa_relay config_relay;
-    /* 此刻交给设备的 call eventfd：call_relay 的 fd，或 transport 给的
-     * irqfd；-1 表示还没给过 */
-    int               call_given[VIRTIO_MAX_QUEUES];
+    struct vhost_call call[VIRTIO_MAX_QUEUES];
+    int               config_fd;    /* 设备通知配置变更的 eventfd */
 };
 
 /* 打开 path，按 vDPA 设备填好 v->vd（名字 name，device ID 必须是

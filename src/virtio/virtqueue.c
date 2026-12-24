@@ -132,6 +132,13 @@ int vq_enable(struct vq *q, const struct vq_config *cfg,
     return 0;
 }
 
+void vq_split_rings(const struct vq *q, void *hva[3])
+{
+    hva[0] = q->split.desc;
+    hva[1] = q->split.avail;
+    hva[2] = q->split.used;
+}
+
 void vq_reset(struct vq *q)
 {
     memset(q, 0, sizeof(*q));

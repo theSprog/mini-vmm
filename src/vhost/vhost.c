@@ -1,10 +1,17 @@
 /* src/vhost/vhost.c — 各种 vhost 后端共用的队列设置，见 include/vhost/vhost.h */
 #include <errno.h>
+#include <pthread.h>
 #include <string.h>
+#include <unistd.h>
+#include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/ioctl.h>
 #include <linux/vhost.h>
+#include <linux/virtio_config.h>
 
 #include "vmm.h"
+#include "io/event_loop.h"
+#include "virtio/virtio.h"
 #include "vhost/vhost.h"
 
 int vhost_ioctl(int fd, unsigned long req, void *arg, const char *dev, const char *what)
@@ -39,9 +46,57 @@ int vhost_vring_setup(int fd, const char *dev, const struct vhost_vring_cfg *c)
     return VMM_OK;
 }
 
-int vhost_vring_set_call(int fd, const char *dev, unsigned index, int call_fd)
+bool vhost_eventfd_read(int fd, const char *dev)
 {
-    struct vhost_vring_file call = { .index = index, .fd = call_fd };
+    uint64_t n;
 
-    return vhost_ioctl(fd, VHOST_SET_VRING_CALL, &call, dev, "VHOST_SET_VRING_CALL");
+    if (read(fd, &n, sizeof(n)) == sizeof(n))
+        return true;
+    if (errno != EAGAIN)
+        vmm_err("%s: read(eventfd) failed: %s", dev, strerror(errno));
+    return false;
+}
+
+static void call_relay_fire(void *opaque, int fd, uint32_t events)
+{
+    struct vhost_call *c = opaque;
+    struct vmm_vm *vm = c->vd->vm;
+
+    (void)events;
+    if (!vhost_eventfd_read(fd, c->vd->name))
+        return;
+    pthread_mutex_lock(&vm->io_lock);
+    virtio_queue_raise(c->vd, c->qi);
+    pthread_mutex_unlock(&vm->io_lock);
+}
+
+int vhost_call_init(struct vhost_call *c, struct event_loop *loop)
+{
+    c->given = -1;
+    c->relay_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (c->relay_fd < 0) {
+        vmm_err("%s: eventfd failed: %s", c->vd->name, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return evl_add(loop, c->relay_fd, EPOLLIN, call_relay_fire, c);
+}
+
+int vhost_call_sync(struct vhost_call *c)
+{
+    struct virtio_dev *vd = c->vd;
+    struct vhost_vring_file f = { .index = c->index };
+
+    if (!(vd->status & VIRTIO_CONFIG_S_DRIVER_OK) || !vd->queues[c->qi].enabled)
+        return VMM_OK;
+    f.fd = vd->transport->queue_irqfd(vd, c->qi);
+    if (f.fd < 0)
+        f.fd = c->relay_fd;
+    if (f.fd == c->given)
+        return VMM_OK;
+    if (vhost_ioctl(c->vhost_fd, VHOST_SET_VRING_CALL, &f, vd->name, "VHOST_SET_VRING_CALL"))
+        return VMM_ERR_SYS;
+    c->given = f.fd;
+    vmm_dbg("%s: queue %u interrupts %s", vd->name, c->qi,
+            f.fd == c->relay_fd ? "relayed by the I/O thread" : "go to KVM via irqfd");
+    return VMM_OK;
 }

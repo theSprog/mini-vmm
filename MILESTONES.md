@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · vhost-net · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
 | 16 | vf-migration |
@@ -743,10 +743,10 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 依赖: ioeventfd-irqfd, virtio-net-mq · 参考: `linux/vhost.h`、Linux `drivers/vhost/net.c`
 
-- [ ] 启动参数可以在用户态后端和 vhost-net 之间切换，guest 侧完全一样
-- [ ] 每对队列交给一个 vhost-net 实例，各自一个内核线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
-- [ ] 内存表、vring 地址、kick/call fd 正确交给 vhost；控制队列仍由用户态处理
-- [ ] 同一负载下对比用户态后端和 vhost-net 的吞吐，结论写进笔记
+- [x] 启动参数可以在用户态后端和 vhost-net 之间切换，guest 侧完全一样
+- [x] 每对队列交给一个 vhost-net 实例，各自一个内核线程；用户态后端只有一个 I/O 线程，多队列在那里带不来并行，收益要到这里才量得出来
+- [x] 内存表、vring 地址、kick/call fd 正确交给 vhost；控制队列仍由用户态处理
+- [x] 同一负载下对比用户态后端和 vhost-net 的吞吐，结论写进笔记
 
 ### virtio-net-rss — 接收侧扩展与 eBPF 分流
 

@@ -11,6 +11,12 @@
  * vhost；call 填挂在 KVM 上的 irqfd 时，vhost 写它就由 KVM 注入中断。两头都
  * 不经过本进程，这是数据路径上没有用户态 exit 的原因。
  *
+ * 中断（struct vhost_call）：每个队列有一个中转 eventfd，I/O 线程读到后调
+ * virtio_queue_raise，由 transport 按 INTx、MSI-X 屏蔽等状态处理。transport 的
+ * queue_irqfd 给出可以直接写的 irqfd 时（MSI-X 打开、向量没屏蔽），把它交给
+ * vhost 做 call eventfd，中断由 KVM 直接注入；路由变化时（屏蔽、改向量）换回
+ * 中转 eventfd。
+ *
  * 所有函数失败时已带设备名和 errno 记了日志，返回 VMM_ERR_SYS。
  *
  * 参考：linux/vhost.h、linux/vhost_types.h，内核 drivers/vhost/vhost.c。
@@ -18,7 +24,11 @@
 #ifndef VMM_VHOST_VHOST_H
 #define VMM_VHOST_VHOST_H
 
+#include <stdbool.h>
 #include <stdint.h>
+
+struct event_loop;
+struct virtio_dev;
 
 /* 一个队列交给 vhost 时的参数，地址按后端的约定填 */
 struct vhost_vring_cfg {
@@ -36,7 +46,26 @@ int vhost_ioctl(int fd, unsigned long req, void *arg, const char *dev, const cha
 /* 依次设置大小、起点（0，即刚复位的环）、地址和 kick eventfd */
 int vhost_vring_setup(int fd, const char *dev, const struct vhost_vring_cfg *c);
 
-/* 设置队列 index 的 call eventfd */
-int vhost_vring_set_call(int fd, const char *dev, unsigned index, int call_fd);
+/* 一个队列的 call eventfd。前四个成员由调用方填好再调 vhost_call_init */
+struct vhost_call {
+    struct virtio_dev *vd;
+    unsigned           qi;          /* 设备里的队列号 */
+    int                vhost_fd;    /* 处理这个队列的 vhost 设备 */
+    unsigned           index;       /* 队列在 vhost 设备里的编号 */
+    int                relay_fd;    /* 中转 eventfd */
+    /* 此刻交给 vhost 的：relay_fd 或 transport 给的 irqfd；-1 表示 vhost 手上
+     * 没有，下一次 vhost_call_sync 一定下发 */
+    int                given;
+};
+
+/* 建中转 eventfd，登记到还没启动的事件循环 */
+int vhost_call_init(struct vhost_call *c, struct event_loop *loop);
+
+/* 让 vhost 手上的 call eventfd 跟上 transport 的中断路由，没变时不重复下发。
+ * 只管运行中设备已启用的队列，别的队列在启动时才交给 vhost。持 io_lock */
+int vhost_call_sync(struct vhost_call *c);
+
+/* 读掉一个非阻塞 eventfd 的计数，返回之前是不是不为 0 */
+bool vhost_eventfd_read(int fd, const char *dev);
 
 #endif /* VMM_VHOST_VHOST_H */

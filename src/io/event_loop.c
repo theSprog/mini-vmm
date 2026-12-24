@@ -20,6 +20,7 @@ int evl_init(struct event_loop *l)
 
     memset(l, 0, sizeof(*l));
     l->epfd = l->stop_fd = -1;
+    pthread_mutex_init(&l->table_lock, NULL);
     for (i = 0; i < EVL_MAX_HANDLERS; i++)
         l->slots[i].fd = -1;
 
@@ -46,7 +47,7 @@ int evl_init(struct event_loop *l)
     return VMM_OK;
 }
 
-/* 处理器表只允许一个写者，见头文件“线程模型” */
+/* 增删处理器只允许一个线程，见头文件“线程模型” */
 static bool on_owner_thread(struct event_loop *l, const char *op, int fd)
 {
     if (!__atomic_load_n(&l->started, __ATOMIC_ACQUIRE) ||
@@ -88,9 +89,11 @@ int evl_add(struct event_loop *l, int fd, uint32_t events,
                 fd, events, strerror(errno));
         return VMM_ERR_SYS;
     }
+    pthread_mutex_lock(&l->table_lock);
     s->fd = fd;
     s->fn = fn;
     s->opaque = opaque;
+    pthread_mutex_unlock(&l->table_lock);
     return VMM_OK;
 }
 
@@ -108,9 +111,11 @@ int evl_del(struct event_loop *l, int fd)
             continue;
         if (epoll_ctl(l->epfd, EPOLL_CTL_DEL, fd, NULL) < 0)
             vmm_warn("epoll_ctl(DEL fd=%d) failed: %s", fd, strerror(errno));
+        pthread_mutex_lock(&l->table_lock);
         s->fn = NULL;
         s->opaque = NULL;
         s->fd = -1;
+        pthread_mutex_unlock(&l->table_lock);
         s->retired = l->dispatching;
         l->any_retired |= s->retired;
         return VMM_OK;
@@ -119,31 +124,35 @@ int evl_del(struct event_loop *l, int fd)
     return VMM_ERR_INVAL;
 }
 
+/* 表里注册了 fd 的槽位，没有时返回 NULL。持 table_lock */
+static struct evl_slot *slot_of(struct event_loop *l, int fd)
+{
+    int i;
+
+    for (i = 0; i < EVL_MAX_HANDLERS; i++)
+        if (l->slots[i].fn && l->slots[i].fd == fd)
+            return &l->slots[i];
+    return NULL;
+}
+
 int evl_mod(struct event_loop *l, int fd, uint32_t events)
 {
     struct epoll_event ev;
-    int i;
+    int r = VMM_OK;
 
-    if (!on_owner_thread(l, "evl_mod", fd))
-        return VMM_ERR_INVAL;
-
-    for (i = 0; i < EVL_MAX_HANDLERS; i++) {
-        struct evl_slot *s = &l->slots[i];
-
-        if (!s->fn || s->fd != fd)
-            continue;
-        memset(&ev, 0, sizeof(ev));
-        ev.events = events;
-        ev.data.ptr = s;
-        if (epoll_ctl(l->epfd, EPOLL_CTL_MOD, fd, &ev) < 0) {
-            vmm_err("epoll_ctl(MOD fd=%d events=0x%x) failed: %s",
-                    fd, events, strerror(errno));
-            return VMM_ERR_SYS;
-        }
-        return VMM_OK;
+    memset(&ev, 0, sizeof(ev));
+    ev.events = events;
+    pthread_mutex_lock(&l->table_lock);
+    ev.data.ptr = slot_of(l, fd);
+    if (!ev.data.ptr) {
+        vmm_err("evl_mod(fd=%d): fd is not registered", fd);
+        r = VMM_ERR_INVAL;
+    } else if (epoll_ctl(l->epfd, EPOLL_CTL_MOD, fd, &ev) < 0) {
+        vmm_err("epoll_ctl(MOD fd=%d events=0x%x) failed: %s", fd, events, strerror(errno));
+        r = VMM_ERR_SYS;
     }
-    vmm_err("evl_mod(fd=%d): fd is not registered", fd);
-    return VMM_ERR_INVAL;
+    pthread_mutex_unlock(&l->table_lock);
+    return r;
 }
 
 static void *io_thread(void *arg)

@@ -65,60 +65,15 @@ static uint8_t get_status(struct vdpa_dev *v)
 }
 
 /* ------------------------------------------------------------------ */
-/* 中断                                                                */
+/* 配置变更                                                            */
 /* ------------------------------------------------------------------ */
-
-/* 让设备手上的 call eventfd 跟上 transport 的中断路由。只管运行中、已启用
- * 的队列：别的队列在启动时才交给设备 */
-static void call_sync(struct vdpa_dev *v, unsigned qi)
-{
-    int want;
-
-    if (!(v->vd.status & VIRTIO_CONFIG_S_DRIVER_OK) || !v->vd.queues[qi].enabled)
-        return;
-    want = v->vd.transport->queue_irqfd(&v->vd, qi);
-
-    if (want < 0)
-        want = v->call_relay[qi].fd;
-    if (want == v->call_given[qi] ||
-        vhost_vring_set_call(v->fd, v->vd.name, qi, want) != VMM_OK)
-        return;
-    v->call_given[qi] = want;
-    vmm_dbg("%s: queue %u interrupts %s", v->vd.name, qi,
-            want == v->call_relay[qi].fd ? "relayed by the I/O thread" : "go to KVM via irqfd");
-}
-
-static bool relay_read(int fd, const char *name)
-{
-    uint64_t n;
-
-    if (read(fd, &n, sizeof(n)) == sizeof(n))
-        return true;
-    if (errno != EAGAIN)
-        vmm_err("%s: read(eventfd) failed: %s", name, strerror(errno));
-    return false;
-}
-
-static void call_relay_fire(void *opaque, int fd, uint32_t events)
-{
-    struct vdpa_relay *r = opaque;
-    struct vmm_vm *vm = r->v->vd.vm;
-
-    (void)events;
-    if (!relay_read(fd, r->v->vd.name))
-        return;
-    pthread_mutex_lock(&vm->io_lock);
-    virtio_queue_raise(&r->v->vd, r->qi);
-    pthread_mutex_unlock(&vm->io_lock);
-}
 
 static void config_relay_fire(void *opaque, int fd, uint32_t events)
 {
-    struct vdpa_relay *r = opaque;
-    struct vdpa_dev *v = r->v;
+    struct vdpa_dev *v = opaque;
 
     (void)events;
-    if (!relay_read(fd, v->vd.name))
+    if (!vhost_eventfd_read(fd, v->vd.name))
         return;
     pthread_mutex_lock(&v->vd.vm->io_lock);
     if (get_status(v) & VIRTIO_CONFIG_S_NEEDS_RESET)
@@ -167,9 +122,8 @@ static int queue_start(struct vdpa_dev *v, unsigned qi)
     if (vhost_vring_setup(v->fd, v->vd.name, &c) != VMM_OK)
         return VMM_ERR_SYS;
     /* 设备复位会丢掉 call（vdpa_sim 把队列回调清空），每次启动都重新下发 */
-    v->call_given[qi] = -1;
-    call_sync(v, qi);
-    if (v->call_given[qi] < 0)
+    v->call[qi].given = -1;
+    if (vhost_call_sync(&v->call[qi]) != VMM_OK)
         return VMM_ERR_SYS;
     return vdpa_ioctl(v, VHOST_VDPA_SET_VRING_ENABLE, &on, "VHOST_VDPA_SET_VRING_ENABLE");
 }
@@ -210,7 +164,7 @@ static void vdpa_irq_routing_changed(struct virtio_dev *vd)
     unsigned qi;
 
     for (qi = 0; qi < vd->nr_queues; qi++)
-        call_sync(to_vdpa(vd), qi);
+        vhost_call_sync(&to_vdpa(vd)->call[qi]);
 }
 
 /* vhost_vdpa_config 后面跟数据 */
@@ -363,17 +317,21 @@ static int probe(struct vdpa_dev *v, uint32_t device_id)
     return VMM_OK;
 }
 
-static int relay_add(struct vdpa_relay *r, struct vdpa_dev *v, unsigned qi,
-                     struct event_loop *loop, evl_handler_fn fn)
+/* 配置变更的中转 eventfd，交给设备 */
+static int config_relay_init(struct vdpa_dev *v, struct event_loop *loop)
 {
-    r->v  = v;
-    r->qi = qi;
-    r->fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
-    if (r->fd < 0) {
+    int r;
+
+    v->config_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (v->config_fd < 0) {
         vmm_err("%s: eventfd failed: %s", v->vd.name, strerror(errno));
         return VMM_ERR_SYS;
     }
-    return evl_add(loop, r->fd, EPOLLIN, fn, r);
+    r = evl_add(loop, v->config_fd, EPOLLIN, config_relay_fire, v);
+    if (r != VMM_OK)
+        return r;
+    return vdpa_ioctl(v, VHOST_VDPA_SET_CONFIG_CALL, &v->config_fd,
+                      "VHOST_VDPA_SET_CONFIG_CALL");
 }
 
 int vdpa_dev_init(struct vdpa_dev *v, int fd, uint32_t device_id, const char *name,
@@ -397,15 +355,13 @@ int vdpa_dev_init(struct vdpa_dev *v, int fd, uint32_t device_id, const char *na
     if (r != VMM_OK)
         return r;
     for (qi = 0; qi < v->vd.nr_queues; qi++) {
-        v->call_given[qi] = -1;
-        r = relay_add(&v->call_relay[qi], v, qi, loop, call_relay_fire);
+        v->call[qi] = (struct vhost_call){ .vd = &v->vd, .qi = qi, .vhost_fd = fd,
+                                           .index = qi };
+        r = vhost_call_init(&v->call[qi], loop);
         if (r != VMM_OK)
             return r;
     }
-    r = relay_add(&v->config_relay, v, 0, loop, config_relay_fire);
-    if (r == VMM_OK)
-        r = vdpa_ioctl(v, VHOST_VDPA_SET_CONFIG_CALL, &v->config_relay.fd,
-                       "VHOST_VDPA_SET_CONFIG_CALL");
+    r = config_relay_init(v, loop);
     if (r != VMM_OK)
         return r;
     vmm_info("%s: vDPA device, features 0x%llx (offered 0x%llx), %u queues of %u, "

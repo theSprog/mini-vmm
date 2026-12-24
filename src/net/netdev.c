@@ -18,13 +18,14 @@
 #include "net/netdev.h"
 #include "net/tap.h"
 
-static const char *const tap_props[] = { "type", "id", "ifname", "queues", NULL };
+static const char *const tap_props[] = { "type", "id", "ifname", "queues", "vhost", NULL };
 
 void netdev_list_types(FILE *f)
 {
     fprintf(f, "Available --netdev types:\n");
     fprintf(f, "  %-12s %s\n", "tap",
-            "host TAP interface; properties: id, ifname, queues (default 1)");
+            "host TAP interface; properties: id, ifname, queues (default 1), "
+            "vhost=on|off (default off)");
 }
 
 int netdev_parse(const char *arg, struct netdev **out)
@@ -33,6 +34,7 @@ int netdev_parse(const char *arg, struct netdev **out)
     const char *type, *id, *ifname;
     unsigned queues, i;
     struct opts o;
+    bool vhost;
     int r;
 
     r = opts_parse(&o, "--netdev", arg, "type");
@@ -65,7 +67,8 @@ int netdev_parse(const char *arg, struct netdev **out)
                 arg, IFNAMSIZ - 1);
         goto out;
     }
-    if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK)
+    if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK ||
+        opts_get_bool(&o, "vhost", false, &vhost) != VMM_OK)
         goto out;
 
     nd = calloc(1, sizeof(*nd) + queues * sizeof(nd->q[0]));
@@ -76,6 +79,7 @@ int netdev_parse(const char *arg, struct netdev **out)
     memcpy(nd->id, id, strlen(id) + 1);
     memcpy(nd->ifname, ifname, strlen(ifname) + 1);
     nd->arg = arg;
+    nd->vhost = vhost;
     nd->nr_queues = nd->nr_attached = queues;
     for (i = 0; i < queues; i++) {
         nd->q[i].nd = nd;
@@ -328,13 +332,18 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
         vmm_err("netdev %s: opened without a frontend", nd->id);
         return VMM_ERR_INVAL;
     }
+    if (nd->vhost && !nd->fe.vhost) {
+        vmm_err("netdev %s: vhost=on needs a virtio NIC, vhost-net only speaks virtqueues",
+                nd->id);
+        return VMM_ERR_INVAL;
+    }
     r = tap_open(nd->id, nd->ifname, nd->fe.vnet_hdr, nd->nr_queues, fds);
     if (r != VMM_OK)
         return r;
     for (i = 0; i < nd->nr_queues; i++)
         nd->q[i].fd = fds[i];
     nd->loop = loop;
-    for (i = 0; i < nd->nr_queues; i++) {
+    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
         r = register_queue(&nd->q[i], loop);
         if (r != VMM_OK) {
             while (i--) {
@@ -349,7 +358,7 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
     r = netdev_set_queues(nd, want);
     if (r == VMM_OK)
         return VMM_OK;
-    for (i = 0; i < nd->nr_queues; i++) {
+    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
         evl_del(loop, nd->q[i].fd);
         evl_del(loop, nd->q[i].wake_fd);
     }
@@ -449,6 +458,56 @@ int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
     return VMM_OK;
 }
 
+int netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
+                         unsigned n)
+{
+    struct tun_filter *f;
+    int r;
+
+    /* 还没打开：tap_open 打开之后就是不过滤，前端的复位状态也是不过滤 */
+    if (nd->q[0].fd < 0)
+        return VMM_OK;
+    f = calloc(1, sizeof(*f) + n * sizeof(f->addr[0]));
+    if (!f)
+        return VMM_ERR_NOMEM;
+    f->flags = allmulti ? TUN_FLT_ALLMULTI : 0;
+    f->count = (uint16_t)n;
+    if (n)
+        memcpy(f->addr, addrs, n * sizeof(f->addr[0]));
+    r = ioctl(nd->q[0].fd, TUNSETTXFILTER, f);
+    if (r < 0)
+        vmm_err("netdev %s: TUNSETTXFILTER with %u addresses on TAP %s: %s", nd->id, n,
+                nd->ifname, strerror(errno));
+    free(f);
+    return r < 0 ? VMM_ERR_SYS : VMM_OK;
+}
+
+int netdev_rx_drain(struct netdev *nd)
+{
+    /* 队列里的帧数不超过接口的发送队列长度，读过这么多之后剩下的都是新到的。
+     * 不能只等 EAGAIN：host 一直在发时读不空 */
+    int left, len = tap_queue_len(nd->id, nd->ifname);
+    unsigned i, dropped = 0;
+
+    if (len < 0)
+        return VMM_ERR_SYS;
+    for (i = 0; i < nd->nr_queues; i++) {
+        struct netdev_queue *q = &nd->q[i];
+
+        for (left = len; left > 0; left--, dropped++) {
+            if (read(q->fd, q->rxbuf, sizeof(q->rxbuf)) < 0)
+                break;
+        }
+        if (left > 0 && errno != EAGAIN) {
+            vmm_err("netdev %s: read from TAP %s queue %u failed: %s", nd->id, nd->ifname, i,
+                    strerror(errno));
+            return VMM_ERR_SYS;
+        }
+    }
+    vmm_dbg("netdev %s: drained %u frames from the TAP", nd->id, dropped);
+    return VMM_OK;
+}
+
 void netdev_rx_resume(struct netdev *nd, unsigned qi)
 {
     struct netdev_queue *q = &nd->q[qi];
@@ -466,8 +525,15 @@ void netdev_close(struct netdev *nd)
 {
     unsigned i;
 
+    if (nd->fe.close)
+        nd->fe.close(nd->opaque);
     if (nd->q[0].fd < 0)
         return;
+    if (nd->vhost) {
+        vmm_info("netdev %s: frames went through vhost-net and were not counted here", nd->id);
+        close_queues(nd);
+        return;
+    }
     /* 暂停次数说明前端的环满过几次（rx_pause()）。后端流控有没有真的被
      * 用到只有这里看得到：帧在 TAP 队列里等着，guest 侧没有对应的计数 */
     vmm_info("netdev %s: rx %llu frames, %llu dropped by the NIC, %llu pauses, %llu errors; "

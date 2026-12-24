@@ -50,6 +50,7 @@
 #include <sys/socket.h>
 #include <linux/if_ether.h>
 #include <linux/if_packet.h>
+#include <linux/if_tun.h>
 
 #include "vmm.h"
 #include "io/event_loop.h"
@@ -187,6 +188,17 @@ static void case_parse(void)
     expect_parse_fail("tap,id=n0,ifname=t0,queues=0", "queues");
     expect_parse_fail("tap,id=n0,ifname=t0,queues=17", "queues");
     expect_parse_fail("tap,id=n0,ifname=t0,queues=two", "queues");
+
+    T_CASE("--netdev vhost= is off by default");
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0", &nd), VMM_OK, "no vhost=");
+    CHECK(nd && !nd->vhost, "vhost on by default");
+    free(nd);
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0,vhost=on", &nd), VMM_OK, "vhost=on");
+    CHECK(nd && nd->vhost, "vhost not set");
+    free(nd);
+    expect_parse_fail("tap,id=n0,ifname=t0,vhost=maybe", "vhost");
 }
 
 /* ------------------------------------------------------------------ */
@@ -739,6 +751,148 @@ static void case_tap_mq(void)
     sem_destroy(&nic.got);
 }
 
+/* ------------------------------------------------------------------ */
+/* vhost=on：后端不读 TAP，由用例扮演读 TAP 的一方                      */
+/* ------------------------------------------------------------------ */
+
+#define TAP_VH_NAME     "mvt2"
+
+static int g_vh_closed_fd = -2;     /* close 回调时队列 0 的 fd */
+
+static void vh_close(void *opaque)
+{
+    g_vh_closed_fd = ((struct netdev *)opaque)->q[0].fd;
+}
+
+static enum netdev_rx_result vh_receive(void *opaque, unsigned qi, const uint8_t *f, size_t len)
+{
+    (void)opaque; (void)qi; (void)f; (void)len;
+    abort();
+}
+
+static const struct netdev_frontend vh_fe = {
+    .receive = vh_receive, .close = vh_close, .vhost = true, .vnet_hdr = true,
+};
+
+/* 目的地址 dst、标签 tag 的一帧从接口发出，进 TAP */
+static void vh_send(int s, const uint8_t dst[6], const char *tag)
+{
+    uint8_t f[60];
+
+    make_frame(f, tag);
+    memcpy(f, dst, 6);
+    if (send(s, f, sizeof(f), 0) != (ssize_t)sizeof(f)) {
+        printf("send: %s\n", strerror(errno));
+        exit(2);
+    }
+}
+
+/* 依次读出 TAP 队列 0 里的测试帧，标签的第一个字符拼成一串。发送在 send 返回
+ * 之前就进了 TAP 队列，所以读到 EAGAIN 就是全部 */
+static const char *vh_tags(struct netdev *nd)
+{
+    static char tags[64];
+    uint8_t f[256];
+    size_t n = 0;
+
+    while (read(nd->q[0].fd, f, sizeof(f)) > 0)
+        if (f[NETDEV_VNET_HDR_LEN + 12] == (TEST_ETHERTYPE >> 8) && n + 1 < sizeof(tags))
+            tags[n++] = (char)f[NETDEV_VNET_HDR_LEN + 14];
+    tags[n] = 0;
+    return tags;
+}
+
+/* 发给 自己、别人、广播、一个组播地址 各一帧，返回到达 TAP 的那些 */
+static const uint8_t VH_ME[6] = { 2, 0, 0, 0, 0, 0x10 }, VH_OTHER[6] = { 2, 0, 0, 0, 0, 0x20 },
+                     VH_BC[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff },
+                     VH_MC[6] = { 1, 0, 0x5e, 0, 0, 0x30 };
+
+static const char *vh_probe(struct netdev *nd, int s)
+{
+    vh_send(s, VH_ME, "m");
+    vh_send(s, VH_OTHER, "o");
+    vh_send(s, VH_BC, "b");
+    vh_send(s, VH_MC, "c");
+    return vh_tags(nd);
+}
+
+static void case_tap_vhost(void)
+{
+    struct event_loop loop;
+    struct netdev *nd, *plain;
+    uint8_t filter[2][6];
+    const char *got;
+    int peer, ifindex, keep, one = 1;
+    unsigned i, armed = 0;
+
+    T_CASE("vhost=on: only a frontend that hands its queues to vhost-net may use it");
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    plain = mk_netdev("tap,id=v0,ifname=" TAP_VH_NAME ",vhost=on");
+    netdev_set_frontend(plain, &plain_fe, NULL);
+    log_clear();
+    CHECK_U64(netdev_open(plain, &loop), (uint64_t)VMM_ERR_INVAL, "open");
+    CHECK(log_has("needs a virtio NIC"), "%s", g_log);
+    free(plain);
+
+    T_CASE("vhost=on: the event loop does not watch the TAP");
+    nd = mk_netdev("tap,id=v0,ifname=" TAP_VH_NAME ",vhost=on");
+    netdev_set_frontend(nd, &vh_fe, nd);
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "open");
+    for (i = 0; i < EVL_MAX_HANDLERS; i++)
+        armed += loop.slots[i].fn && loop.slots[i].fd == nd->q[0].fd;
+    CHECK_U64(armed, 0, "TAP fd registered");
+    write_file("/proc/sys/net/ipv6/conf/" TAP_VH_NAME "/disable_ipv6", "1");
+    set_up(TAP_VH_NAME, true);
+    peer = open_peer(TAP_VH_NAME, &ifindex);
+
+    /* tun.c 的 update_filter、run_filter */
+    T_CASE("netdev_set_rx_filter: the TAP drops what the filter does not list");
+    memcpy(filter[0], VH_ME, 6);
+    memcpy(filter[1], VH_BC, 6);
+    got = vh_probe(nd, peer);
+    CHECK(!strcmp(got, "mobc"), "no filter: got %s", got);
+    CHECK_U64(netdev_set_rx_filter(nd, false, (const uint8_t (*)[6])filter, 2), VMM_OK, "set");
+    got = vh_probe(nd, peer);
+    CHECK(!strcmp(got, "mb"), "own and broadcast: got %s", got);
+    CHECK_U64(netdev_set_rx_filter(nd, true, (const uint8_t (*)[6])filter, 2), VMM_OK, "set");
+    got = vh_probe(nd, peer);
+    CHECK(!strcmp(got, "mbc"), "allmulti: got %s", got);
+    CHECK_U64(netdev_set_rx_filter(nd, false, NULL, 0), VMM_OK, "clear");
+    got = vh_probe(nd, peer);
+    CHECK(!strcmp(got, "mobc"), "cleared: got %s", got);
+
+    T_CASE("netdev_rx_drain: frames queued before it are gone, later ones arrive");
+    vh_send(peer, VH_ME, "1");
+    vh_send(peer, VH_ME, "2");
+    CHECK_U64(netdev_rx_drain(nd), VMM_OK, "drain");
+    vh_send(peer, VH_ME, "3");
+    got = vh_tags(nd);
+    CHECK(!strcmp(got, "3"), "got %s", got);
+
+    T_CASE("netdev_close: the frontend is told before the queue fds are closed");
+    /* 让接口活过关闭，留着过滤器给下一个使用者 */
+    CHECK_U64(netdev_set_rx_filter(nd, false, (const uint8_t (*)[6])filter, 2), VMM_OK, "set");
+    keep = nd->q[0].fd;
+    if (ioctl(keep, TUNSETPERSIST, one) < 0) {
+        printf("TUNSETPERSIST: %s\n", strerror(errno));
+        exit(2);
+    }
+    netdev_close(nd);
+    CHECK_U64(g_vh_closed_fd, keep, "fd still open in the close callback");
+    CHECK(nd->q[0].fd == -1, "closed afterwards");
+
+    T_CASE("netdev_open clears a filter the previous user of the TAP left");
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "reopen");
+    got = vh_probe(nd, peer);
+    CHECK(!strcmp(got, "mobc"), "got %s", got);
+    ioctl(nd->q[0].fd, TUNSETPERSIST, 0);
+    netdev_close(nd);
+
+    evl_destroy(&loop);
+    close(peer);
+    free(nd);
+}
+
 int main(int argc, char **argv)
 {
     char why[256];
@@ -757,6 +911,7 @@ int main(int argc, char **argv)
     if (netns) {
         case_tap();
         case_tap_mq();
+        case_tap_vhost();
     }
     else
         printf("  SKIP TAP cases: %s\n", why);

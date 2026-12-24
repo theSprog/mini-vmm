@@ -7,13 +7,17 @@
  * 稍后送进来，KVM_RUN 不会因为 host 侧没有数据而停住。
  *
  * 线程模型
- *   evl_add / evl_del / evl_mod 只能在 evl_start 之前或者在回调里（即 I/O 线程上）
- *   调用，从别的线程调用返回 VMM_ERR_INVAL。这样处理器表只有一个写者，
- *   不需要锁；别的线程需要 I/O 线程做事时，应当写一个由 I/O 线程监听的
- *   eventfd，而不是直接改表。
+ *   evl_add / evl_del 只能在 evl_start 之前或者在回调里（即 I/O 线程上）调用，
+ *   从别的线程调用返回 VMM_ERR_INVAL。这样派发时读处理器表不用加锁，槽位
+ *   也不会在派发中途换主人；别的线程需要 I/O 线程做事时，应当写一个由 I/O
+ *   线程监听的 eventfd，而不是直接改表。
+ *   evl_mod 任意线程都可以调用：它不改表，只在 table_lock 下找到槽位。从别的
+ *   线程关掉一个 fd 的事件时，已经取出的那一批里可能还有它，回调会再来一次，
+ *   所以回调要自己判断这时还该不该处理。
  *
  * 加锁顺序（和 vcpu.c 的 exit 分发路径一致）
  *   vm->io_lock  →  设备自己的锁（如 serial8250.lock）  →  KVM ioctl
+ *   table_lock 只在 evl_* 内部持有，里面不拿别的锁。
  *   回调更新没有自己锁的设备时先拿 io_lock，和 vCPU 线程的 exit 分发串行；
  *   设备有自己的锁时只拿那把锁即可。任何时候持有设备锁都不能再去拿
  *   io_lock，否则和持有 io_lock 再拿设备锁的 vCPU 线程构成 ABBA 死锁。
@@ -56,6 +60,8 @@ struct event_loop {
     bool            started;
     bool            dispatching;    /* I/O 线程正在派发一批事件 */
     bool            any_retired;    /* 有槽位 retired，派发完要扫一遍表 */
+    /* 改表的一方只有一个线程；锁挡的是别的线程上的 evl_mod 同时在查表 */
+    pthread_mutex_t table_lock;
     struct evl_slot slots[EVL_MAX_HANDLERS];
 };
 
@@ -68,7 +74,7 @@ int  evl_add(struct event_loop *l, int fd, uint32_t events,
 int  evl_del(struct event_loop *l, int fd);
 /* 改变已注册 fd 关心的事件，例如暂时传 0 停止接收 EPOLLIN（流控），之后
  * 再改回来。和 evl_del + evl_add 相比不占用新槽位，也不会让同一批结果里
- * 的陈旧事件指向别的 fd。线程限制同 evl_add。 */
+ * 的陈旧事件指向别的 fd。任意线程，见文件头“线程模型” */
 int  evl_mod(struct event_loop *l, int fd, uint32_t events);
 
 int  evl_start(struct event_loop *l);

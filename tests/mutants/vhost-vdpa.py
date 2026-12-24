@@ -102,9 +102,8 @@ MUTANTS = [
         name="call-not-resent",
         breaks="a device reset drops the call eventfd, so every queue start hands it over again",
         file=VDPA,
-        old="""    v->call_given[qi] = -1;
-    call_sync(v, qi);""",
-        new="""    call_sync(v, qi);""",
+        old="    v->call[qi].given = -1;\n",
+        new="",
         tests=T,
     ),
     dict(
@@ -120,7 +119,7 @@ MUTANTS = [
         breaks="vdpa.h: the device's call eventfd follows MSI-X masking and vector changes",
         file=VDPA,
         old="""    for (qi = 0; qi < vd->nr_queues; qi++)
-        call_sync(to_vdpa(vd), qi);""",
+        vhost_call_sync(&to_vdpa(vd)->call[qi]);""",
         new="""    (void)qi;""",
         tests=T,
     ),

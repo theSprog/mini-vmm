@@ -173,6 +173,10 @@ struct vq {
 int  vq_enable(struct vq *q, const struct vq_config *cfg,
                const struct vq_mem *mem);
 
+/* 已启用的 split 队列三块环映射到的 HVA，依次是 descriptor table、avail ring、
+ * used ring。给要把队列转交给别人处理的调用方用，它们在 vq_reset 之前有效 */
+void vq_split_rings(const struct vq *q, void *hva[3]);
+
 /* 回到未启用状态，清掉 broken。之前 pop 出来的 elem 全部作废 */
 void vq_reset(struct vq *q);
 

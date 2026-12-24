@@ -19,6 +19,7 @@ divided by the load's units: MiB of payload for TCP, datagrams received for UDP.
 # 同一次启动里前后各取一次快照没有这个问题。
 
 import argparse
+import itertools
 import os
 import re
 import shutil
@@ -73,6 +74,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
   # virtio-net with and without the in-kernel fast paths, in one run
   $ tests/net_iperf.py --devices virtio-net-pci \\
         --dev-props ioeventfd=on,irqfd=on --dev-props ioeventfd=off,irqfd=off
+  # the user-space backend against vhost-net, one and four queue pairs
+  $ tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 \\
+        --netdev-props vhost=off --netdev-props vhost=on \\
+        --netdev-props queues=4,vhost=off --netdev-props queues=4,vhost=on
   # align the columns
   $ tests/net_iperf.py | column -t -s $'\\t'
 
@@ -87,9 +92,11 @@ NOTE
     all four are per unit. Mbit/s is iperf3's receiver rate, lost% the UDP
     datagrams the receiver missed.
   * Numbers depend on the host and its load; compare rows of one run only.
-  * The device column is the NIC followed by its --dev-props, if any.
-  * One boot per NIC and property set; the root disk is copied into build/, which needs room
-    for one copy of the image at a time.""")
+  * The device column is the NIC followed by its --dev-props and
+    --netdev-props, if any. With --parallel the rates are the sum of all streams.
+  * One boot per combination of NIC, --dev-props and --netdev-props; the root
+    disk is copied into build/, which needs room for one copy of the image at
+    a time.""")
     p.add_argument("--devices", default="e1000,virtio-net-pci", metavar="LIST",
                    help="NICs to compare (default: %(default)s)")
     p.add_argument("--loads", default=",".join(LOADS), metavar="LIST",
@@ -104,6 +111,11 @@ NOTE
     p.add_argument("--dev-props", action="append", default=[], metavar="PROPS",
                    help="properties appended to the NIC's --device option (e.g. "
                         "ioeventfd=off,irqfd=off); repeat to compare several sets in one run")
+    p.add_argument("--netdev-props", action="append", default=[], metavar="PROPS",
+                   help="properties appended to the --netdev option (e.g. vhost=on or "
+                        "queues=4,vhost=on); repeat to compare several backends in one run")
+    p.add_argument("--parallel", type=int, default=1, metavar="N",
+                   help="iperf3 streams per load (default: 1)")
     p.add_argument("--keep", metavar="DIR", type=Path, help="save the guest output to DIR")
     a = p.parse_args(argv)
     for d in a.devices.split(","):
@@ -112,8 +124,8 @@ NOTE
     for ld in a.loads.split(","):
         if ld not in LOADS:
             p.error(f"unknown load '{ld}' (known: {', '.join(LOADS)})")
-    if a.seconds < 1 or a.smp < 1:
-        p.error("--seconds and --smp must be positive")
+    if a.seconds < 1 or a.smp < 1 or a.parallel < 1:
+        p.error("--seconds, --smp and --parallel must be positive")
     return a
 
 
@@ -131,13 +143,14 @@ def guest_steps(a: argparse.Namespace, sock: Path) -> list[str]:
              "--cmd", f"ping -c 1 -W 2 {HOST_IP} >/dev/null; echo PING-RC-$?"]
     for name in a.loads.split(","):
         steps += ["--host", snap, "--cmd",
-                  f"iperf3 -c {HOST_IP} -f m -t {a.seconds} {LOADS[name][0]} | grep receiver | "
-                  f"sed 's/^/IPERF;{name};/'",
+                  f"iperf3 -c {HOST_IP} -f m -t {a.seconds} -P {a.parallel} {LOADS[name][0]} | "
+                  f"grep receiver | tail -n 1 | sed 's/^/IPERF;{name};/'",
                   "--host", snap]
     return steps
 
 
-def boot(a: argparse.Namespace, image: Path, dev: str, props: str, work: Path) -> str:
+def boot(a: argparse.Namespace, image: Path, dev: str, props: str, net_props: str,
+         work: Path) -> str:
     root, sock = work / "root.img", work / "mon.sock"
     subprocess.run(["cp", "--sparse=always", image / "disk.img", root], check=True)
     uuid = subprocess.run(["blkid", "-p", "-o", "value", "-s", "UUID", root],
@@ -146,15 +159,16 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, work: Path) -
            "--login", "root", *guest_steps(a, sock), "--stop", "exec systemctl poweroff", "--",
            str(a.vmm), "--mode", "linux", "--smp", str(a.smp), "--mem", "2G",
            "--drive", f"id=d0,file={root}", "--device", "ahci,drive=d0",
-           "--netdev", "tap,id=n0,ifname=tap0", "--device", device_opt(dev, "netdev=n0", props),
+           "--netdev", device_opt("tap,id=n0,ifname=tap0", net_props),
+           "--device", device_opt(dev, "netdev=n0", props),
            "--monitor", str(sock), "--initrd", str(image / "initramfs-linux.img"),
            "--append", f"root=UUID={uuid} rw", *a.vmm_arg, str(image / "vmlinuz-linux")]
     r = subprocess.run(cmd, text=True, errors="replace", stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if a.keep:
         a.keep.mkdir(parents=True, exist_ok=True)
-        (a.keep / f"{label(dev, props)}.out").write_text(r.stdout)
-    dev = label(dev, props)
+        (a.keep / f"{label(dev, props, net_props)}.out").write_text(r.stdout)
+    dev = label(dev, props, net_props)
     if r.returncode != 0:
         print("\n".join(r.stdout.splitlines()[-30:]), file=sys.stderr)
         die(f"{dev}: the guest run failed with exit code {r.returncode}")
@@ -164,13 +178,13 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, work: Path) -
     return out
 
 
-def device_opt(dev: str, backend: str, props: str) -> str:
-    return ",".join(x for x in (dev, backend, props) if x)
+def device_opt(*parts: str) -> str:
+    return ",".join(x for x in parts if x)
 
 
-def label(dev: str, props: str) -> str:
+def label(dev: str, props: str, net_props: str) -> str:
     """The device column: the device type and the properties under test."""
-    return f"{dev},{props}" if props else dev
+    return device_opt(dev, props, net_props)
 
 
 def snapshots(out: str, prefix: str) -> list[dict[str, int]]:
@@ -211,10 +225,10 @@ def iperf_result(dev: str, name: str, line: str) -> tuple[float, float, str]:
     return float(received), rate, lost.group(3)
 
 
-def report(a: argparse.Namespace, dev: str, props: str, out: str) -> None:
+def report(a: argparse.Namespace, dev: str, props: str, net_props: str, out: str) -> None:
     names = a.loads.split(",")
     snaps = snapshots(out, DEVICE_PREFIX[dev])
-    dev = label(dev, props)
+    dev = label(dev, props, net_props)
     lines = dict(re.findall(r"^IPERF;([^;\n]+);(.*)$", out, re.M))
     if len(snaps) != 2 * len(names) or set(lines) != set(names):
         die(f"{dev}: {len(snaps)} snapshots and {len(lines)} iperf3 results "
@@ -240,10 +254,21 @@ def wait_listening(port: int, server: subprocess.Popen) -> None:
     die(f"iperf3 server is not listening on port {port}")
 
 
-def run_in_netns(a: argparse.Namespace, image: Path) -> int:
-    for cmd in (["ip", "link", "set", "lo", "up"], ["ip", "tuntap", "add", "dev", "tap0", "mode", "tap"],
+def make_tap(net_props: str) -> None:
+    """Replace tap0 with one that fits the netdev properties."""
+    # 单队列和多队列的打开方式必须和接口一致（tun_set_iff），所以按 queues= 重建。
+    # iperf3 服务端监听的地址消失再出现，已经在监听的 socket 不受影响
+    m = re.search(r"\bqueues=(\d+)", net_props)
+    mq = ["multi_queue"] if m and int(m.group(1)) > 1 else []
+    subprocess.run(["ip", "link", "del", "tap0"], stderr=subprocess.DEVNULL, check=False)
+    for cmd in (["ip", "tuntap", "add", "dev", "tap0", "mode", "tap", *mq],
                 ["ip", "link", "set", "tap0", "up"], ["ip", "addr", "add", f"{HOST_IP}/24", "dev", "tap0"]):
         subprocess.run(cmd, check=True)
+
+
+def run_in_netns(a: argparse.Namespace, image: Path) -> int:
+    subprocess.run(["ip", "link", "set", "lo", "up"], check=True)
+    make_tap("")
     server = subprocess.Popen(["iperf3", "--server", "--bind", HOST_IP],
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
@@ -252,9 +277,11 @@ def run_in_netns(a: argparse.Namespace, image: Path) -> int:
               flush=True)
         for dev in a.devices.split(","):
             # 根盘副本放在 build/ 下：/tmp 常是 tmpfs，放不下整个镜像
-            for props in a.dev_props or [""]:
+            for props, net_props in itertools.product(a.dev_props or [""], a.netdev_props or [""]):
+                make_tap(net_props)
                 with tempfile.TemporaryDirectory(prefix="net_iperf.", dir=ROOT / "build") as work:
-                    report(a, dev, props, boot(a, image, dev, props, Path(work)))
+                    report(a, dev, props, net_props,
+                           boot(a, image, dev, props, net_props, Path(work)))
     finally:
         server.terminate()
         server.wait()

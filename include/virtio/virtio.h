@@ -47,6 +47,12 @@
  *     直接写 transport 给的 irqfd（queue_irqfd），后者在中断路由变化时由
  *     irq_routing_changed 通知设备重新取。
  *
+ * 只有一部分队列交给进程外处理时（vhost-net 只管收发队列，控制队列留在本
+ * 进程），offloaded 不置，feature 仍由本层提供，由设备用
+ * virtio_queue_set_offloaded 逐个队列交接。这时 kick eventfd 一直登记在事件
+ * 循环里，交出去期间不关心它的事件，理由同上。哪些队列交出去取决于协商结果，
+ * 所以在 driver_ok 里交、在 reset 里收回。
+ *
  * 参考：OASIS VirtIO 1.3 第 2、3 章；linux/virtio_config.h、linux/virtio_ids.h。
  */
 #ifndef VMM_VIRTIO_VIRTIO_H
@@ -120,6 +126,7 @@ struct virtio_queue {
     uint16_t           size;        /* 驱动可以改小；复位回到 max_size */
     uint64_t           addr[3];     /* 下标是 enum virtio_ring_part */
     bool               enabled;
+    bool               offloaded;   /* virtio_queue_set_offloaded */
 };
 
 struct virtio_dev {
@@ -151,6 +158,7 @@ struct virtio_dev {
 
     /* 由本层维护 */
     struct vmm_vm      *vm;
+    struct event_loop  *loop;
     uint8_t             status;
     uint64_t            driver_features;    /* 驱动写进来的，可能含无效位 */
     bool                driver_features_high;   /* 驱动接受过 64 位以上的 feature */
@@ -207,7 +215,11 @@ bool virtio_queue_live(struct virtio_dev *vd, unsigned qi);
 /* vq_flush 之后调用：按通知抑制规则决定要不要发 used buffer 通知 */
 void virtio_queue_notify(struct virtio_dev *vd, unsigned qi);
 
-/* offloaded 的设备转来一次处理方的 used buffer 通知，通知抑制已经由处理方
+/* 队列 qi 的 kick 交给进程外的处理方（on）或收回本进程，只用于没有置
+ * vd->offloaded 的设备。交出去之后本层不再为它调 handle_queue */
+void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on);
+
+/* 队列在进程外处理的设备转来一次处理方的 used buffer 通知，通知抑制已经由处理方
  * 判断过。设备不在 DRIVER_OK 或队列没启用时丢弃：那是复位之前的通知 */
 void virtio_queue_raise(struct virtio_dev *vd, unsigned qi);
 
