@@ -235,8 +235,11 @@ end_case
 
 # ------------------------------------------------------------------
 # t 打印 "TICK <CLOCK_MONOTONIC ns> <jiffies> <IRQ0 次数>"。标记拆成 "T" "ICK"
-# 写：回显的命令行里不出现完整的 TICK，断言只会匹配到真正的输出行
-TICK_FN='t() { awk '\''/^now at/{n=$3} /^jiffies:/{j=$2} $1=="0:"{i=$2} END{print "T" "ICK", n, j, i}'\'' /proc/timer_list /proc/interrupts; }'
+# 写：回显的命令行里不出现完整的 TICK，断言只会匹配到真正的输出行。
+# jiffies 和 IRQ0 次数在两个文件里，host 在两次读之间把 vCPU 调度走，补发的 tick
+# 就只算进后读的那个。所以 IRQ0 在 timer_list 前后各读一次，两次相差超过 2 时
+# 这个样本作废、重新采
+TICK_FN='s() { awk '\''FNR==1{f++} /^now at/{n=$3} /^jiffies:/{j=$2} $1=="0:"{if(f==1)a=$2;else b=$2} END{if(b-a>2)exit 1; print "T" "ICK", n, j, b}'\'' /proc/interrupts /proc/timer_list /proc/interrupts; }; t() { k=0; until s || [ $k -ge 100 ]; do k=$((k+1)); done; }'
 
 reinject_tests() {
 local mode="$1" policy="$2"
