@@ -58,6 +58,9 @@ fi
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
 
+# 它就是 guest 的 /。mktemp 建的目录是 0700，照搬过去 guest 里的非 root 用户连
+# /bin/sh 都执行不了
+chmod 755 "$STAGE"
 mkdir -p "$STAGE"/{bin,sbin,etc,proc,sys,dev,tmp,root,usr/bin,usr/sbin}
 cp "$BUSYBOX" "$STAGE/bin/busybox"
 for app in $("$STAGE/bin/busybox" --list-full); do
