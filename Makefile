@@ -90,7 +90,12 @@ SRCS := \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
 	src/virtio/blk_device.c \
+	src/virtio/fs.c \
+	src/virtio/fs_config.c \
 	src/virtio/fs_device.c \
+	src/fs/fuse_server.c \
+	src/fs/hostdir.c \
+	src/iov.c \
 	src/virtio/net.c \
 	src/virtio/serial.c \
 	src/virtio/serial_monitor.c \
@@ -315,6 +320,9 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_pci_test \
              $(BUILD)/tests/virtio_mmio_test \
              $(BUILD)/tests/virtio_blk_test \
+             $(BUILD)/tests/hostdir_test \
+             $(BUILD)/tests/fuse_server_test \
+             $(BUILD)/tests/virtio_fs_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
@@ -479,6 +487,21 @@ $(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
+FUSE_SRCS := src/fs/fuse_server.c src/fs/hostdir.c src/iov.c
+
+$(BUILD)/tests/hostdir_test: tests/unit/hostdir_test.c src/fs/hostdir.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/fuse_server_test: tests/unit/fuse_server_test.c $(FUSE_SRCS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/virtio_fs_test: tests/unit/virtio_fs_test.c src/virtio/fs.c src/virtio/fs_config.c \
+                               $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
 $(BUILD)/tests/virtio_net_test: tests/unit/virtio_net_test.c src/virtio/net.c \
                                 src/virtio/virtio.c $(VQ_SRCS) \
                                 src/io_lock.c src/opts.c
@@ -510,7 +533,7 @@ $(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/v
 
 $(BUILD)/tests/vhost_user_test: tests/unit/vhost_user_test.c tests/unit/vhost_user_wire.h \
                                src/vhost/user.c src/vhost/user_msg.c src/vhost/user_blk.c \
-                               src/vhost/user_fs.c \
+                               src/vhost/user_fs.c src/virtio/fs_config.c \
                                src/vhost/vhost.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread

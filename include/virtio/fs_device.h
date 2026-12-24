@@ -1,7 +1,9 @@
 /* include/virtio/fs_device.h — --device virtio-fs-pci / virtio-fs-mmio
  *
- * vhost-user=SOCKET 是文件系统后端进程（例如 virtiofsd）监听的 unix socket，
- * tag=NAME 是 guest 挂载时用的名字。设备本身见 vhost/user_fs.h。
+ * tag=NAME 是 guest 挂载时用的名字。请求由谁执行二选一：
+ *   shared-dir=PATH      VMM 自己，见 virtio/fs.h
+ *   vhost-user=SOCKET    监听这个 unix socket 的进程（例如 virtiofsd），见
+ *                        vhost/user_fs.h
  */
 #ifndef VMM_VIRTIO_FS_DEVICE_H
 #define VMM_VIRTIO_FS_DEVICE_H

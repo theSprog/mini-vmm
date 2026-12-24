@@ -34,7 +34,7 @@
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
+| 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
 | 16 | vf-migration |
 
@@ -779,6 +779,17 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 - [x] 接入外部 virtiofsd，guest `mount -t virtiofs` 后能读写 host 目录
 - [x] 文件的创建、删除、重命名、权限、mmap 在 host 和 guest 两侧看到的结果一致
+
+### virtio-fs-server — VMM 自己执行文件请求
+
+依赖: virtio-fs, event-loop · 参考: `linux/fuse.h` 与 `Documentation/filesystems/fuse/`、`openat2(2)`、`proc(5)`、virtiofsd 源码（只作实现参考）
+
+外部的 virtiofsd 把最难的部分藏了起来：guest 的文件操作怎样变成 host 上的系统调用，又怎样保证它们碰不到共享目录之外的东西。这里在 VMM 里实现同一个服务端，也就有了“进程内”和“进程外”两种后端的对照。
+
+- [x] `shared-dir=PATH` 不需要 virtiofsd，也不需要共享的 guest 内存；同一组文件操作的验收在内置后端和 virtiofsd 上都通过
+- [x] 名字、符号链接、`..` 和伪造的节点编号都不能让 guest 碰到共享目录之外的东西
+- [x] guest 归还引用、关闭文件、卸载或复位之后，后端持有的 fd 回到最初的数量
+- [x] 访问 host 目录的代码和 FUSE 协议分开，别的文件共享协议可以直接复用
 
 ### iothread-mq — 多个 I/O 线程并行处理队列
 

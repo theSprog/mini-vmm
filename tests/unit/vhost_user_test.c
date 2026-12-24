@@ -575,7 +575,7 @@ static int open_blk(unsigned queues)
 static int open_fs(const char *tag)
 {
     g_connect_to = connect_peer();
-    if (vhost_user_fs_set_tag(&g_f, tag, "fs") != VMM_OK)
+    if (virtio_fs_set_tag(&g_f.cfg, tag, "fs") != VMM_OK)
         return VMM_ERR_INVAL;
     return opened(vhost_user_fs_open(&g_f, "/run/fs.sock", "fs", &g_vm, NULL));
 }
@@ -808,13 +808,13 @@ static void test_fs(void)
     peer_fresh();
     memset(tag, 'x', sizeof(tag));
     tag[36] = 0;
-    CHECK(vhost_user_fs_set_tag(&g_f, tag, "fs") == VMM_OK, "36 bytes");
+    CHECK(virtio_fs_set_tag(&g_f.cfg, tag, "fs") == VMM_OK, "36 bytes");
     CHECK(!memcmp(g_f.cfg.tag, tag, 36) && !g_f.cfg.num_request_queues, "fills the field exactly");
     tag[36] = 'x';
     tag[37] = 0;
-    CHECK(vhost_user_fs_set_tag(&g_f, tag, "fs") != VMM_OK, "37 bytes");
+    CHECK(virtio_fs_set_tag(&g_f.cfg, tag, "fs") != VMM_OK, "37 bytes");
     CHECK_SAID("fs: tag= must be 1 to 36 bytes, got 37");
-    CHECK(vhost_user_fs_set_tag(&g_f, "", "fs") != VMM_OK, "empty");
+    CHECK(virtio_fs_set_tag(&g_f.cfg, "", "fs") != VMM_OK, "empty");
 }
 
 /* ------------------------------------------------------------------ */

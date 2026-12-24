@@ -123,6 +123,7 @@ src/
   virtio/               virtqueue（split、packed）、transport、设备语义
   vhost/                把 virtqueue 交给进程外的处理方：内核（vhost ioctl，vhost-vdpa、vhost-net）或另一个进程（vhost-user 协议的两端，以及独立的磁盘后端程序 build/vhost-user-blk）
   block/  net/          磁盘与网络后端
+  fs/                   代替 guest 访问一个 host 目录（不离开这个目录），以及其上的文件共享协议服务端
   chardev/              字符后端（终端、unix socket）：按 id 引用，前端是串口或 virtio console 端口
   io/                   事件循环（I/O 线程）
   gdb/                  gdb 远程协议与 guest 调试
