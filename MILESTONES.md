@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
@@ -768,9 +768,10 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 依赖: ioeventfd-irqfd, virtio-blk, mem-backend · 参考: QEMU `docs/interop/vhost-user.rst`
 
-- [ ] 经 unix socket 把 memfd 内存表、vring 和 kick/call fd 交给外部后端进程，guest 读写正确
-- [ ] vhost-user 前端协议实现和具体设备分离，virtio-fs 直接复用
-- [ ] 后端进程崩溃时 VMM 能检测到并给出明确报错
+- [x] 经 unix socket 把 memfd 内存表、vring 和 kick/call fd 交给外部后端进程，guest 读写正确
+- [x] vhost-user 前端协议实现和具体设备分离，virtio-fs 直接复用
+- [x] 后端进程崩溃时 VMM 能检测到并给出明确报错
+- [x] 自己的后端进程复用 virtio-blk 的设备代码，能被本 VMM 和 QEMU 使用，读写正确
 
 ### virtio-fs — 共享 host 目录
 

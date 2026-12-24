@@ -27,6 +27,7 @@
 - 通知和中断绕过用户态：virtio-*-pci 的队列通知默认经 KVM_IOEVENTFD 直接唤醒设备线程，MSI-X 默认经 GSI 路由加 irqfd 由 KVM 注入，guest 改向量的地址或屏蔽位时路由跟着更新；设备属性 `ioeventfd=on|off`、`irqfd=on|off` 分别关掉一条快路，用来对照，`info pci` 显示每个设备的消息有多少经 irqfd，`info irqchip` 显示 GSI 路由表
 - vhost-vdpa 后端：`--device virtio-net-pci,vdpa=/dev/vhost-vdpa-N` 和 `--device virtio-blk-pci,vdpa=/dev/vhost-vdpa-N` 把数据路径交给 vDPA 设备，feature 和配置空间取自设备，kick 经 ioeventfd、中断经 irqfd 由内核接力，VMM 只转控制路径；要求 `--mem-backend memfd`，因为 vhost-vdpa 只能把共享的文件映射交给按进程虚拟地址访问的设备。内核的 vDPA 模拟设备由 `sudo tools/setup_vdpa.sh` 创建并交给 kvm 组，重启后要重新运行
 - vhost-net 后端：`--netdev tap,...,vhost=on` 把 virtio-net 的收发队列交给内核的 vhost-net，每对队列一个内核线程，控制队列仍由 VMM 处理，guest 看到的设备和默认的 `vhost=off` 相同；需要能读写 `/dev/vhost-net`，不能和 `packed=on` 一起用，因为 vhost-net 只实现 split virtqueue
+- vhost-user：`--device virtio-blk-pci,vhost-user=SOCKET[,num-queues=N]`（或 `virtio-blk-mmio`）把磁盘交给另一个进程，它映射同一块 guest 内存并自己处理队列，要求 `--mem-backend memfd`，后端要先启动；`qemu-storage-daemon` 可以直接当后端，本仓库也带一个：`build/vhost-user-blk --socket-path=SOCKET --blk-file=disk.img [--num-queues=N] [--read-only]`，它同样能给 QEMU 的 `vhost-user-blk-pci` 用。后端崩溃时 VMM 报错、设备要求复位，VM 继续运行，不自动重连
 - 教学 PCI 设备 edu：`--device edu`，寄存器规范在 `include/devices/edu_regs.h`，带一个异步完成的 DMA 引擎和 INTx/MSI 中断；配套的 guest 驱动和测试工具在 `tools/guest/edu/`，在 guest 里对着发行版的 `linux-headers` 编译加载
 - MSI-X：PCI 核心提供通用的 MSI-X capability，table 和 PBA 放在设备交出的一个 BAR 里，单项屏蔽、Function Mask、pending 和补发都由核心处理；edu 有 4 个向量，guest 驱动以 `irq_mode=msix` 加载
 - `--gdb PORT`：用 gdb 调试 guest 内核，软件断点、硬件断点、单步、Ctrl-C，每个 vCPU 是 gdb 里的一个线程
@@ -36,7 +37,7 @@
 ## 构建与运行
 
 ```sh
-make                                   # 产物 build/vmm 和测试 payload
+make                                   # 产物 build/vmm、build/vhost-user-blk 和测试 payload
 tools/build_initramfs.sh               # 生成 build/initramfs.cpio.gz，需要静态 busybox
 # guest 内核：Linux 上游钉住的 commit（见脚本里的 KERNEL_COMMIT），产物在 guest-kernel/
 git -C ~/linux worktree add --detach ~/linux-guest "$(sed -n 's/^readonly KERNEL_COMMIT="\(.*\)"/\1/p' tools/build_guest_kernel.sh)"

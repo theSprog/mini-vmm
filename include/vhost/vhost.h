@@ -27,8 +27,21 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include <linux/virtio_config.h>
+#include <linux/virtio_ring.h>
+
 struct event_loop;
 struct virtio_dev;
+
+/* 整个设备由处理方提供时，24..49 号 feature（环和 transport 的）里可以照转给
+ * guest 的几位：它们只约定环的用法，由处理方实现，本进程的 transport 不必配合。
+ * 别的位要么要 transport 提供寄存器（NOTIFICATION_DATA、RING_RESET 等），要么是
+ * legacy 接口的；RING_PACKED 也不转，因为队列参数的检查和 VRING_BASE 的编码都按
+ * split ring 做 */
+#define VHOST_RING_FEATURES                                                   \
+    (1ULL << VIRTIO_F_VERSION_1 | 1ULL << VIRTIO_RING_F_INDIRECT_DESC |       \
+     1ULL << VIRTIO_RING_F_EVENT_IDX | 1ULL << VIRTIO_F_IN_ORDER |            \
+     1ULL << VIRTIO_F_ORDER_PLATFORM)
 
 /* 一个队列交给 vhost 时的参数，地址按后端的约定填 */
 struct vhost_vring_cfg {
@@ -46,14 +59,15 @@ int vhost_ioctl(int fd, unsigned long req, void *arg, const char *dev, const cha
 /* 依次设置大小、起点（0，即刚复位的环）、地址和 kick eventfd */
 int vhost_vring_setup(int fd, const char *dev, const struct vhost_vring_cfg *c);
 
-/* 一个队列的 call eventfd。前四个成员由调用方填好再调 vhost_call_init */
+/* 一个队列的 call eventfd。前三个成员由调用方填好再调 vhost_call_init */
 struct vhost_call {
     struct virtio_dev *vd;
     unsigned           qi;          /* 设备里的队列号 */
-    int                vhost_fd;    /* 处理这个队列的 vhost 设备 */
-    unsigned           index;       /* 队列在 vhost 设备里的编号 */
+    /* 把 fd 交给处理方做这个队列的 call eventfd，怎么交由各后端决定（ioctl 或者
+     * socket 消息）。处理方自己复制一份引用，fd 仍归本进程。失败时已记日志 */
+    int              (*set_call)(struct vhost_call *c, int fd);
     int                relay_fd;    /* 中转 eventfd */
-    /* 此刻交给 vhost 的：relay_fd 或 transport 给的 irqfd；-1 表示 vhost 手上
+    /* 此刻交给 vhost 的：relay_fd 或 transport 给的 irqfd；-1 表示处理方手上
      * 没有，下一次 vhost_call_sync 一定下发 */
     int                given;
 };

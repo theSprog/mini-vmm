@@ -28,6 +28,8 @@
 #include "io/event_loop.h"
 #include "virtio/blk.h"
 #include "virtio/bind.h"
+#include "virtio/blk_device.h"
+#include "vhost/user_blk.h"
 #include "vhost/vdpa.h"
 #include "harness.h"
 
@@ -109,6 +111,12 @@ int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
                    const char *name, struct vmm_vm *vm, struct event_loop *loop)
 {
     (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop;
+    abort();
+}
+int  vhost_user_blk_open(struct vhost_user_blk *b, const char *path, unsigned nr_queues,
+                         const char *name, struct vmm_vm *vm, struct event_loop *loop)
+{
+    (void)b; (void)path; (void)nr_queues; (void)name; (void)vm; (void)loop;
     abort();
 }
 /* create 会调它；transport 属性的解析由 virtio_pci_test、virtio_mmio_test 覆盖 */
@@ -793,16 +801,20 @@ static void case_queues(void)
     CHECK(in_at(&c, 0) == pattern(7 * 512), "data");
 }
 
+static void *g_kept;     /* 让 LeakSanitizer 看得到它还被引用 */
+
 static void case_device_opts(void)
 {
     static const char *const bad[] = { "drive=d0,num-queues=0", "drive=d0,num-queues=33",
-                                       "num-queues=1" };
+                                       "num-queues=1", "drive=d0,vhost-user=s",
+                                       "drive=d0,vdpa=d", "vdpa=d,vhost-user=s",
+                                       "vdpa=d,num-queues=1" };
     struct opts o;
     void *dev = NULL;
     unsigned i;
 
-    T_CASE("--device virtio-blk-pci: drive is required, num-queues is checked");
-    for (i = 0; i < 3; i++) {
+    T_CASE("--device virtio-blk-pci: exactly one source, num-queues is checked");
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         CHECK_U64(opts_parse(&o, "--device", bad[i], NULL), VMM_OK, "parse");
         CHECK_U64(virtio_blk_pci_device_type.create(&o, &dev), VMM_ERR_INVAL, "%s", bad[i]);
         opts_free(&o);
@@ -811,6 +823,10 @@ static void case_device_opts(void)
     CHECK_U64(virtio_blk_pci_device_type.create(&o, &dev), VMM_OK, "32 queues");
     opts_free(&o);
     free(dev);
+    /* 对象进程内不释放，属性字符串也不释放（devices/device.h） */
+    CHECK_U64(opts_parse(&o, "--device", "vhost-user=s,num-queues=2", NULL), VMM_OK, "parse");
+    CHECK_U64(virtio_blk_pci_device_type.create(&o, &g_kept), VMM_OK, "vhost-user= alone");
+    opts_free(&o);
 }
 
 int main(int argc, char **argv)

@@ -241,8 +241,8 @@ MUTANTS = [
         name="vdpa-packed-accepted",
         breaks="a vdpa= device takes its ring format from the vDPA device; packed= is refused up front",
         file=BIND,
-        old='    if (b->packed && opts_get(o, "vdpa")) {',
-        new='    if (0) {',
+        old='    if (b->packed && check_split_only(o, name) != VMM_OK)\n',
+        new='    if (0)\n',
         suite="virtqueue-packed",
     ),
 ]

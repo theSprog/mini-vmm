@@ -28,7 +28,7 @@
 
 static int vn_ioctl(const struct vhost_net_vq *q, unsigned long req, void *arg, const char *what)
 {
-    return vhost_ioctl(q->call.vhost_fd, req, arg, q->vn->vd->name, what);
+    return vhost_ioctl(q->vhost_fd, req, arg, q->vn->vd->name, what);
 }
 
 /* ------------------------------------------------------------------ */
@@ -38,7 +38,7 @@ static int vn_ioctl(const struct vhost_net_vq *q, unsigned long req, void *arg, 
 static int set_backend(struct vhost_net_vq *q, bool on)
 {
     struct vhost_vring_file f = {
-        .index = q->call.index,
+        .index = q->index,
         .fd    = on ? q->vn->nd->q[q->call.qi / 2].fd : -1,
     };
 
@@ -50,13 +50,21 @@ static int set_backend(struct vhost_net_vq *q, bool on)
     return VMM_OK;
 }
 
+static int set_call(struct vhost_call *c, int fd)
+{
+    struct vhost_net_vq *q = (struct vhost_net_vq *)c;
+    struct vhost_vring_file f = { .index = q->index, .fd = fd };
+
+    return vn_ioctl(q, VHOST_SET_VRING_CALL, &f, "VHOST_SET_VRING_CALL");
+}
+
 /* 把一个启用了的队列的参数交给 vhost，还不开始处理 */
 static int vq_prepare(struct vhost_net_vq *q)
 {
     const struct virtio_queue *vq = &q->vn->vd->queues[q->call.qi];
-    struct vhost_vring_file err = { .index = q->call.index, .fd = q->err_fd };
+    struct vhost_vring_file err = { .index = q->index, .fd = q->err_fd };
     struct vhost_vring_cfg c = {
-        .index = q->call.index, .num = vq->size, .kick_fd = vq->kick_fd,
+        .index = q->index, .num = vq->size, .kick_fd = vq->kick_fd,
     };
     void *hva[3];
 
@@ -65,7 +73,7 @@ static int vq_prepare(struct vhost_net_vq *q)
     c.avail = (uintptr_t)hva[1];
     c.used  = (uintptr_t)hva[2];
     q->call.given = -1;
-    if (vhost_vring_setup(q->call.vhost_fd, q->vn->vd->name, &c) != VMM_OK ||
+    if (vhost_vring_setup(q->vhost_fd, q->vn->vd->name, &c) != VMM_OK ||
         vn_ioctl(q, VHOST_SET_VRING_ERR, &err, "VHOST_SET_VRING_ERR") != VMM_OK ||
         vhost_call_sync(&q->call) != VMM_OK)
         return VMM_ERR_SYS;
@@ -83,7 +91,7 @@ static int start_all(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
 
         /* 没启用的也收回，驱动误发的 kick 不会落到本进程的收发代码上 */
         virtio_queue_set_offloaded(vn->vd, qi, true);
-        if (q->call.index == 0 &&
+        if (q->index == 0 &&
             vn_ioctl(q, VHOST_SET_FEATURES, &f, "VHOST_SET_FEATURES") != VMM_OK)
             return VMM_ERR_SYS;
         if (vn->vd->queues[qi].enabled && vq_prepare(q) != VMM_OK)
@@ -118,7 +126,7 @@ void vhost_net_stop(struct vhost_net *vn)
 
     for (qi = 0; qi < 2 * vn->nr_pairs; qi++) {
         struct vhost_net_vq *q = &vn->vq[qi];
-        struct vhost_vring_file kick = { .index = q->call.index, .fd = VHOST_FILE_UNBIND };
+        struct vhost_vring_file kick = { .index = q->index, .fd = VHOST_FILE_UNBIND };
 
         /* 停不下来时内核还会写 guest 内存，没有补救办法，日志已经记下 */
         set_backend(q, false);
@@ -160,7 +168,7 @@ static void err_fire(void *opaque, int fd, uint32_t events)
 {
     struct vhost_net_vq *q = opaque;
     struct virtio_dev *vd = q->vn->vd;
-    struct vhost_vring_state base = { .index = q->call.index };
+    struct vhost_vring_state base = { .index = q->index };
 
     (void)events;
     pthread_mutex_lock(&vd->vm->io_lock);
@@ -223,7 +231,9 @@ static int vq_init(struct vhost_net *vn, unsigned qi, int fd, struct event_loop 
     int r;
 
     q->vn = vn;
-    q->call = (struct vhost_call){ .vd = vn->vd, .qi = qi, .vhost_fd = fd, .index = qi % 2 };
+    q->vhost_fd = fd;
+    q->index = qi % 2;
+    q->call = (struct vhost_call){ .vd = vn->vd, .qi = qi, .set_call = set_call };
     q->err_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (q->err_fd < 0) {
         vmm_err("%s: eventfd failed: %s", vn->vd->name, strerror(errno));
@@ -285,6 +295,6 @@ void vhost_net_close(struct vhost_net *vn)
 
     /* 关闭 fd 就停下：vhost_net_release 先摘后端、等线程做完手上的事 */
     for (p = 0; p < vn->nr_pairs; p++)
-        close(vn->vq[2 * p].call.vhost_fd);
+        close(vn->vq[2 * p].vhost_fd);
     vn->nr_pairs = 0;
 }

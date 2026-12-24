@@ -45,14 +45,14 @@ suite_script() {
     gshell) echo "offline/guest_shell.sh" ;;
     milestones) echo "offline/milestones.sh" ;;
     kbump)  echo "offline/kernel_bump.sh" ;;
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
     *)      echo "" ;;
     esac
 }
 
 suite_needs_kvm() {
     case "$1" in
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -93,6 +93,7 @@ suite_desc() {
     mem-backend)    echo "guest RAM 承载内存：memfd 与 hugetlb memfd 由 host 进程共享、大页占用等于 RAM、大页不够时启动报错、预分配、锁定与 RLIMIT_MEMLOCK" ;;
     vhost-vdpa)     echo "vhost-vdpa 后端的 virtio-net/blk：feature 与配置取自 vDPA 设备、数据环回与读写校验、kick 与中断不经用户态、重启后重新协商" ;;
     vhost-net)      echo "vhost-net 后端的 virtio-net：feature 与用户态后端相同、每对队列一个内核线程、收发不唤醒 I/O 线程、控制命令改 TAP、收包时复位、MMIO transport" ;;
+    vhost-user-blk) echo "另一个进程提供的 virtio-blk：自己的后端、qemu-storage-daemon、QEMU 交叉对照，数据路径不经过 VMM，带着在途请求重启，后端崩溃时指名报错" ;;
     virtio-mmio)    echo "virtio-blk/net/rng 挂到 MMIO transport：经 DSDT 或内核命令行发现、读写校验、电平与边沿中断、ioeventfd、split irqchip、重启" ;;
     virtqueue-packed) echo "packed=on 的 virtio-blk/net/rng 在 PCI 和 MMIO 上协商 packed ring：读写校验、环绕、split irqchip、重启后重新协商、网卡双向传输" ;;
     virtio-console) echo "virtio-serial 上的 virtconsole 和命名端口：hvc0 控制台与终端尺寸、unix socket 双向传输和断开、monitor 热插拔、Arch 的 getty 与 udev 链接" ;;
@@ -101,7 +102,7 @@ suite_desc() {
 }
 
 # e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net virtio-mmio virtqueue-packed virtio-console arch-distro"
+E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-user-blk virtio-mmio virtqueue-packed virtio-console arch-distro"
 ALL_SUITES="unit negctl tables gshell milestones kbump fuzz $E2E_SUITES"
 DEFAULT_SUITES="unit negctl tables gshell milestones kbump $E2E_SUITES"
 

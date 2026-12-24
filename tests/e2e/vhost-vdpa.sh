@@ -108,7 +108,7 @@ run_case "vdpa= 和 drive=、num-queues= 不能同时给" \
     "$VMM" --mode linux --device virtio-blk-pci,vdpa=/dev/null,num-queues=2 \
     --initrd "$ROOT/Makefile" "$ROOT/Makefile"
 expect_rc 1
-expect_has "virtio-blk-pci: vdpa= takes the disk from the vDPA device, drive= and num-queues= do not apply"
+expect_has "virtio-blk-pci: vdpa= takes the disk from the vDPA device, drive=, vhost-user= and num-queues= do not apply"
 end_case
 
 # 匿名私有内存交给 use_va 的设备时 vhost-vdpa 不报错、映射却是空的，所以

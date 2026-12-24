@@ -9,7 +9,6 @@
 #include <sys/eventfd.h>
 #include <linux/vhost.h>
 #include <linux/virtio_config.h>
-#include <linux/virtio_ring.h>
 
 #include "vmm.h"
 #include "memory.h"
@@ -21,14 +20,6 @@
 
 /* 0..23 和 50 以上是设备类型自己的 feature（spec 第 6 章），照转 */
 #define DEVICE_TYPE_BITS ((BIT(24) - 1) | ~(BIT(50) - 1))
-
-/* 24..49 是环和 transport 的 feature。只转这几位：它们只约定环的用法，由设备
- * 实现，本进程的 PCI transport 不必配合。别的位要么要 transport 提供寄存器
- * （NOTIFICATION_DATA、RING_RESET 等），要么是 legacy 接口的；RING_PACKED 也
- * 不转，因为队列参数的检查和 VRING_BASE 的编码都按 split ring 做 */
-#define RING_BITS (BIT(VIRTIO_F_VERSION_1) | BIT(VIRTIO_RING_F_INDIRECT_DESC) |       \
-                   BIT(VIRTIO_RING_F_EVENT_IDX) | BIT(VIRTIO_F_IN_ORDER) |            \
-                   BIT(VIRTIO_F_ORDER_PLATFORM))
 
 /* 必须的后端 feature，理由见 vdpa.h 文件头 */
 #define BACKEND_REQUIRED (BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) | BIT(VHOST_BACKEND_F_IOTLB_PERSIST))
@@ -104,6 +95,13 @@ static bool vdpa_accept_features(struct virtio_dev *vd, uint64_t features)
         return false;
     }
     return true;
+}
+
+static int vdpa_set_call(struct vhost_call *c, int fd)
+{
+    struct vhost_vring_file f = { .index = c->qi, .fd = fd };
+
+    return vdpa_ioctl(to_vdpa(c->vd), VHOST_SET_VRING_CALL, &f, "VHOST_SET_VRING_CALL");
 }
 
 static int queue_start(struct vdpa_dev *v, unsigned qi)
@@ -309,7 +307,7 @@ static int probe(struct vdpa_dev *v, uint32_t device_id)
         return VMM_ERR_INVAL;
     }
     vd->device_id    = (uint16_t)device_id;
-    vd->dev_features = v->features & (DEVICE_TYPE_BITS | RING_BITS);
+    vd->dev_features = v->features & (DEVICE_TYPE_BITS | VHOST_RING_FEATURES);
     vd->nr_queues    = nvqs;
     /* split ring 的大小必须是 2 的幂，取不超过设备上限的最大一个 */
     vd->queue_size   = (uint16_t)(1u << (31 - __builtin_clz(num)));
@@ -355,8 +353,8 @@ int vdpa_dev_init(struct vdpa_dev *v, int fd, uint32_t device_id, const char *na
     if (r != VMM_OK)
         return r;
     for (qi = 0; qi < v->vd.nr_queues; qi++) {
-        v->call[qi] = (struct vhost_call){ .vd = &v->vd, .qi = qi, .vhost_fd = fd,
-                                           .index = qi };
+        v->call[qi] = (struct vhost_call){ .vd = &v->vd, .qi = qi,
+                                           .set_call = vdpa_set_call };
         r = vhost_call_init(&v->call[qi], loop);
         if (r != VMM_OK)
             return r;

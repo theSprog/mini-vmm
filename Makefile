@@ -1,6 +1,6 @@
 # Makefile — mini-vmm，基于 KVM 的极简 VMM
 #
-# 新增的源文件要加进下面的 SRCS 才会被编译和链接。
+# 新增的源文件要加进下面的 SRCS（或 VUBLK_SRCS）才会被编译和链接。
 #
 # 验收测试不放在这里，见 tests/ 目录和下面的 make test。
 
@@ -89,24 +89,50 @@ SRCS := \
 	src/virtio/bind.c \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
+	src/virtio/blk_device.c \
 	src/virtio/net.c \
 	src/virtio/serial.c \
 	src/virtio/serial_monitor.c \
 	src/vhost/vhost.c \
 	src/vhost/net.c \
-	src/vhost/vdpa.c
+	src/vhost/vdpa.c \
+	src/vhost/user_msg.c \
+	src/vhost/user.c \
+	src/vhost/user_blk.c
+
+# build/vhost-user-blk：独立的磁盘后端进程，virtio 和块后端的代码与 VMM 是同一份
+VUBLK_SRCS := \
+	src/log.c \
+	src/opts.c \
+	src/io_lock.c \
+	src/backend.c \
+	src/block/blockdev.c \
+	src/io/event_loop.c \
+	src/virtio/virtqueue.c \
+	src/virtio/virtqueue_packed.c \
+	src/virtio/virtio.c \
+	src/virtio/blk.c \
+	src/vhost/user_msg.c \
+	src/vhost/user_backend.c \
+	src/vhost/user_blk_main.c
+
+ALL_SRCS := $(sort $(SRCS) $(VUBLK_SRCS))
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
-DEPS := $(OBJS:.o=.d)
+VUBLK_OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(VUBLK_SRCS))
+DEPS := $(patsubst src/%.c,$(BUILD)/%.d,$(ALL_SRCS))
 
 PAYLOADS := $(BUILD)/payload16.bin $(BUILD)/payload64.bin $(BUILD)/serial64.bin \
             $(BUILD)/virtio_bad_driver.elf $(BUILD)/virtio_fuzz.elf
 
 .PHONY: all clean cc-json
 
-all: $(BUILD)/vmm $(PAYLOADS)
+all: $(BUILD)/vmm $(BUILD)/vhost-user-blk $(PAYLOADS)
 
 $(BUILD)/vmm: $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $^
+
+$(BUILD)/vhost-user-blk: $(VUBLK_OBJS)
 	$(CC) $(LDFLAGS) -o $@ $^
 
 $(BUILD)/%.o: src/%.c
@@ -181,7 +207,7 @@ $(BUILD)/vmm-asan: $(ASAN_OBJS)
 #
 # 给 clangd / ccls / IDE 用的编译数据库。
 #
-# 这里是直接从 SRCS 列表生成，而不是用 bear/compiledb 之类的工具去
+# 这里是直接从源文件列表生成，而不是用 bear/compiledb 之类的工具去
 # 拦截真实编译过程。原因有两个：一是不引入额外依赖，服务器上现装
 # bear 未必顺手；二是本项目的编译命令是完全均一的（同一份 CFLAGS，
 # 没有 per-file 的特殊开关），拦截真实构建并不会得到更多信息。
@@ -195,7 +221,7 @@ cc-json: compile_commands.json
 
 compile_commands.json: Makefile
 	@echo '[' > $@
-	@first=1; for f in $(SRCS); do \
+	@first=1; for f in $(ALL_SRCS); do \
 		obj="$(BUILD)/$${f#src/}"; obj="$${obj%.c}.o"; \
 		if [ $$first -eq 0 ]; then echo ',' >> $@; fi; \
 		first=0; \
@@ -209,7 +235,7 @@ compile_commands.json: Makefile
 	done
 	@echo '' >> $@
 	@echo ']' >> $@
-	@echo "generated $@ ($(words $(SRCS)) entries)"
+	@echo "generated $@ ($(words $(ALL_SRCS)) entries)"
 
 clean:
 	rm -rf $(BUILD) compile_commands.json
@@ -291,7 +317,9 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
              $(BUILD)/tests/vdpa_test \
-             $(BUILD)/tests/vhost_net_test
+             $(BUILD)/tests/vhost_net_test \
+             $(BUILD)/tests/vhost_user_test \
+             $(BUILD)/tests/vhost_user_backend_test
 
 # 同一份 boot_tables_test 编两遍，理由和 fuzz 那两个 target 一样：
 # 严格版负责报出未对齐访问这类未定义行为（unit suite 用它），
@@ -443,6 +471,7 @@ $(BUILD)/tests/virtio_mmio_test: tests/unit/virtio_mmio_test.c src/virtio/mmio_t
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
 $(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
+                                src/virtio/blk_device.c \
                                 src/virtio/virtio.c $(VQ_SRCS) \
                                 src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
@@ -474,6 +503,20 @@ $(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhos
 $(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/vhost/vhost.c \
                               src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
                               src/io_lock.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/vhost_user_test: tests/unit/vhost_user_test.c tests/unit/vhost_user_wire.h \
+                               src/vhost/user.c src/vhost/user_msg.c src/vhost/user_blk.c \
+                               src/vhost/vhost.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/vhost_user_backend_test: tests/unit/vhost_user_backend_test.c \
+                               tests/unit/vhost_user_wire.h \
+                               src/vhost/user_backend.c src/vhost/user_msg.c \
+                               src/virtio/blk.c src/virtio/virtio.c $(VQ_SRCS) \
+                               src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
@@ -518,7 +561,7 @@ $(UNIT_BINS) $(FUZZ_BINS): $(HDRS)
 # 没有 clang 就不构建 fuzz target，fuzz suite 会自己 SKIP 并说明原因。
 HAVE_FUZZ_CC := $(shell command -v $(FUZZ_CC) 2>/dev/null)
 
-TEST_PREREQ := $(BUILD)/vmm $(PAYLOADS) $(UNIT_BINS)
+TEST_PREREQ := $(BUILD)/vmm $(BUILD)/vhost-user-blk $(PAYLOADS) $(UNIT_BINS)
 ifneq ($(HAVE_FUZZ_CC),)
 TEST_PREREQ += $(FUZZ_BINS)
 endif

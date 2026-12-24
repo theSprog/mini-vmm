@@ -84,19 +84,19 @@ int vhost_call_init(struct vhost_call *c, struct event_loop *loop)
 int vhost_call_sync(struct vhost_call *c)
 {
     struct virtio_dev *vd = c->vd;
-    struct vhost_vring_file f = { .index = c->index };
+    int fd;
 
     if (!(vd->status & VIRTIO_CONFIG_S_DRIVER_OK) || !vd->queues[c->qi].enabled)
         return VMM_OK;
-    f.fd = vd->transport->queue_irqfd(vd, c->qi);
-    if (f.fd < 0)
-        f.fd = c->relay_fd;
-    if (f.fd == c->given)
+    fd = vd->transport->queue_irqfd(vd, c->qi);
+    if (fd < 0)
+        fd = c->relay_fd;
+    if (fd == c->given)
         return VMM_OK;
-    if (vhost_ioctl(c->vhost_fd, VHOST_SET_VRING_CALL, &f, vd->name, "VHOST_SET_VRING_CALL"))
+    if (c->set_call(c, fd) != VMM_OK)
         return VMM_ERR_SYS;
-    c->given = f.fd;
+    c->given = fd;
     vmm_dbg("%s: queue %u interrupts %s", vd->name, c->qi,
-            f.fd == c->relay_fd ? "relayed by the I/O thread" : "go to KVM via irqfd");
+            fd == c->relay_fd ? "relayed by the I/O thread" : "go to KVM via irqfd");
     return VMM_OK;
 }

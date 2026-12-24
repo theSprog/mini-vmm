@@ -121,7 +121,7 @@ src/
   devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
   pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
   virtio/               virtqueue（split、packed）、transport、设备语义
-  vhost/                把 virtqueue 交给内核处理方的前端（vhost ioctl）；vhost-vdpa、vhost-net 后端
+  vhost/                把 virtqueue 交给进程外的处理方：内核（vhost ioctl，vhost-vdpa、vhost-net）或另一个进程（vhost-user 协议的两端，以及独立的磁盘后端程序 build/vhost-user-blk）
   block/  net/          磁盘与网络后端
   chardev/              字符后端（终端、unix socket）：按 id 引用，前端是串口或 virtio console 端口
   io/                   事件循环（I/O 线程）

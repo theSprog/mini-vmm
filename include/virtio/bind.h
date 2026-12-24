@@ -7,8 +7,8 @@
  *
  * 所有 virtio 设备都有的属性也在这里读：packed=on|off（默认 off）决定是否
  * 提供 VIRTIO_F_RING_PACKED。默认关，现有的测试和对照都建立在 split 上；
- * 提供之后 Linux 驱动总会选它。vdpa= 的设备不接受这个属性，ring 格式由
- * vDPA 设备自己决定。
+ * 提供之后 Linux 驱动总会选它。队列由别处处理的设备（vdpa=、vhost-user=）
+ * 不接受 packed=on，ring 格式由处理方决定。
  */
 #ifndef VMM_VIRTIO_BIND_H
 #define VMM_VIRTIO_BIND_H

@@ -190,6 +190,9 @@ void virtio_queue_set_size(struct virtio_dev *vd, unsigned qi, uint16_t size);
 void virtio_queue_set_addr(struct virtio_dev *vd, unsigned qi,
                            enum virtio_ring_part part, bool hi, uint32_t val);
 void virtio_queue_enable(struct virtio_dev *vd, unsigned qi);
+/* 单独停用一个队列，参数回到复位后的值，其余队列照常工作。取出来还没归还的请求
+ * 作废，所以设备要在两批请求之间不留请求（同步处理的设备都是这样） */
+void virtio_queue_disable(struct virtio_dev *vd, unsigned qi);
 
 /* 驱动发来 available buffer 通知 */
 void virtio_kick(struct virtio_dev *vd, unsigned qi);

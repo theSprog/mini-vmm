@@ -159,16 +159,8 @@ void virtio_reset(struct virtio_dev *vd)
     vd->status = 0;
     vd->driver_features = 0;
     vd->driver_features_high = false;
-    for (i = 0; i < vd->nr_queues; i++) {
-        struct virtio_queue *q = &vd->queues[i];
-
-        vq_reset(&q->vq);
-        q->size    = q->max_size;
-        q->enabled = false;
-        memset(q->addr, 0, sizeof(q->addr));
-        /* kick_fd 里可能还有没处理的计数，不必清：回调看到设备不在
-         * DRIVER_OK 就什么都不做，多一次空转不影响重新初始化后的设备 */
-    }
+    for (i = 0; i < vd->nr_queues; i++)
+        virtio_queue_disable(vd, i);
     if (vd->ops->reset)
         vd->ops->reset(vd);
     vd->transport->reset(vd);
@@ -247,6 +239,18 @@ void virtio_queue_enable(struct virtio_dev *vd, unsigned qi)
     vmm_dbg("%s: queue %u enabled, size %u, desc 0x%llx avail 0x%llx used 0x%llx",
             vd->name, qi, cfg.num, (unsigned long long)cfg.desc_gpa,
             (unsigned long long)cfg.avail_gpa, (unsigned long long)cfg.used_gpa);
+}
+
+void virtio_queue_disable(struct virtio_dev *vd, unsigned qi)
+{
+    struct virtio_queue *q = &vd->queues[qi];
+
+    vq_reset(&q->vq);
+    q->size    = q->max_size;
+    q->enabled = false;
+    memset(q->addr, 0, sizeof(q->addr));
+    /* kick_fd 里可能还有没处理的计数，不必清：回调看到队列没启用就什么都不做，
+     * 多一次空转不影响重新启用后的队列 */
 }
 
 /* eventfd 是非阻塞的，计数加到上限时写会返回 EAGAIN。那时计数不为 0，I/O

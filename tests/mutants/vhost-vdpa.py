@@ -46,7 +46,7 @@ MUTANTS = [
         name="ring-features-unfiltered",
         breaks="only ring features the PCI transport needs no help for are offered to the guest",
         file=VDPA,
-        old="    vd->dev_features = v->features & (DEVICE_TYPE_BITS | RING_BITS);",
+        old="    vd->dev_features = v->features & (DEVICE_TYPE_BITS | VHOST_RING_FEATURES);",
         new="    vd->dev_features = v->features;",
         tests=T,
     ),

@@ -139,6 +139,11 @@ void vq_split_rings(const struct vq *q, void *hva[3])
     hva[2] = q->split.used;
 }
 
+uint16_t vq_split_next_avail(const struct vq *q)
+{
+    return q->split.last_avail;
+}
+
 void vq_reset(struct vq *q)
 {
     memset(q, 0, sizeof(*q));

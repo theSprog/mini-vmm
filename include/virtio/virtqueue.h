@@ -177,6 +177,10 @@ int  vq_enable(struct vq *q, const struct vq_config *cfg,
  * used ring。给要把队列转交给别人处理的调用方用，它们在 vq_reset 之前有效 */
 void vq_split_rings(const struct vq *q, void *hva[3]);
 
+/* split 队列下一个要取的 avail 条目，和 avail.idx 一样是不取模的计数。停下一个
+ * 队列时用它告诉对方处理到了哪里 */
+uint16_t vq_split_next_avail(const struct vq *q);
+
 /* 回到未启用状态，清掉 broken。之前 pop 出来的 elem 全部作废 */
 void vq_reset(struct vq *q);
 

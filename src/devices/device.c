@@ -10,7 +10,7 @@
 #include "devices/edu.h"
 #include "devices/pci_test.h"
 #include "devices/pvpanic.h"
-#include "virtio/blk.h"
+#include "virtio/blk_device.h"
 #include "virtio/net.h"
 #include "virtio/rng.h"
 #include "virtio/serial.h"
