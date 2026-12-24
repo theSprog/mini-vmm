@@ -108,6 +108,11 @@ SRCS := \
 	src/virtio/net.c \
 	src/virtio/serial.c \
 	src/virtio/serial_monitor.c \
+	src/virtio/vsock.c \
+	src/virtio/vsock_device.c \
+	src/vsock/conn.c \
+	src/vsock/uds.c \
+	src/unix_listen.c \
 	src/vhost/vhost.c \
 	src/vhost/net.c \
 	src/vhost/vdpa.c \
@@ -338,6 +343,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/scsi_test \
              $(BUILD)/tests/virtio_scsi_test \
              $(BUILD)/tests/virtio_pmem_test \
+             $(BUILD)/tests/virtio_vsock_test \
+             $(BUILD)/tests/vsock_uds_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
@@ -547,6 +554,15 @@ $(BUILD)/tests/virtio_scsi_test: tests/unit/virtio_scsi_test.c src/virtio/scsi.c
 
 $(BUILD)/tests/virtio_pmem_test: tests/unit/virtio_pmem_test.c src/virtio/pmem.c src/virtio/msgq.c \
                                  src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/virtio_vsock_test: tests/unit/virtio_vsock_test.c src/virtio/vsock.c src/vsock/conn.c \
+                                  src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/vsock_uds_test: tests/unit/vsock_uds_test.c src/vsock/uds.c src/unix_listen.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

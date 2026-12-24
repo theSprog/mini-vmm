@@ -8,7 +8,7 @@
  *   c = drv_post(qi, "o56 i16")   放一条 chain，返回两个方向的 buffer
  *   drv_run(&dev->vd, qi)         kick，直到设备没有事可做
  *
- * 描述符用完不回收：一次 drv_start 之后，每个队列的环和描述符表各能放 DRV_QSZ 个。
+ * 环和描述符表是循环使用的：设备还没有还回来的描述符，每个队列不能超过它的 Queue Size。
  */
 #ifndef TEST_VIRTIO_DRIVER_H
 #define TEST_VIRTIO_DRIVER_H
@@ -35,7 +35,8 @@
 static uint8_t       g_ram[DRV_RAM_SIZE] __attribute__((aligned(4096)));
 static struct vmm_vm g_vm;
 static uint32_t      g_buf;                     /* 下一个 buffer 的 GPA */
-static unsigned      g_desc[VIRTIO_MAX_QUEUES]; /* 下一个空闲描述符 */
+static unsigned      g_desc[VIRTIO_MAX_QUEUES]; /* 下一个要用的描述符，不取模 */
+static unsigned      g_qsz[VIRTIO_MAX_QUEUES];  /* Queue Size，不超过 DRV_QSZ */
 static unsigned      g_notify[VIRTIO_MAX_QUEUES], g_notify_config;
 
 static int drv_map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
@@ -107,7 +108,6 @@ static void drv_attach(struct virtio_dev *vd)
     if (!once)
         io_lock_init(&g_vm);
     once = true;
-    g_nr_evl = 0;
     vd->transport = &g_drv_transport;
     vd->mem.map = drv_map;
     if (virtio_init(vd, &g_vm, NULL) != VMM_OK)
@@ -136,6 +136,9 @@ static void drv_start(struct virtio_dev *vd, uint32_t features)
     for (i = 0; i < vd->nr_queues && DRV_RING(i + 1, 0) <= DRV_BUF; i++) {
         for (p = 0; p < 3; p++)
             virtio_queue_set_addr(vd, i, (enum virtio_ring_part)p, false, DRV_RING(i, p));
+        g_qsz[i] = vd->queues[i].size;
+        if (g_qsz[i] > DRV_QSZ)
+            abort();
         virtio_queue_enable(vd, i);
     }
     virtio_set_status(vd, 0xF);
@@ -148,7 +151,7 @@ static uint16_t *drv_avail(unsigned qi) { return (uint16_t *)(g_ram + DRV_RING(q
 static uint16_t drv_used(unsigned qi) { return ((uint16_t *)(g_ram + DRV_RING(qi, 2)))[1]; }
 static uint32_t drv_used_len(unsigned qi, unsigned i)
 {
-    return ((uint32_t *)(g_ram + DRV_RING(qi, 2) + 4))[2 * i + 1];
+    return ((uint32_t *)(g_ram + DRV_RING(qi, 2) + 4))[2 * (i % g_qsz[qi]) + 1];
 }
 
 /* spec 是逐段的长度："o40 o4 i16 i100" 里 o 是设备可读，i 是设备可写。同一方向的段在
@@ -162,7 +165,7 @@ static struct chain drv_post(unsigned qi, const char *spec)
     struct chain c = { .out = g_ram + g_buf };
     uint16_t *a = drv_avail(qi);
 
-    a[2 + a[1] % DRV_QSZ] = (uint16_t)g_desc[qi];
+    a[2 + a[1] % g_qsz[qi]] = (uint16_t)(g_desc[qi] % g_qsz[qi]);
     while (*spec) {
         bool in = *spec == 'i';
 
@@ -172,8 +175,8 @@ static struct chain drv_post(unsigned qi, const char *spec)
         spec += strspn(spec, " ");
         d.addr = g_buf;
         d.flags = (uint16_t)((in ? 2 : 0) | (*spec ? 1 : 0));
-        d.next = (uint16_t)(g_desc[qi] + 1);
-        memcpy(g_ram + DRV_RING(qi, 0) + 16 * g_desc[qi]++, &d, 16);
+        d.next = (uint16_t)((g_desc[qi] + 1) % g_qsz[qi]);
+        memcpy(g_ram + DRV_RING(qi, 0) + 16 * (g_desc[qi]++ % g_qsz[qi]), &d, 16);
         g_buf += d.len;
         c.in_len += in ? d.len : 0;
         c.out_len += in ? 0 : d.len;

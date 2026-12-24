@@ -242,6 +242,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E56 | virtio-9p（`p9_server_test`、`virtio_9p_test` 和 `virtio-9p` suite，判据是 Plan 9 手册第 5 节、Linux 的 9P 客户端和 `net/9p/trans_virtio.c`、POSIX 文件语义）：9P2000.L 没有正式规范，所以消息格式以 Linux 的客户端为准，e2e 用的文件操作与 `virtio-fs` 是同一份，两种协议互为对照；fid 的规则（不能指到正在用的号码、走不完的 Twalk 不产生新 fid）Linux 驱动不会触犯，只能在单元测试里构造；随机请求之后目录外的哨兵文件不变，并且每种请求至少成功过一次；guest 映射着的文件看不到 host 的改动是协议的限制，不作要求，只要求 guest 写进映射的内容到达 host | **PASS** — `p9_server_test`、`virtio_9p_test`；`virtio-9p`。对照：mutant 全部变红（`tests/mutate.py virtio-9p`） | `make test unit virtio-9p`；`tests/mutate.py virtio-9p` |
 | E57 | virtio-scsi（`scsi_test`、`virtio_scsi_test` 和 `virtio-scsi` suite，判据是 SPC-4、SBC-3、SAM-5，以及 OASIS VirtIO 1.4 第 5.6 节）：命令的结果在没有 transport 的情况下逐字节核对，期望值手工按规范的表格写成字节，不引用实现的常量；virtio 一侧单独测 chain 的布局和地址，两层的错误（response 与 status）因此分得开；task management 的顺序要求 Linux 几乎不会触发（它的超时处理总是继续等），只能由单元测试构造：先把命令放进队列、不 kick，再发复位，要求命令都成功并且没有看到复位的 unit attention；e2e 的 oracle 是 Linux 自己的扫描结果与命令行一致，以及 host 核对镜像 | **PASS** — `scsi_test`、`virtio_scsi_test`；`virtio-scsi`。对照：mutant 全部变红（`tests/mutate.py virtio-scsi`） | `make test unit virtio-scsi`；`tests/mutate.py virtio-scsi` |
 | E58 | virtio-pmem（`virtio_pmem_test`、`mem_test`、`blockdev_test`、三个 vhost 的单测和 `virtio-pmem` suite，判据是 OASIS VirtIO 1.4 第 5.19 节、`include/memory.h` 的约定、Linux ext4 的 DAX 语义）：数据不经过设备，所以判据是 host 直接读镜像文件：guest 只执行 store、不做系统调用，host 就在文件里看到它；同样的操作在 virtio-blk 上看不到，证明这个判据分得开两种设备。flush 是否真的等到落盘，从功能上看不出来，因为没有断电；改为在 strace 下推迟或弄坏 host 的 `fdatasync`，看 guest 的 fsync 跟着变慢或报错。设备内存能不能被别的设备 DMA，由 O_DIRECT 读写 DAX 映射检验，进程内的设备和另一个进程里的后端走两条不同的地址翻译 | **PASS** — `virtio_pmem_test`，`mem_test`；`virtio-pmem`。对照：mutant 全部变红（`tests/mutate.py virtio-pmem`） | `make test unit virtio-pmem`；`tests/mutate.py virtio-pmem` |
+| E59 | virtio-vsock（`virtio_vsock_test`、`vsock_uds_test` 和 `virtio-vsock` suite，判据是 OASIS VirtIO 1.4 第 5.10 节、Linux `net/vmw_vsock/` 的行为、`include/vsock/uds.h` 的约定）：两个方向的内容都是周期不为 2 的幂的已知序列，丢、重、错位都能看出来。流控只看数据完整是不够的，所以单测核对发出的字节数正好等于额度、不多读 host 的 socket 一个字节，e2e 让一个连接停住再要求别的能用。计数回绕靠每个方向真的传过 4 GiB，直接调协议层，不经过队列。资源的判据是数量配平：每个单测用例结束时、e2e 每个阶段之后，连接数为 0，进程打开的 fd 数回到基线。unix socket 的测试用真的 epoll，因为边沿触发漏读一次就再也没有事件，替身模拟不出这个错误 |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
@@ -301,6 +302,8 @@ make test virtio-scsi              # E57
 tests/mutate.py virtio-scsi        # E57 对照（含 e2e mutant）
 make test virtio-pmem              # E58
 tests/mutate.py virtio-pmem        # E58 对照（含 e2e mutant）
+make test virtio-vsock             # E59
+tests/mutate.py virtio-vsock       # E59 对照（含 e2e mutant）
 make test virtio-mmio              # E47（vDPA 用例的模拟设备由 sudo tools/setup_vdpa.sh 创建）
 tests/mutate.py virtio-mmio        # E47 对照（含 e2e mutant，基线要求 vDPA 用例不 SKIP）
 make test virtqueue-packed         # E48

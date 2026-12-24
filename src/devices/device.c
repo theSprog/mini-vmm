@@ -18,6 +18,7 @@
 #include "virtio/pmem.h"
 #include "virtio/scsi_device.h"
 #include "virtio/serial.h"
+#include "virtio/vsock.h"
 
 static const struct vmm_device_type *const device_types[] = {
     &ahci_device_type,
@@ -42,6 +43,8 @@ static const struct vmm_device_type *const device_types[] = {
     &virtio_pmem_mmio_device_type,
     &virtio_serial_pci_device_type,
     &virtio_serial_mmio_device_type,
+    &virtio_vsock_pci_device_type,
+    &virtio_vsock_mmio_device_type,
     &virtconsole_device_type,
     &virtserialport_device_type,
 };

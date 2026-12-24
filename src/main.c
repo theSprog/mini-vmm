@@ -24,6 +24,7 @@
 #include "chardev/chardev.h"
 #include "devices/hotplug.h"
 #include "virtio/serial.h"
+#include "virtio/vsock.h"
 #include "smp.h"
 #include "io/event_loop.h"
 #include "exit_stats.h"
@@ -87,6 +88,8 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
         r = chardev_monitor_register(mon, loop);
     if (r == VMM_OK && m->pci.vm)
         r = virtio_serial_monitor_register(mon);
+    if (r == VMM_OK && m->pci.vm)
+        r = virtio_vsock_monitor_register(mon);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;
@@ -193,6 +196,7 @@ out:
     gdbstub_destroy(&vm);
     /* 启动失败时 machine_stop 没有机会运行，socket 文件和终端在这里收拾 */
     chardev_close_all();
+    virtio_vsock_close_all();
     evl_destroy(&loop);
     for (i = 0; i < cfg.nr_netdevs; i++)
         netdev_close(cfg.netdevs[i]);

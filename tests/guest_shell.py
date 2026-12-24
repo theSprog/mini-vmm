@@ -52,6 +52,8 @@ journalctl 不开分页器、不输出颜色，分页器会停在那里等按键
 约束：
 - 提示符的格式来自 tools/build_initramfs.sh 写的 /etc/profile 里的 PS1
   （'[guest \\w]# '），两边要一起改。
+- 后台任务（cmd &）在 shell 空等输入时结束，BusyBox 会多打一个提示符，后面的步骤就都提
+  前了一步。会自己结束的后台命令写成 "( cmd & )"，它不是登录 shell 的任务。
 - 单条命令不能超过 LINE_MAX_BYTES：guest 的 shell 对超长的行静默截断，
   截掉的若是右括号或引号，shell 停在续行提示符上，用例以超时失败，看不出
   原因。超长命令在这里直接拒绝。
