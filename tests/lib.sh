@@ -203,6 +203,13 @@ end_case() {
         save_failure
         N_FAIL=$((N_FAIL + 1))
         FAILED_CASES="$FAILED_CASES\n  - $CUR_NAME"
+        # 调用方只想知道这个 suite 会不会失败时设 STOP_ON_FAIL=1。
+        # 在用例之间退出，EXIT trap 照常清理，这时也没有 guest
+        # 在跑；从外面杀掉 suite 则两样都保证不了
+        if [ "${STOP_ON_FAIL:-0}" = 1 ]; then
+            summary
+            exit 1
+        fi
     fi
 }
 

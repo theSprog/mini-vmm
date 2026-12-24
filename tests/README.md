@@ -208,7 +208,7 @@ mutant 有两类，优先用第一类：
 
 - **接口层**：`unit/*_mutants.c` 里每个 mutant 是一份故意写错的完整对外函数，测试用 `--mutant N` 换上它。它只依赖函数签名，`src/` 内部怎么重构都不影响。
 - **源码层**：`mutants/<里程碑>.py` 里每个 mutant 是一段源码文字的替换，`mutate.py` 把构建要用的文件复制到临时目录、打上替换、用 Makefile 的规则重新构建列出的单元测试再跑。错误点在 static 函数或一条条件表达式里（例如 AHCI 什么时候发 MSI），换不掉整个对外函数时只能这样做。替换按文字定位而不按行号；源码改动让那段文字不再恰好出现一次时报 `STALE`，suite 失败，这时照新源码改写那一项，而不是删掉它。重构或改写被 mutant 引用的源码之后先跑 `tests/mutate.py --stale`：它只比对文字、不构建，不到一秒就列出所有过期的条目，不必等整个 negctl 跑完才发现。
-- **源码层的 e2e mutant**：条目写 `suite=` 而不是 `tests=`，`mutate.py` 在副本里构建 `build/vmm` 再跑那个 e2e suite，要求至少一个用例 FAIL。用于只有让 guest 真跑起来才看得到的错误（例如整机复位漏恢复 AP 的状态）。每个要跑一整个 suite，negctl 里只检查它们的文字有没有过期，要跑时点名：`tests/mutate.py system-reset`。e2e suite 一次只跑一个：几个 `--smp 4` 的 guest 抢 CPU 时，用例的超时会被当成 FAIL，mutant 看起来被抓住了，结论却不可信。基线要求 suite 全部 PASS 且没有 SKIP，否则被 SKIP 的用例根本没跑，mutant 逃掉也看不出来。
+- **源码层的 e2e mutant**：条目写 `suite=` 而不是 `tests=`，`mutate.py` 在副本里构建 `build/vmm` 再跑那个 e2e suite，出现第一个 FAIL 用例就停下并判为被抓住。用于只有让 guest 真跑起来才看得到的错误（例如整机复位漏恢复 AP 的状态）。每个最多要跑一整个 suite，negctl 里只检查它们的文字有没有过期，要跑时点名：`tests/mutate.py system-reset`。e2e suite 一次只跑一个：几个 `--smp 4` 的 guest 抢 CPU 时，用例的超时会被当成 FAIL，mutant 看起来被抓住了，结论却不可信。基线要求 suite 全部 PASS 且没有 SKIP，否则被 SKIP 的用例根本没跑，mutant 逃掉也看不出来。
 
 ```sh
 build/tests/mem_test --list-mutants      # 接口层：列出 mutant 及它违反的契约

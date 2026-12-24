@@ -7,7 +7,7 @@ build inputs into a scratch tree and applies the replacement. A unit mutant
 builds the listed unit tests with the Makefile's own rules and runs them; it
 is CAUGHT when at least one exits non-zero with an assertion FAIL line. An
 e2e mutant builds build/vmm and runs one tests/e2e/<suite>.sh; it is CAUGHT
-when the suite reports at least one FAIL case.
+as soon as one case of the suite reports FAIL.
 """
 
 # 为什么要有它：tests/unit/*_mutants.c 的接口层 mutant 只能整份替换对外
@@ -16,11 +16,15 @@ when the suite reports at least one FAIL case.
 # STALE，suite 失败，不会悄悄变成“没跑”。
 #
 # e2e mutant 用来留住只有整机运行才看得到的错误（例如整机复位漏恢复 AP
-# 的状态），它们每个要跑一整个 suite、启动多次 guest，所以只在点名运行
+# 的状态），它们每个最多要跑一整个 suite、启动多次 guest，所以只在点名运行
 # （写出 set 或 mutant 名）或带 --e2e 时才跑；不带时仍检查 old 文字是否
 # STALE，让 negctl 在源码改动后照样发现清单过期。e2e 的 suite 按顺序一个
 # 一个跑，不并行：suite 里的 guest 有超时，几个 --smp 4 的 guest 抢 CPU 时
 # 超时会被当成 FAIL，mutant 就成了“被抓住”，结论不可信。
+#
+# e2e mutant 在第一个 FAIL 用例之后就停（tests/lib.sh 的 STOP_ON_FAIL）：这时
+# 已经判定为 CAUGHT，后面的用例改变不了结论，而坏掉的 guest 往往让它们一个个
+# 等到超时。
 #
 # 判据和 tests/offline/negctl.sh 一致：退出非零且输出里有断言的 FAIL 行。
 # 只看退出码不够，编译错、桩函数缺失、sanitizer 崩溃都会非零，但那不说明
@@ -101,9 +105,9 @@ NOTE
   E2e suites run one at a time and need /dev/kvm, the guest kernel (VMLINUX
   and BZIMAGE, defaulting to the ones in guest-kernel/; ARCH_IMAGE defaults
   to arch-image/) and whatever else
-  the suite needs, such as gdb for gdbstub. One mutant takes as long as one
-  `make test <suite>` run, longer when the mutant makes a guest hang until
-  the suite's timeout.
+  the suite needs, such as gdb for gdbstub. A caught mutant stops at the first
+  FAIL case; to see every case it breaks, run with --keep and start the suite
+  in the scratch tree by hand. An escaped mutant takes a whole suite run.
   Scratch trees live under $TMPDIR, or build/tmp when TMPDIR is unset, and
   are removed unless --keep is given.
   The working tree is copied as is, so uncommitted changes are included.
@@ -259,12 +263,13 @@ def build_vmm(tree: Path) -> tuple[int, str]:
     return b.returncode, b.stdout + b.stderr
 
 
-def run_suite(tree: Path, suite: str) -> tuple[int, str]:
+def run_suite(tree: Path, suite: str, stop_on_fail: bool) -> tuple[int, str]:
     # guest 串口上可能出现任意字节（例如复位瞬间截断的转义序列），按
     # UTF-8 严格解码会让整个 mutate.py 抛异常退出
     r = subprocess.run(["bash", str(tree / "tests" / "e2e" / f"{suite}.sh")],
                        cwd=tree, capture_output=True, text=True,
-                       errors="replace", env=e2e_env())
+                       errors="replace",
+                       env=e2e_env() | {"STOP_ON_FAIL": str(int(stop_on_fail))})
     return r.returncode, ANSI.sub("", r.stdout + r.stderr)
 
 
@@ -297,7 +302,7 @@ def run_e2e_mutant(m: Mutant, scratch: Path,
     if rc:
         return Result("BUILD-FAIL", f"build/vmm: {first_lines(out, 3)}")
     with suite_lock:
-        rc, out = run_suite(tree, m.suite)
+        rc, out = run_suite(tree, m.suite, stop_on_fail=True)
     summ = SUMMARY_LINE.findall(out)
     if not summ:
         if rc == 0:
@@ -307,8 +312,8 @@ def run_e2e_mutant(m: Mutant, scratch: Path,
     _, n_fail, _ = (int(x) for x in summ[-1])
     if rc and n_fail:
         cases = FAILED_CASE.findall(out[out.rfind("  PASS "):])
-        return Result("CAUGHT", f"{m.suite}: {n_fail} failed"
-                      + (f" (first: {cases[0]})" if cases else ""))
+        return Result("CAUGHT", f"{m.suite}: "
+                      + (cases[0] if cases else "a case failed"))
     if rc:
         return Result("BAD-RED", f"{m.suite}: exit {rc} with FAIL 0")
     return Result("ESCAPED", f"every case of {m.suite} passed")
@@ -355,7 +360,7 @@ def baseline(tests: list[str], suites: list[str], scratch: Path) -> None:
         if rc:
             die(f"baseline build/vmm failed:\n{first_lines(out, 10)}")
         for s in sorted(set(suites)):
-            rc, out = run_suite(tree, s)
+            rc, out = run_suite(tree, s, stop_on_fail=False)
             summ = SUMMARY_LINE.findall(out)
             if rc or not summ or summ[-1][1:] != ("0", "0"):
                 got = "PASS %s  FAIL %s  SKIP %s" % summ[-1] if summ else "no summary"
