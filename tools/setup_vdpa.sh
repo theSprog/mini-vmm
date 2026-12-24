@@ -16,12 +16,16 @@ readonly BLK_DEV=vdpa-blk0
 # vdpasim_net 不指定时 MAC 全 0，guest 的网卡因此起不来
 readonly NET_MAC=52:54:00:12:34:57
 readonly BUS=/sys/bus/vdpa
-readonly RULE=/etc/udev/rules.d/60-minivmm-vdpa.rules
 readonly GROUP=kvm
+readonly UNIT=minivmm-vdpa.service
+readonly UNIT_FILE=/etc/systemd/system/$UNIT
+# 服务以 root 运行，所以执行一份 root 所有的副本：直接执行仓库里的脚本，等于让
+# 能写仓库的任何进程在下次开机时拿到 root
+readonly BOOT_SCRIPT=/usr/local/sbin/minivmm-setup-vdpa
 
 usage() {
     cat <<EOF
-Usage: sudo $0 [--remove]
+Usage: sudo $0 [--remove | --install | --uninstall]
 
 Create the vDPA simulator devices used by the vhost-vdpa tests and make
 them usable without root:
@@ -29,18 +33,24 @@ them usable without root:
   $BLK_DEV  vdpasim_blk, bound to vhost_vdpa
 
 Options:
-  --remove    delete both devices (the udev rule and group membership stay)
+  --remove    delete both devices (group membership stays)
+  --install   create the devices now and at every boot, through the systemd
+              service $UNIT
+  --uninstall stop creating them at boot; existing devices stay
   -h, --help  show this help
 
 EXAMPLE
-  $ sudo tools/setup_vdpa.sh            # after each boot
+  $ sudo tools/setup_vdpa.sh            # until the next reboot
+  $ sudo tools/setup_vdpa.sh --install  # now and at every boot
   $ ls -l /dev/vhost-vdpa-*             # group $GROUP, mode 0660
   $ sudo tools/setup_vdpa.sh --remove
 
 NOTE
-  * Installs $RULE (group $GROUP, mode 0660 for /dev/vhost-vdpa-*) and adds
-    the invoking user (\$SUDO_USER) to group $GROUP. The group takes effect
-    at the next login; until then an ACL on the device nodes grants access.
+  * Gives the device nodes to group $GROUP, mode 0660, and adds the invoking
+    user (\$SUDO_USER) to that group. The group takes effect at the next
+    login; until then an ACL on the nodes grants access.
+  * --install copies this script to $BOOT_SCRIPT, owned by root,
+    and the service runs the copy. Run --install again after changing it.
   * Devices vanish on reboot. Running again keeps existing devices, except
     that vdpa-net0 is recreated when its MAC differs (the MAC can only be
     set when the device is added).
@@ -83,9 +93,13 @@ create() {
         echo "$name" >"$BUS/drivers_probe"
         echo 1 >"$BUS/drivers_autoprobe"
     fi
-    udevadm settle
     node=$(dev_node "$name")
     [[ -n $node ]] || die "$name exists but is not bound to vhost_vdpa (unbind it, or --remove and retry)"
+    # 不用 udev 规则：vhost_vdpa 的设备既没有 class 也没有 bus，内核不为它发
+    # uevent（drivers/base/core.c 的 dev_uevent_filter），规则不会被执行。节点由
+    # devtmpfs 在绑定时同步建好
+    chgrp "$GROUP" "$node"
+    chmod 0660 "$node"
     [[ -n ${SUDO_USER:-} ]] && setfacl -m "u:$SUDO_USER:rw" "$node"
     echo "$name -> $node"
 }
@@ -100,16 +114,55 @@ remove() {
     done
 }
 
+install_boot() {
+    [[ -d /run/systemd/system ]] || die "--install needs systemd as the init system"
+    install -D -o root -g root -m 0755 "$0" "$BOOT_SCRIPT"
+    cat >"$UNIT_FILE" <<EOF
+[Unit]
+Description=Create the vDPA simulator devices for the mini-vmm tests
+After=systemd-modules-load.service
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=$BOOT_SCRIPT
+
+[Install]
+WantedBy=multi-user.target
+EOF
+    systemctl daemon-reload
+    systemctl enable "$UNIT"
+    # 用服务自己跑一遍，开机时会遇到的问题现在就能看到
+    systemctl restart "$UNIT" || die "$UNIT failed: journalctl -u $UNIT"
+    echo "installed $UNIT_FILE and $BOOT_SCRIPT"
+}
+
+uninstall_boot() {
+    if [[ -e $UNIT_FILE ]]; then
+        systemctl disable "$UNIT"
+        rm -f "$UNIT_FILE"
+        systemctl daemon-reload
+    fi
+    rm -f "$BOOT_SCRIPT"
+    echo "removed $UNIT_FILE and $BOOT_SCRIPT"
+}
+
 main() {
     local mode=create
     case "${1:-}" in
         -h|--help) usage; exit "$EXIT_OK" ;;
         --remove) mode=remove ;;
+        --install) mode=install ;;
+        --uninstall) mode=uninstall ;;
         "") ;;
         *) echo "unknown argument: $1 (see --help)" >&2; exit "$EXIT_USAGE" ;;
     esac
     [[ $# -le 1 ]] || { echo "too many arguments (see --help)" >&2; exit "$EXIT_USAGE"; }
     [[ $EUID -eq 0 ]] || die "needs root: sudo $0 ${1:-}"
+    if [[ $mode == uninstall ]]; then
+        uninstall_boot
+        exit "$EXIT_OK"
+    fi
     command -v vdpa >/dev/null || die "the iproute2 'vdpa' tool is missing"
     [[ -d $BUS ]] || die "no vDPA bus: the kernel lacks CONFIG_VDPA"
 
@@ -118,8 +171,6 @@ main() {
         exit "$EXIT_OK"
     fi
 
-    echo "KERNEL==\"vhost-vdpa-*\", GROUP=\"$GROUP\", MODE=\"0660\"" >"$RULE"
-    udevadm control --reload
     if [[ -n ${SUDO_USER:-} ]] && ! grep -qwx "$GROUP" <<<"$(id -nG "$SUDO_USER" | tr ' ' '\n')"; then
         usermod -aG "$GROUP" "$SUDO_USER"
         echo "added $SUDO_USER to group $GROUP (effective at the next login)"
@@ -131,6 +182,9 @@ main() {
     fi
     create "$NET_DEV" vdpasim_net mac "$NET_MAC"
     create "$BLK_DEV" vdpasim_blk
+    if [[ $mode == install ]]; then
+        install_boot
+    fi
 }
 
 main "$@"

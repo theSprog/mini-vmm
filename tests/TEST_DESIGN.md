@@ -279,7 +279,7 @@ make test ioeventfd-irqfd          # E44
 tests/mutate.py ioeventfd-irqfd    # E44 对照（含 e2e mutant）
 make test mem-backend              # E45（hugetlb 的 Linux 用例要求大页池有 128 个空闲 2MiB 页）
 tests/mutate.py mem-backend        # E45 对照（含 e2e mutant）
-make test vhost-vdpa               # E46（vDPA 模拟设备由 sudo tools/setup_vdpa.sh 创建，重启后要重建）
+make test vhost-vdpa               # E46（vDPA 模拟设备由 sudo tools/setup_vdpa.sh 创建，加 --install 则每次开机自动创建）
 tests/mutate.py vhost-vdpa         # E46 对照（含 e2e mutant）
 make test vhost-net                # E52
 tests/mutate.py vhost-net          # E52 对照
