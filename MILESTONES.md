@@ -28,12 +28,12 @@
 | 5 | pci-msi ✓ |
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
-| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · fw-cfg-seabios · iommufd-selftest |
-| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · vtd-emu · amd-vi-emu · ovmf-uefi |
-| 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · viommu · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
+| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
+| 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-9p · virtio-scsi · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
+| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | iommufd-nesting |
 | 16 | vf-migration |
@@ -819,6 +819,93 @@ epoll 是就绪模型：内核告诉线程哪个 fd 可以读写，读写本身�
 - [ ] 设备的一个 BAR 映射 host 共享内存，另一个 BAR 提供 doorbell，中断经 MSI-X 和 irqfd 送达
 - [ ] guest 驱动模块和 host 进程经共享内存零拷贝交换数据
 - [ ] 两个 minivmm 实例经同一块共享内存和 doorbell 互相通信
+
+---
+
+## 用户态网络协议栈
+
+TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处理，还要 root 预先建好网卡和 NAT 规则。用户态网络换一种办法：guest 的网卡后面是 VMM 自己写的一套协议栈，它扮演网关、DHCP 服务器和远端主机，把 guest 发起的连接变成 VMM 进程的普通 socket，因此不需要任何特权。QEMU 的 `-netdev user` 就是这样，用的库是 libslirp。
+
+这一组从以太网帧开始把协议栈重写一遍，目的是学会每一层解决什么问题，所以取舍和别的后端不同：
+
+- **可读性、可理解性、可维护性优先于性能。** 每个协议一个模块，状态机的写法和 RFC 的状态图、小节对得上；两种写法都正确时选容易讲清楚的那种。
+- **TCP 在 VMM 里完整终结。** guest 到协议栈是一条 TCP 连接，协议栈到外面的主机是 host socket 的另一条连接，中间转交字节流。重传、窗口、拥塞控制因此都要自己实现。passt 走的是另一条路：把 host 内核的 TCP 状态映射给 guest，省掉重传和缓冲，效率更高，但是最值得学的部分就看不到了。
+- **协议栈不认识网卡和 virtio。** 它的下边界是“收到一帧、发出一帧”，上边界是 socket 和定时器，两边都能在单元测试里换成替身。时间由外面传入，重传和超时因此能在测试里精确重现，不用真的等待。
+- **对照组是现成实现：** guest 内核的 TCP/IP 是每条连接的另一端；libslirp、passt 和 TAP 用来对比行为和性能。只作参考，不复制代码。
+
+### usernet-link — 网线另一端的虚拟网关
+
+依赖: emu-net, event-loop · 参考: RFC 826（ARP）、RFC 791（IPv4）、RFC 792（ICMP）、RFC 1071（校验和）、RFC 1122（主机要求）；行为参考 QEMU `docs/system/devices/net.rst` 与 libslirp
+
+- [ ] `--netdev user,id=...` 和 `tap` 用同一个前端接口，e1000 与 virtio-net 都能挂，不需要 root 也不需要预先建网卡
+- [ ] guest 手工配好地址后能 ping 通虚拟网关：ARP 应答、IPv4 首部与 ICMP echo 都由协议栈产生，guest 的错误计数为 0
+- [ ] 长度、首部长度、校验和、目的地址不对的帧在各自那一层丢弃并计数，任意输入的 fuzz 不越界
+- [ ] 任何一种 netdev 都能把收发的帧存成 pcap 文件，Wireshark 或 tcpdump 能打开，后面各里程碑的排错和笔记都用它
+
+### usernet-dhcp — 自动得到地址
+
+依赖: usernet-link · 参考: RFC 768（UDP）、RFC 2131、RFC 2132（DHCP）、RFC 1122
+
+- [ ] UDP 的收发、伪首部校验和，端口没有人监听时回 ICMP port unreachable
+- [ ] DHCP 服务端完成 DISCOVER/OFFER/REQUEST/ACK，给出地址、网关、DNS 和租期；续租、请求别人的地址（NAK）、释放都按规范处理
+- [ ] 两个独立的客户端（BusyBox `udhcpc` 和发行版自带的）都能零配置得到地址
+
+### usernet-udp — UDP、ICMP 转发与 DNS
+
+依赖: usernet-dhcp · 参考: RFC 4787（UDP NAT 行为）、RFC 5508（ICMP NAT 行为）、RFC 815（重组）、RFC 1035（DNS）、RFC 1191（路径 MTU）；`udp(7)`、`icmp(7)`
+
+- [ ] guest 的每条 UDP 流对应一个 host socket，回包送回原来的地址和端口；空闲的流按时限回收，流的数量有上限
+- [ ] 虚拟 DNS 地址把查询转给 host 当前使用的解析器，guest 能解析域名
+- [ ] guest 能 ping 外面的主机（非特权 ICMP socket）；host 报告的不可达、超过 MTU 等错误变成对应的 ICMP 消息送给 guest，`traceroute` 能看到结果
+- [ ] IPv4 分片能重组和产生；重组有时限和内存上限，重叠、缺片、超长的分片都不能越界或耗尽内存
+
+### usernet-tcp — TCP 连接的一生
+
+依赖: usernet-udp · 参考: RFC 9293（TCP）、RFC 1122、RFC 5382（TCP NAT 行为）
+
+不丢包的链路上，TCP 剩下的是状态机、序号和流量控制。先把这些单独做对，再加重传。
+
+- [ ] 三次握手、数据、四次挥手、同时关闭、半关闭和 RST 按 RFC 9293 的状态图转移，每个转移都有单元测试
+- [ ] 外面的主机拒绝连接或不可达时，guest 的 `connect` 得到和直接连接相同的错误；连接成功之前不替外面的主机答应
+- [ ] 序号、确认号跨越 2^32 时正确；MSS 与窗口扩大选项协商正确
+- [ ] 两个方向的流量控制都是端到端的：一端停止读取，压力经过窗口传到另一端，协议栈里的缓冲有固定上限
+- [ ] guest 能用 `curl`、`git`、包管理器访问外网，几十条连接并发传输的内容校验和一致，连接关闭后 socket、内存和定时器全部归还
+
+### usernet-tcp-recovery — 丢包、乱序与拥塞
+
+依赖: usernet-tcp · 参考: RFC 6298（重传定时器）、RFC 5681（拥塞控制）、RFC 2018 与 RFC 6675（SACK）、RFC 7323（时间戳）、RFC 9438（CUBIC）；Linux `net/ipv4/tcp_input.c`
+
+VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才能看到这些机制工作。
+
+- [ ] 链路可以按给定的随机种子丢包、乱序、重复、延迟、损坏和限速，同一个种子得到同一个结果
+- [ ] 超时重传按 RFC 6298 估计 RTT 并退避，快速重传、SACK 恢复、乱序重组、零窗口探测都有各自的测试；在上面的坏链路上传输的内容始终正确
+- [ ] 拥塞控制算法是可替换的模块，至少有 Reno 和 CUBIC；cwnd、ssthresh、RTT 随时间的变化能导出并画成图，和 guest 内核 `ss -ti` 看到的另一端对照
+- [ ] 同一条坏链路上和 Linux 自己的 TCP 对比吞吐，差距的来源写进笔记
+
+### usernet-hostfwd — 从外面连进 guest
+
+依赖: usernet-tcp · 参考: RFC 9293（主动打开）、RFC 4787、RFC 5382
+
+- [ ] `hostfwd=tcp:127.0.0.1:2222-:22` 把 host 的端口转给 guest，host 能 `ssh` 进 guest；UDP 也能转发
+- [ ] guest 没有监听时，外面的连接被关闭而不是一直挂着；guest 重启之后转发继续可用
+- [ ] monitor 命令能在运行中增删转发，并列出当前的流、状态、窗口和计数
+- [ ] 默认只监听回环地址，guest 能否访问 host 的回环服务由选项决定，理由写进文档
+
+### usernet-ipv6 — 同一套协议栈的第二种网络层
+
+依赖: usernet-tcp · 参考: RFC 8200（IPv6）、RFC 4443（ICMPv6）、RFC 4861（邻居发现）、RFC 4862（无状态地址配置）、RFC 8201（路径 MTU）
+
+- [ ] TCP 和 UDP 的代码不因为 IPv6 复制一份，网络层和传输层之间的接口经得起第二种实现
+- [ ] 邻居发现代替 ARP，路由通告让 guest 不经 DHCP 得到地址和默认路由，重复地址检测通过
+- [ ] guest 经 IPv6 完成 ping、UDP、DNS 和 TCP；host 没有 IPv6 时 guest 很快得到明确的错误并退回 IPv4
+
+### usernet-offload — 校验和、分段卸载与性能对照
+
+依赖: usernet-tcp-recovery, virtio-net · 参考: OASIS VirtIO Spec（Network Device）、`linux/virtio_net.h`、RFC 9293；对照 libslirp、passt、TAP
+
+- [ ] virtio-net 前端上支持 checksum offload、TSO 和接收方向的大段，e1000 前端不受影响
+- [ ] 同一负载下对比关闭与打开 offload、本实现、libslirp、passt 和 TAP 的吞吐、每字节 CPU 开销和 exit 次数，差距由哪一层造成写进笔记
+- [ ] 优化不能让协议代码变得难读：做不到两全的优化只在笔记里说明，不合入
 
 ---
 

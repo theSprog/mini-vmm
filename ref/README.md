@@ -16,5 +16,24 @@
 | `82371AB_PIIX4_290562.pdf` | Intel 82371AB PCI-ISA IDE Xcelerator (PIIX4) 数据手册（order 290562-001），254 页 | split-irqchip：ELCR1/ELCR2（4.2.2.9 起，端口 0x4D0/0x4D1），NMISC（4.2.4.1，端口 0x61 的扬声器门控与 OUT2 回读）。这两组寄存器由南桥定义，不在 8259A、8254 的手册里 | Intel 原链接 `https://www.intel.com/Assets/PDF/datasheet/290562.pdf` 对脚本下载返回 403，取自 Internet Archive 的 Intel 原文件 `https://web.archive.org/web/2016id_/http://www.intel.com/Assets/PDF/datasheet/290562.pdf` | `93e3900796fee17c1294fceaf7215a2be4f707a79a6c7a6ae3d3cacf29665362` |
 | `virtio-v1.4-cs01.pdf` | OASIS Virtual I/O Device (VIRTIO) Version 1.4，Committee Specification 01 | 所有 virtio、vhost 里程碑 | `https://docs.oasis-open.org/virtio/virtio/v1.4/cs01/virtio-v1.4-cs01.pdf` | `497b7b989b5161444e87866c264a46be90911b8f4738eadf4dd4f52eb37c8727` |
 | `ACPI_Spec_6_5_Aug29.pdf` | Advanced Configuration and Power Interface (ACPI) Specification Release 6.5（UEFI Forum），1126 页 | acpi-events：PM1 事件与控制寄存器（4.8.1、4.8.3）、固定电源按钮（4.8.2.2.1）、睡眠控制寄存器（4.8.3.7）、FADT 的 SCI_INT 与 PWR_BUTTON 标志（5.2.9）、MADT 中断源覆盖（5.2.12.5）；后续 cpu-hotplug、mem-hotplug 的 GPE 与设备通知也查这份 | `https://uefi.org/sites/default/files/resources/ACPI_Spec_6_5_Aug29.pdf`，站点用 Cloudflare 人机验证挡住脚本下载，需要在浏览器里下载 | `9cbe9f1767a29eb42289fd915286c80a9d3793bccb938bd50dfbc590645f3fcc` |
+| `SCSI_Commands_Reference_100293068J.pdf` | Seagate SCSI Commands Reference Manual（100293068 Rev. J），518 页：命令的 CDB 与返回数据、mode page、VPD page、sense data | virtio-scsi、usb-xhci。SCSI 的正式标准（SPC、SBC）由 T10 出版，草案下载需要会员；这本手册逐命令给出同样的字段 | `https://www.seagate.com/files/staticfiles/support/docs/manual/Interface%20manuals/100293068j.pdf` | `38034051d46f3116bd5385110959f5d8751533ff175ffe0ec7e44a8f78acd019` |
+| `9p/9P2000.html` | Plan 9 File Protocol, 9P2000，由 Plan 9 手册第 5 节整理成的规范 | virtio-9p：fid、walk、version 等基本消息的语义 | `https://ericvh.github.io/9p-rfc/rfc9p2000.html` | `e2ed084ddf1304e6d9db50d85fd8684182cf3b9392d6eb7110d8342f706ca75e` |
+| `9p/9P2000.L-diod.md` | diod 服务端附带的 9P2000.L 消息说明。9P2000.L 没有正式规范，和 Linux 的 `net/9p/client.c` 不一致时以后者为准，因为它就是 guest 里的客户端 | virtio-9p：`.L` 各消息的字段 | `https://raw.githubusercontent.com/chaos/diod/master/protocol.md` | `822399d3395a0782ca57ce2891ac77c3f173194bbbea1312758cd67074fca3be` |
+
+## rfc/
+
+用户态网络协议栈（`usernet-*`）用到的 RFC，取自 `https://www.rfc-editor.org/rfc/rfcN.txt`。RFC 发布之后内容不再改变，编号就是版本，所以不列校验和。入库是为了离线查阅，也让代码注释里引用的章节号总能对上。
+
+| 主题 | RFC |
+|---|---|
+| 以太网与 ARP | 826 |
+| IPv4、ICMP、校验和、重组 | 791、792、1071、815、1191（路径 MTU） |
+| 主机要求（IP、ICMP、UDP、TCP 在一台主机上必须怎样做） | 1122 |
+| UDP、DHCP、DNS | 768、2131、2132、1035 |
+| TCP 主规范与 MSS | 9293 |
+| TCP 重传、拥塞控制 | 6298、5681、9438（CUBIC）、2018 与 6675（SACK） |
+| TCP 窗口扩大、时间戳 | 7323 |
+| NAT 的行为要求（映射、过滤、超时） | 4787（UDP）、5382（TCP）、5508（ICMP） |
+| IPv6 | 8200、4443（ICMPv6）、4861（邻居发现）、4862（无状态地址配置）、8201（路径 MTU） |
 
 换版本时更新 sha256，并检查代码注释里引用的章节号是否还对得上。
