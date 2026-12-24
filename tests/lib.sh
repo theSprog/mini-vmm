@@ -94,7 +94,11 @@ need_build() {
 #   expect_any "候选 1" "候选 2"
 #   end_case
 
+# run_case 的命令最多跑多久（秒）。suite 可以改小，只跑立刻结束的命令时不必等这么久
+CASE_TIMEOUT=400
+
 run_case() {
+    local t0=$SECONDS
     CUR_NAME="$1"; shift
     CUR_BAD=0
     printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
@@ -104,8 +108,14 @@ run_case() {
     # stdin 接 /dev/null：被测程序不该碰终端。Linux 模式下 VMM 会把
     # 终端切 raw 模式并读输入，而 timeout 会把它放进后台进程组，
     # 碰终端就会被 SIGTTOU/SIGTTIN 停住，整个测试挂死。
-    CUR_OUT="$("$@" 2>&1 </dev/null)"
+    # 时限兜的是命令不结束：预期启动失败的命令行如果被接受，guest 会一直运行
+    CUR_OUT="$(timeout -k 5 "$CASE_TIMEOUT" "$@" 2>&1 </dev/null)"
     CUR_RC=$?
+    # 不能只看退出码 124：命令自己也可能是一个 timeout
+    if [ $((SECONDS - t0)) -ge "$CASE_TIMEOUT" ]; then
+        printf '   %sFAIL%s still running after %s s\n' "$C_RED" "$C_RST" "$CASE_TIMEOUT"
+        CUR_BAD=1
+    fi
 }
 
 expect_rc() {

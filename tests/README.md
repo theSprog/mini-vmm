@@ -193,6 +193,8 @@ CHECK_PTR(got, want, "说明");
 return T_SUMMARY();               // 打印 "N checks in C cases, M failed"
 ```
 
+被测代码会等一件事（回复、完成、退出）时，`main` 开头再写 `T_HANG_GUARD(秒数)`：它写错了就可能永远等下去，到时间后测试在当前用例上记失败并退出。不要直接用 `alarm()`，它只会让信号杀掉进程，看不出停在哪，变异测试也不认这种没有 `FAIL` 行的失败。
+
 单元测试一律用 ASan + UBSan 编译，而且带 `-fno-sanitize-recover=all`。
 最后这个开关是关键：默认 UBSan 只打一行警告然后继续跑，退出码仍是 0，等于没测。
 

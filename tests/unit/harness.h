@@ -9,6 +9,7 @@
  *   CHECK(cond, fmt, ...)     条件为假时记一次失败并打印上下文
  *   CHECK_U64(got, want, ...) 数值比较，失败时同时打十进制和十六进制
  *   CHECK_PTR(got, want, ...) 指针比较
+ *   T_HANG_GUARD(sec)         整个测试超过 sec 秒就在当前用例上记失败并退出
  *   T_SUMMARY()               打印摘要，返回退出码（0 = 全过）
  *
  * 退出码：0 全过，1 有失败。摘要行格式固定为
@@ -20,7 +21,9 @@
 
 #include <stdio.h>
 #include <stdint.h>
+#include <signal.h>
 #include <string.h>
+#include <unistd.h>
 
 static const char *t_prog  = "test";
 static const char *t_case_name = "(no case)";
@@ -56,6 +59,26 @@ static inline int t_finish(void)
 #define T_MAIN_BEGIN()  do { setvbuf(stdout, NULL, _IOLBF, 0);          \
                              t_init(argv[0]); (void)argc; } while (0)
 #define T_CASE(name)    t_case(name)
+
+/* 被测代码等一个永远不来的事件时，只有时间能结束测试。让 SIGALRM 直接杀掉进程
+ * 就看不出停在哪个用例，也没有 FAIL 行，和测试自己崩溃分不开。
+ * 信号处理函数里不能用 printf，它可能正好打断一次 printf */
+static inline void t_put(const char *s)
+{
+    if (write(STDOUT_FILENO, s, strlen(s)) < 0)
+        _exit(2);
+}
+
+static inline void t_hung(int sig)
+{
+    (void)sig;
+    t_put("  FAIL ");
+    t_put(t_case_name);
+    t_put("\n       still running when the hang guard expired\n");
+    _exit(1);
+}
+
+#define T_HANG_GUARD(sec)  do { signal(SIGALRM, t_hung); alarm(sec); } while (0)
 #define T_SUMMARY()     t_finish()
 
 #define T_FAILED_(...)                                                  \

@@ -41,6 +41,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
@@ -85,7 +86,8 @@ EXAMPLE
                                            keep the scratch tree to inspect the patch
 
 NOTE
-  Output is one tab-separated line per mutant, in set order:
+  Progress goes to stderr, one line per finished mutant. Stdout gets one
+  tab-separated line per mutant at the end, in set order:
     <STATUS>\\t<set>/<name>\\t<breaks>\\t<detail>
   STATUS is CAUGHT, ESCAPED (all listed tests passed), STALE (the old text
   is not found exactly once in the source), BUILD-FAIL (the mutant does not
@@ -429,6 +431,13 @@ def main() -> Exit:
             futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock)
                        if m.e2e else pool.submit(run_mutant, m, scratch)
                        for m in to_run}
+            # 进度按完成次序写到 stderr。只在最后输出的话，卡住的一轮和正常
+            # 运行的一轮从外面看没有区别
+            names = {f: i for i, f in futures.items()}
+            for n, f in enumerate(concurrent.futures.as_completed(names), 1):
+                print(f"[{time.strftime('%H:%M:%S')}] {n}/{len(names)} {names[f]}: "
+                      f"{'ERROR' if f.exception() else f.result().status}",
+                      file=sys.stderr, flush=True)
             # 按清单顺序输出，结果稳定，方便和 --list 对照
             results = [stale[m.id] if m.id in stale else futures[m.id].result()
                        for m in mutants]
