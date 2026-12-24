@@ -117,7 +117,7 @@ tests/
 | `unit` | 否 | 否 | 头文件里写明的契约 + 一份独立写出的模型 + ASan/UBSan |
 | `negctl` | 否 | 否 | 反过来判：mutant 没让测试变红就是 FAIL |
 | `tables` | 否 | 否 | iasl（ACPICA）反汇编，外部 oracle |
-| `gshell` | 否 | 否 | 假 guest 复现“启动期间输入丢失”，先证明固定延迟会丢，再要求 `guest_shell.py` 不丢 |
+| `gshell` | 否 | 否 | 假 guest 复现“启动期间输入丢失”，先证明固定延迟会丢，再要求 `guest_shell.py` 不丢；内核日志打断一行标记时 `expect_line` 仍能认出它 |
 | `milestones` | 否 | 否 | `tools/check_milestones.py` 按依赖重算的层级表；对照用例注入错误后必须变红 |
 | `kbump` | 否 | 否 | 手工构造的新旧两棵小内核树，行号偏移、原文改动、函数挪文件各有一处，期望输出由构造直接推出 |
 | `fuzz` | 否 | 否（有则用作种子） | ASan/UBSan + “必须有限时间内返回” |

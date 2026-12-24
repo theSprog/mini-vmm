@@ -17,13 +17,15 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 GS="$ROOT/tests/guest_shell.py"
 FAKE="$ROOT/tests/offline/fake_guest.py"
 
-# 整行精确匹配：guest 回显的命令行里也有同样的标记串，
-# 只有单独成行的那一份才是命令真正执行后的输出
-expect_line() {
-    if ! printf '%s\n' "$CUR_OUT" | grep -qxF -- "$1"; then
-        printf '   %sFAIL%s no output line equal to: %s\n' "$C_RED" "$C_RST" "$1"
-        CUR_BAD=1
-    fi
+# $1 描述，$2 输出（printf 的格式），$3 expect_line 该不该在里面找到 MARK-ok
+line_case() {
+    CUR_NAME="$1"
+    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
+    CUR_OUT="$(printf "$2")"
+    CUR_BAD=0
+    expect_line "MARK-ok" > /dev/null
+    if [ "$CUR_BAD" -eq "$3" ]; then CUR_BAD=1; else CUR_BAD=0; fi
+    end_case
 }
 
 auto_tests() {
@@ -40,6 +42,15 @@ CUR_RC=$?
 expect_rc 124
 expect_not "MARK-A"
 end_case
+
+head1 "expect_line：标记和内核日志在同一个串口上"
+local k='[    0.775338] virtio-fs: response too short (0)\r\n'
+line_case "a line of its own" 'echo MARK-ok\r\nMARK-ok\r\n' 1
+line_case "only the echo of the command" 'x && echo MARK-ok\r\nx: not found\r\n' 0
+line_case "a kernel message right behind the marker" "MARK-ok$k\\r\\n" 1
+line_case "two kernel messages inside the marker" "MA$k${k}RK-ok\\r\\n" 1
+line_case "a kernel message does not hide a different line" "MARK-okay$k\\r\\n" 0
+line_case "the marker inside a kernel message is not output" "[    1.000000] x: MARK-ok\\r\\n" 0
 
 head1 "guest_shell.py"
 
