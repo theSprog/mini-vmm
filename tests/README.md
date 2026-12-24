@@ -170,6 +170,7 @@ tests/
 run_case "用例名" 命令 参数...   # 执行，stdout+stderr 合并进 $CUR_OUT
 expect_rc 0                      # 退出码
 expect_has "子串"                # 必须出现（固定字符串匹配，非正则）
+expect_line "整行"               # 必须有一行正好是它。用例自己 echo 的标记用它，expect_has 会匹配到命令回显
 expect_not "子串"                # 必须不出现
 expect_any "候选 1" "候选 2"     # 出现任意一个即可
 end_case                         # 判定；失败时自动打印完整实际输出

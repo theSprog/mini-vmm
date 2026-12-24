@@ -282,7 +282,7 @@ boot_case "--read-only：guest 看到只读磁盘，写不进镜像" \
        --device virtio-blk-pci,vhost-user="$VU" --initrd "$INITRD" "$VMLINUX"
 expect_rc 0
 expect_has "RO-1"
-expect_has "WRITE-refused"
+expect_line "WRITE-refused"
 check "the guest reads the image" test "$(tag READ 1)" = "$before"
 check "the image did not change" test "$(image_sum)" = "$before"
 own_rc
@@ -306,10 +306,10 @@ boot_case "$1 被 kill -9：VMM 指名报错，VM 和别的设备继续工作，
        --drive id=o,file="$WORK/other.img" --device virtio-blk-pci,drive=o \
        --initrd "$INITRD" "$VMLINUX"
 expect_rc 0
-expect_has "BEFORE-ok"
+expect_line "BEFORE-ok"
 expect_has "virtio-blk-pci: lost the vhost-user back end $VU (pid $BE_PID): it closed the connection"
 expect_has "device needs reset: the vhost-user back end is gone"
-expect_has "OTHER-ok"
+expect_line "OTHER-ok"
 expect_has "FEATURES_OK refused: the vhost-user back end $VU is gone"
 expect_has "DISKS-1"
 expect_not "Kernel panic"
@@ -356,7 +356,7 @@ boot_case "重启时有在途请求：先等后端做完再停环，之后磁盘
     -- "$VMM" -vv --mode linux --smp 2 --mem 256M --mem-backend memfd \
        --device virtio-blk-pci,vhost-user="$VU" --initrd "$INITRD" "$VMLINUX"
 expect_rc 0
-expect_has "LOAD-on"
+expect_line "LOAD-on"
 expect_re 'ring [01]: the back end finished the last [0-9]+ requests'
 expect_not "needs reset"
 expect_not "lost the vhost-user back end"

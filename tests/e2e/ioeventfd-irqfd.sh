@@ -110,7 +110,7 @@ boot_case "[$mode] ioeventfd=$fp irqfd=$fp：virtio-blk 读写，virtio-rng 改�
 expect_rc 0
 expect_has "guest requested poweroff via ACPI S5"
 expect_not "Kernel panic"
-expect_has "DATA-SAME"
+expect_line "DATA-SAME"
 
 local blk_irqs bar0_w c0 c1 first last
 blk_irqs="$(field '^BLK-IRQS ' 2)"

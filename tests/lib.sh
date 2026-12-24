@@ -132,6 +132,15 @@ expect_has() {
     fi
 }
 
+# 有一行正好是 $1。用例自己用 echo 打的标记用它：串口会回显命令，而命令里就写着
+# 这个标记，expect_has 在命令失败、标记没打出来时也能在回显里找到它
+expect_line() {
+    if ! printf '%s' "$CUR_OUT" | tr -d '\r' | grep -qxF -- "$1"; then
+        printf '   %sFAIL%s 没有一行是: %s\n' "$C_RED" "$C_RST" "$1"
+        CUR_BAD=1
+    fi
+}
+
 expect_not() {
     if printf '%s' "$CUR_OUT" | grep -qF -- "$1"; then
         printf '   %sFAIL%s 输出里不该出现: %s\n' "$C_RED" "$C_RST" "$1"

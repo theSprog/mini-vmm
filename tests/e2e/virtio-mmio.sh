@@ -194,9 +194,9 @@ expect_has "virtio_mmio.device=0x1000@0xfeb01000:6"
 expect_re  '^DISK-65536-virtio_blk-ON-LNRO0005:00'
 expect_re  '^DISK-98304-virtio_blk-ON-virtio-mmio\.0'
 expect_re  '^DISK-131072-virtio_blk-ON-0000:00:0[0-9a-f]\.0'
-expect_has "A-SAME"
-expect_has "C-SAME"
-expect_has "P-SAME"
+expect_line "A-SAME"
+expect_line "C-SAME"
+expect_line "P-SAME"
 check "disk a on the host holds what the guest wrote" test "$(sha_tag A)" = "$(head -c 4M "$WORK/a.img" | sha256sum | cut -d' ' -f1)"
 check "disk c on the host holds what the guest wrote" test "$(sha_tag C)" = "$(head -c 4M "$WORK/c.img" | sha256sum | cut -d' ' -f1)"
 expect_re  '^RNG-virtio_rng\.[0-9]-4096'
@@ -309,7 +309,7 @@ boot_case "vdpa=$node 的 virtio-blk-mmio：中断经本进程转发，读写一
        --device virtio-blk-mmio,vdpa="$node" --initrd "$INITRD" "$VMLINUX"
 expect_rc 0
 expect_not "Kernel panic"
-expect_has "DATA-SAME"
+expect_line "DATA-SAME"
 check "guest counted at least 2048 completions (got '$(field '^BLK-IRQS ' 2)')" test "$(field '^BLK-IRQS ' 2)" -ge 2048
 end_case
 }

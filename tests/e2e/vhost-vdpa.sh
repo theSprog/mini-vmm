@@ -175,7 +175,7 @@ expect_has "guest requested poweroff via ACPI S5"
 expect_not "Kernel panic"
 expect_not "needs reset"
 expect_has "virtio-blk-pci: vDPA device"
-expect_has "DATA-SAME"
+expect_line "DATA-SAME"
 # 模拟器的容量是固定的 128 MiB，guest 读到的就是设备配置空间里的 capacity
 expect_has "SECTORS-262144"
 

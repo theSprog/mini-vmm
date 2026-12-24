@@ -286,7 +286,7 @@ for k in $(seq 0 $((PAIRS - 1))); do
 done
 
 check_case "host 发来 $HOST_FLOWS 条流：每个接收队列都有中断（$(irq_deltas flows)）"
-expect_has "MARK-flows"
+expect_line "MARK-flows"
 for q in $(seq 0 $((PAIRS - 1))); do
     expect_test "want input.$q interrupts > 0" "$(irq_delta flows "$q")" -gt 0
 done
