@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
@@ -749,7 +749,7 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 依赖: ioeventfd-irqfd, virtio-vsock · 参考: `linux/vhost.h`、Linux `drivers/vhost/vsock.c`
 
-- [ ] 可以在用户态后端和 vhost-vsock 之间切换，guest 侧完全一样，host 侧用普通 `AF_VSOCK` socket 通信
+- [x] 可以在用户态后端和 vhost-vsock 之间切换，guest 侧完全一样，host 侧用普通 `AF_VSOCK` socket 通信
 
 ### vhost-user-blk — 数据面放到另一个用户态进程
 

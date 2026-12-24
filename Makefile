@@ -115,6 +115,7 @@ SRCS := \
 	src/unix_listen.c \
 	src/vhost/vhost.c \
 	src/vhost/net.c \
+	src/vhost/vsock.c \
 	src/vhost/vdpa.c \
 	src/vhost/user_msg.c \
 	src/vhost/user.c \
@@ -350,6 +351,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/chardev_test \
              $(BUILD)/tests/vdpa_test \
              $(BUILD)/tests/vhost_net_test \
+             $(BUILD)/tests/vhost_vsock_test \
              $(BUILD)/tests/vhost_user_test \
              $(BUILD)/tests/vhost_user_backend_test
 
@@ -593,6 +595,11 @@ $(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhos
 $(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/vhost/vhost.c \
                               src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
                               src/io_lock.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/vhost_vsock_test: tests/unit/vhost_vsock_test.c src/vhost/vsock.c src/vhost/vhost.c \
+                                src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

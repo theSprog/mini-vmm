@@ -122,7 +122,7 @@ src/
   devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
   pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
   virtio/               virtqueue（split、packed）、transport、设备语义
-  vhost/                把 virtqueue 交给进程外的处理方：内核（vhost ioctl，vhost-vdpa、vhost-net）或另一个进程（vhost-user 协议的两端，以及独立的磁盘后端程序 build/vhost-user-blk）
+  vhost/                把 virtqueue 交给进程外的处理方：内核（vhost ioctl，vhost-vdpa、vhost-net、vhost-vsock）或另一个进程（vhost-user 协议的两端，以及独立的磁盘后端程序 build/vhost-user-blk）
   block/  net/          磁盘与网络后端
   fs/                   代替 guest 访问一个 host 目录（不离开这个目录），以及其上的文件共享协议服务端
   scsi/                 SCSI 磁盘和 target：解释 CDB、给出 sense，不认识命令是怎样送来的

@@ -669,7 +669,7 @@ static void case_irq(void)
     g_irqfd = -1;
     CHECK_U64(device(1), VMM_OK, "init");
     start(F_BASE);
-    CHECK_U64(g_in[0].call[0], g_vn.vq[0].call.relay_fd, "relay");
+    CHECK_U64(g_in[0].call[0], g_vn.vq[0].q.call.relay_fd, "relay");
     signal_fd(g_in[0].call[0]);
     io_run(0);
     CHECK_U64(g_notify[0], 1, "queue 0 notified through the transport");
@@ -682,7 +682,7 @@ static void case_irq(void)
     CHECK_U64(g_in[0].nr_call, n, "nothing changed, nothing handed over");
     g_irqfd = -1;
     virtio_irq_routing_changed(&g_n.vd);
-    CHECK_U64(g_in[0].call[0], g_vn.vq[0].call.relay_fd, "masked: relay again");
+    CHECK_U64(g_in[0].call[0], g_vn.vq[0].q.call.relay_fd, "masked: relay again");
 }
 
 static void case_errors(void)
@@ -692,7 +692,7 @@ static void case_errors(void)
     start(F_MQ);
     g_log[0] = 0;
     g_notify_config = 0;
-    CHECK_U64(g_in[1].err[1], g_vn.vq[3].err_fd, "every queue has its own error eventfd");
+    CHECK_U64(g_in[1].err[1], g_vn.vq[3].q.err_fd, "every queue has its own error eventfd");
     signal_fd(g_in[1].err[1]);
     io_run(0);
     CHECK_LOG("BE0.0:- BE0.1:- BE1.1:-", "stopped");

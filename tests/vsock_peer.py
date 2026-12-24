@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""tests/vsock_peer.py — vsock 设备的 host 端：经 VMM 的 unix socket 和 guest 的程序通信
+"""tests/vsock_peer.py — vsock 设备的 host 端：和 guest 的程序通信
+
+PATH 是 host 一侧的地址，有两种写法：
+  文件路径    VMM 的 unix socket（uds-path=）
+  cid:N       CID 是 N 的 guest，用 AF_VSOCK socket（vhost=on）
 
 用法：
   vsock_peer.py connect PATH PORT [--send FILE] [--recv FILE]
@@ -16,6 +20,9 @@
       开 COUNT 个到 guest 的连接，不收不发，等它们全部被对方关闭
   vsock_peer.py hold-in PATH PORT COUNT
       接受 guest 发来的 COUNT 个连接，不收不发，等它们全部被对方关闭
+  vsock_peer.py records PATH PORT COUNT
+      guest 的 PORT 是 SOCK_SEQPACKET 的回显服务，只用于 cid:N。发 COUNT 条长度不同的记
+      录，核对每次收到的正好是一条，内容相同
 
 guest 还没有监听时连接会被拒绝，除 connect 加 --once 以外都会重试，上限是 --timeout。
 做完打印以 PEER- 开头的结果供 e2e 断言。退出码：0 完成；1 内容不对；2 用法错误；3 被拒
@@ -23,6 +30,7 @@ guest 还没有监听时连接会被拒绝，除 connect 加 --once 以外都会
 """
 
 import argparse
+import errno
 import hashlib
 import os
 import select
@@ -37,8 +45,26 @@ def expired():
     os._exit(124)
 
 
-def dial_once(path, port):
-    """按 "CONNECT port" / "OK hostport" 握手，被拒绝时返回 None"""
+def guest_cid(path):
+    """cid:N 返回 N，文件路径返回 None"""
+    return int(path[4:]) if path.startswith('cid:') else None
+
+
+def dial_vsock(cid, port, kind=socket.SOCK_STREAM):
+    s = socket.socket(socket.AF_VSOCK, kind)
+    try:
+        s.connect((cid, port))
+        return s
+    except OSError as e:
+        s.close()
+        # 没有人监听、guest 还没有准备好（驱动没起来时内核可能先等 2 秒再报超时）
+        if e.errno in (errno.ECONNRESET, errno.EHOSTUNREACH, errno.ETIMEDOUT, errno.ENODEV):
+            return None
+        raise
+
+
+def dial_unix(path, port):
+    """按 "CONNECT port" / "OK hostport" 握手"""
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.connect(path)
     s.sendall(b'CONNECT %d\n' % port)
@@ -57,6 +83,12 @@ def dial_once(path, port):
     return s
 
 
+def dial_once(path, port):
+    """被拒绝时返回 None"""
+    cid = guest_cid(path)
+    return dial_unix(path, port) if cid is None else dial_vsock(cid, port)
+
+
 def dial(path, port):
     while True:
         s = dial_once(path, port)
@@ -66,12 +98,19 @@ def dial(path, port):
 
 
 def listen(path, port, backlog):
+    if guest_cid(path) is not None:
+        s = socket.socket(socket.AF_VSOCK, socket.SOCK_STREAM)
+        s.bind((socket.VMADDR_CID_ANY, port))
+        s.listen(backlog)
+        print('PEER-LISTENING', flush=True)
+        return s
     name = '%s_%d' % (path, port)
     if os.path.exists(name):
         os.unlink(name)
     s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     s.bind(name)
     s.listen(backlog)
+    print('PEER-LISTENING', flush=True)
     return s
 
 
@@ -162,6 +201,22 @@ def stall(path, port):
         return 0 if ok and got == want else 1
 
 
+def records(path, port, count):
+    while not (s := dial_vsock(guest_cid(path), port, socket.SOCK_SEQPACKET)):
+        time.sleep(0.05)
+    bad = 0
+    # 一次发完再收：几条记录同时在路上，边界丢了就会粘在一起
+    sent = [hashlib.sha256(b'%d' % i).digest() * (1 + i * 37 % 500) for i in range(count)]
+    t = threading.Thread(target=lambda: [s.send(r) for r in sent])
+    t.start()
+    for r in sent:
+        bad += s.recv(1 << 16) != r
+    t.join()
+    s.close()
+    print('PEER-RECORDS %d, %d bad' % (count, bad))
+    return 1 if bad else 0
+
+
 def hold(socks):
     print('PEER-HOLDING %d' % len(socks), flush=True)
     data = 0
@@ -177,7 +232,8 @@ def hold(socks):
 
 def main():
     ap = argparse.ArgumentParser(description=(__doc__ or '').split('\n')[0])
-    ap.add_argument('mode', choices=['connect', 'serve', 'churn', 'stall', 'hold-out', 'hold-in'])
+    ap.add_argument('mode', choices=['connect', 'serve', 'churn', 'stall', 'hold-out', 'hold-in',
+                                     'records'])
     ap.add_argument('path')
     ap.add_argument('port', type=int)
     ap.add_argument('count', type=int, nargs='?', default=0)
@@ -202,6 +258,8 @@ def main():
         return churn(a.path, a.port, a.count)
     if a.mode == 'stall':
         return stall(a.path, a.port)
+    if a.mode == 'records':
+        return records(a.path, a.port, a.count)
     if a.mode == 'hold-out':
         return hold([dial(a.path, a.port) for _ in range(a.count)])
     l = listen(a.path, a.port, a.count)

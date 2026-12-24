@@ -45,14 +45,14 @@ suite_script() {
     gshell) echo "offline/guest_shell.sh" ;;
     milestones) echo "offline/milestones.sh" ;;
     kbump)  echo "offline/kernel_bump.sh" ;;
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
     *)      echo "" ;;
     esac
 }
 
 suite_needs_kvm() {
     case "$1" in
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -93,6 +93,7 @@ suite_desc() {
     mem-backend)    echo "guest RAM 承载内存：memfd 与 hugetlb memfd 由 host 进程共享、大页占用等于 RAM、大页不够时启动报错、预分配、锁定与 RLIMIT_MEMLOCK" ;;
     vhost-vdpa)     echo "vhost-vdpa 后端的 virtio-net/blk：feature 与配置取自 vDPA 设备、数据环回与读写校验、kick 与中断不经用户态、重启后重新协商" ;;
     vhost-net)      echo "vhost-net 后端的 virtio-net：feature 与用户态后端相同、每对队列一个内核线程、收发不唤醒 I/O 线程、控制命令改 TAP、收包时复位、MMIO transport" ;;
+    vhost-vsock)    echo "收发队列交给 host 内核的 virtio-vsock：同样的 guest 命令、host 一侧换成 AF_VSOCK、传输不唤醒 I/O 线程、SEQPACKET 边界、CID 冲突、连着时复位后对端看到断开、MMIO transport" ;;
     virtio-fs) echo "virtiofsd 导出的 host 目录：创建、删除、重命名、权限、链接、mmap 在 guest 和 host 两侧一致，重启后重新挂载，virtiofsd 崩溃时指名报错" ;;
     virtio-scsi) echo "SCSI 控制器：多个 target 和 LUN 与命令行一致，读写由 host 核对，出错时 guest 收到 sense，复位后报告 unit attention，PCI 与 MMIO，从 /dev/sda 启动" ;;
     virtio-pmem) echo "持久内存：-o dax 下一次 store 直接到 host 的文件，virtio-blk 作对照，fsync 等 host 落盘并报告失败，别的设备对它做 DMA，PCI 与 MMIO，从 /dev/pmem0 启动" ;;
@@ -108,7 +109,7 @@ suite_desc() {
 }
 
 # e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-pmem virtio-vsock virtio-mmio virtqueue-packed virtio-console arch-distro"
+E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-vsock vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-pmem virtio-vsock virtio-mmio virtqueue-packed virtio-console arch-distro"
 ALL_SUITES="unit negctl tables gshell milestones kbump fuzz $E2E_SUITES"
 DEFAULT_SUITES="unit negctl tables gshell milestones kbump $E2E_SUITES"
 

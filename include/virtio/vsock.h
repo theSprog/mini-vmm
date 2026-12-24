@@ -49,7 +49,8 @@ int  virtio_vsock_init(struct virtio_vsock *s, const char *name);
 
 /* --device virtio-vsock-pci / virtio-vsock-mmio，属性：
  *   guest-cid=N     guest 的 CID，3 以上，同一台 host 上由使用者保证不重复
- *   uds-path=PATH   host 一侧的 unix socket，见 vsock/uds.h */
+ *   uds-path=PATH   host 一侧的 unix socket，见 vsock/uds.h
+ *   vhost=on        换成 host 内核处理，见 vhost/vsock.h，这时没有 uds-path */
 extern const struct vmm_device_type virtio_vsock_pci_device_type;
 extern const struct vmm_device_type virtio_vsock_mmio_device_type;
 

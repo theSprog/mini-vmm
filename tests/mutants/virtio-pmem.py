@@ -60,8 +60,8 @@ MUTANTS = [
     m("shared-survives-destroy", "a new VM starts with a private layout", MEM,
       "    m->shared_with = NULL;\n", "", tests=TM),
     # ---- 内存表 ----
-    m("vhost-net-layout-not-pinned", "the memory table is set once", "src/vhost/net.c",
-      "    mem_share_layout(vm, vd->name);", "", tests=["vhost_net_test"]),
+    m("vhost-layout-not-pinned", "the memory table is set once", "src/vhost/vhost.c",
+      "    mem_share_layout(vm, dev);", "", tests=["vhost_net_test"]),
     m("vdpa-layout-not-pinned", "the IOTLB is filled once", "src/vhost/vdpa.c",
       "    mem_share_layout(vm, v->vd.name);\n", "", tests=["vdpa_test"]),
     m("vhost-user-wrong-file", "a region comes with the file behind it", "src/vhost/user.c",

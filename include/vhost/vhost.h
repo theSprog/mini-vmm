@@ -17,6 +17,12 @@
  * vhost 做 call eventfd，中断由 KVM 直接注入；路由变化时（屏蔽、改向量）换回
  * 中转 eventfd。
  *
+ * 实例和它的队列（vhost_instance_setup、struct vhost_vq）：一次 open("/dev/vhost-*")
+ * 是一个实例。环和 buffer 都用本进程的虚拟地址，buffer 的 GPA 由内核按内存表翻译。只有
+ * 收发队列由内核处理，设备的其余队列和寄存器仍在本进程，所以队列一个个交出去、收回来。
+ * 参数交出去之后内核还不碰环，开始和停止的办法由具体的设备定义（vhost-net 是给队列设后
+ * 端，vhost-vsock 是 SET_RUNNING）。
+ *
  * 所有函数失败时已带设备名和 errno 记了日志，返回 VMM_ERR_SYS。
  *
  * 参考：linux/vhost.h、linux/vhost_types.h，内核 drivers/vhost/vhost.c。
@@ -32,6 +38,7 @@
 
 struct event_loop;
 struct virtio_dev;
+struct vmm_vm;
 
 /* 整个设备由处理方提供时，24..49 号 feature（环和 transport 的）里可以照转给
  * guest 的几位：它们只约定环的用法，由处理方实现，本进程的 transport 不必配合。
@@ -78,6 +85,38 @@ int vhost_call_init(struct vhost_call *c, struct event_loop *loop);
 /* 让 vhost 手上的 call eventfd 跟上 transport 的中断路由，没变时不重复下发。
  * 只管运行中设备已启用的队列，别的队列在启动时才交给 vhost。持 io_lock */
 int vhost_call_sync(struct vhost_call *c);
+
+/* 打开之后的第一步：占有实例，确认内核支持 need 里的每一位 feature，交出内存表（每个
+ * RAM slot 一项，guest 运行期间 RAM 布局不变，设一次就行）。have 非空时放内核支持的全部
+ * feature。失败时 fd 仍由调用方关闭 */
+int vhost_instance_setup(int fd, const char *dev, struct vmm_vm *vm, uint64_t need,
+                         uint64_t *have);
+
+/* 交给一个实例的一个队列 */
+struct vhost_vq {
+    struct vhost_call call;         /* 必须是第一个成员，set_call 里由它转回 */
+    int               vhost_fd;
+    unsigned          index;        /* 队列在实例里的编号 */
+    int               err_fd;       /* VRING_ERR eventfd */
+    bool              ready;        /* 环的参数已经交给内核 */
+    /* 环里有内核无法处理的内容，avail_idx 是它取到的位置。在 I/O 线程上持 io_lock 调
+     * 用，要停下设备 */
+    void            (*on_error)(struct vhost_vq *q, unsigned avail_idx);
+};
+
+/* 设备的第 qi 个队列对应实例 fd 的第 index 个 vring。q 已清零。把中断和错误的 eventfd
+ * 登记到还没启动的事件循环 */
+int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi, int fd,
+                  unsigned index, void (*on_error)(struct vhost_vq *, unsigned),
+                  struct event_loop *loop);
+
+/* DRIVER_OK 时：kick 不再由本进程处理，队列启用了就把环的参数交给内核。没启用的也收走
+ * kick，驱动误发的 kick 才不会落到本进程的代码上。失败时由调用方 vhost_vq_take_back。
+ * 持 io_lock */
+int vhost_vq_hand_over(struct vhost_vq *q);
+
+/* 收回 kick。调用之前内核已经停止处理这个队列。没交出去时无害。持 io_lock */
+void vhost_vq_take_back(struct vhost_vq *q);
 
 /* 读掉一个非阻塞 eventfd 的计数，返回之前是不是不为 0 */
 bool vhost_eventfd_read(int fd, const char *dev);

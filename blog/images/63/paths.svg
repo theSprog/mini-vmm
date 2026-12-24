@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="400" viewBox="0 0 780 400" role="img" aria-label="vsock 的包在两种实现里经过的地方">
+<title>vsock 的包在两种实现里经过的地方</title>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker><marker id="b" markerWidth="9" markerHeight="9" refX="1" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M9 0 L1 4 L9 8 Z" fill="#4b5968"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="14">
+<rect width="780" height="400" rx="12" fill="#fff"/>
+<text x="195" y="32" text-anchor="middle">vhost=off</text><text x="585" y="32" text-anchor="middle">vhost=on</text>
+<line x1="390" y1="20" x2="390" y2="380" stroke="#d5dae0" stroke-width="1.5"/>
+<g stroke="#9aa5b1" stroke-width="1.5" stroke-dasharray="6 5"><line x1="20" y1="230" x2="372" y2="230"/><line x1="408" y1="230" x2="760" y2="230"/></g>
+<g fill="#6b7785" font-size="13"><text x="75" y="222" text-anchor="middle">用户态</text><text x="75" y="248" text-anchor="middle">Host 内核</text><text x="530" y="222">用户态</text><text x="530" y="248">Host 内核</text></g>
+<g fill="#f7f8fa" stroke="#6b7785" stroke-width="1.5"><rect x="30" y="60" width="90" height="100" rx="8"/><rect x="418" y="60" width="90" height="100" rx="8"/></g>
+<text x="75" y="85" text-anchor="middle">Guest</text><text x="463" y="85" text-anchor="middle">Guest</text>
+<g fill="#fff" stroke="#b7792a" stroke-width="1.5"><rect x="42" y="105" width="66" height="40" rx="6"/><rect x="430" y="105" width="66" height="40" rx="6"/></g>
+<text x="75" y="130" text-anchor="middle">队列</text><text x="463" y="130" text-anchor="middle">队列</text>
+<g fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"><rect x="165" y="60" width="90" height="100" rx="8"/><rect x="553" y="60" width="90" height="60" rx="8"/><rect x="418" y="290" width="150" height="60" rx="8"/></g>
+<text x="210" y="105" text-anchor="middle">VMM</text><text x="210" y="130" text-anchor="middle">I/O 线程</text>
+<text x="598" y="95" text-anchor="middle">VMM</text>
+<text x="493" y="325" text-anchor="middle">vhost-vsock</text>
+<g fill="#f3f0fa" stroke="#7a67ad" stroke-width="1.5"><rect x="290" y="60" width="80" height="100" rx="8"/><rect x="675" y="60" width="85" height="100" rx="8"/></g>
+<text x="330" y="115" text-anchor="middle">Host 程序</text><text x="717" y="115" text-anchor="middle">Host 程序</text>
+<g fill="#fff" stroke="#b7792a" stroke-width="1.5"><rect x="205" y="290" width="150" height="60" rx="8"/><rect x="630" y="290" width="130" height="60" rx="8"/></g>
+<text x="280" y="325" text-anchor="middle">unix socket</text><text x="695" y="325" text-anchor="middle">AF_VSOCK</text>
+<g fill="none" stroke="#4b5968" stroke-width="2" marker-end="url(#a)" marker-start="url(#b)">
+<line x1="112" y1="125" x2="161" y2="125"/><line x1="230" y1="164" x2="230" y2="286"/><line x1="330" y1="164" x2="330" y2="286"/>
+<line x1="463" y1="149" x2="463" y2="286"/><line x1="572" y1="320" x2="626" y2="320"/><line x1="717" y1="164" x2="717" y2="286"/></g>
+</g></svg>

@@ -53,12 +53,8 @@ struct vhost_net;
 
 /* 一个收发队列 */
 struct vhost_net_vq {
-    struct vhost_call call;         /* 必须是第一个成员，set_call 里由它转回 */
+    struct vhost_vq   q;            /* 必须是第一个成员。实例里 0 是接收，1 是发送 */
     struct vhost_net *vn;
-    int               vhost_fd;     /* 所在队列对的 vhost 实例 */
-    unsigned          index;        /* 队列在实例里的编号：0 接收，1 发送 */
-    int               err_fd;       /* VRING_ERR eventfd */
-    bool              ready;        /* 环的参数已经交给 vhost */
     bool              running;      /* 设了后端 */
 };
 

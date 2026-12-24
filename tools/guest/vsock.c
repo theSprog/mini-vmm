@@ -4,6 +4,7 @@
  *   vsock connect CID PORT    连过去，标准输入发给对方，收到的写到标准输出
  *   vsock listen PORT         等一个连接，之后同上
  *   vsock echo PORT           一直监听，每个连接收到什么就发回什么
+ *   vsock echo-records PORT   同 echo，但用 SOCK_SEQPACKET，一条记录发回一条记录
  *   vsock hold CID PORT N     开 N 个连接，全部连上后打印 "held N" 并等着被杀掉
  *
  * connect 和 listen：标准输入读完时只关发送方向（对方看到 EOF），对方也发完之后退出。
@@ -85,11 +86,11 @@ static int open_to(unsigned cid, unsigned port)
     return fd;
 }
 
-static int listen_on(unsigned port)
+static int listen_on(unsigned port, int type)
 {
     struct sockaddr_vm a = { .svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_ANY,
                              .svm_port = port };
-    int fd = socket(AF_VSOCK, SOCK_STREAM, 0);
+    int fd = socket(AF_VSOCK, type, 0);
 
     if (fd < 0 || bind(fd, (struct sockaddr *)&a, sizeof(a)) != 0 || listen(fd, 128) != 0)
         return -1;
@@ -141,8 +142,9 @@ int main(int argc, char **argv)
     if (!strcmp(mode, "hold") && argc == 5)
         return hold((unsigned)strtoul(argv[2], NULL, 0), (unsigned)strtoul(argv[3], NULL, 0),
                     atoi(argv[4]));
-    if ((!strcmp(mode, "listen") || !strcmp(mode, "echo")) && argc == 3) {
-        fd = listen_on((unsigned)strtoul(argv[2], NULL, 0));
+    if ((!strcmp(mode, "listen") || !strncmp(mode, "echo", 4)) && argc == 3) {
+        fd = listen_on((unsigned)strtoul(argv[2], NULL, 0),
+                       strcmp(mode, "echo-records") ? SOCK_STREAM : SOCK_SEQPACKET);
         if (fd < 0)
             return fail("listen");
         if (mode[0] == 'e')
@@ -151,6 +153,6 @@ int main(int argc, char **argv)
         return fd < 0 ? fail("accept") : relay(fd);
     }
     fprintf(stderr, "usage: vsock connect CID PORT | listen PORT | echo PORT | "
-            "hold CID PORT N\n");
+            "echo-records PORT | hold CID PORT N\n");
     return 2;
 }

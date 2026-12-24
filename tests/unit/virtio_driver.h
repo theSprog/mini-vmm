@@ -1,7 +1,8 @@
 /* tests/unit/virtio_driver.h — 设备单元测试里的 guest 一侧：内存、transport 和驱动
  *
  * 链接真实的设备、virtio.c 和 virtqueue，其余换成桩：guest 内存是一个数组，transport
- * 只给通知计数，事件循环由用例调用 drv_io_run() 手动驱动一轮。用例这样扮演驱动：
+ * 只给通知计数，g_drv_irqfd 是它给所有队列的 irqfd，事件循环由用例调用 drv_io_run() 手动
+ * 驱动一轮。用例这样扮演驱动：
  *
  *   drv_attach(&dev->vd)          代替 transport 接上设备，只做一次
  *   drv_start(&dev->vd, feat)     复位、协商、启用全部队列。描述符从头用起
@@ -17,6 +18,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/epoll.h>
 #include <linux/virtio_config.h>
 
 #include "vmm.h"
@@ -52,23 +54,35 @@ static int drv_map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 /* 事件循环和 transport 的桩                                           */
 /* ------------------------------------------------------------------ */
 
-static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[64];
+static struct { int fd; uint32_t events; evl_handler_fn fn; void *opaque; } g_evl[64];
 static unsigned g_nr_evl;
 
 int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
 {
-    (void)loop; (void)events;
+    (void)loop;
     g_evl[g_nr_evl].fd = fd;
+    g_evl[g_nr_evl].events = events;
     g_evl[g_nr_evl].fn = fn;
     g_evl[g_nr_evl++].opaque = opaque;
     return VMM_OK;
 }
 
-/* 没有队列交给进程外处理，不该有人来改 kick 的事件 */
+/* 一个登记过的 fd 此刻关心的事件 */
+static uint32_t *drv_evl_events(int fd)
+{
+    unsigned i;
+
+    for (i = 0; i < g_nr_evl; i++)
+        if (g_evl[i].fd == fd)
+            return &g_evl[i].events;
+    abort();
+}
+
 int evl_mod(struct event_loop *loop, int fd, uint32_t events)
 {
-    (void)loop; (void)fd; (void)events;
-    abort();
+    (void)loop;
+    *drv_evl_events(fd) = events;
+    return VMM_OK;
 }
 
 /* 事件循环的一轮：每个就绪的 fd 回调一次。返回回调的次数 */
@@ -77,7 +91,7 @@ static unsigned drv_io_run(void)
     unsigned i, n = 0;
 
     for (i = 0; i < g_nr_evl; i++) {
-        struct pollfd p = { .fd = g_evl[i].fd, .events = POLLIN };
+        struct pollfd p = { .fd = g_evl[i].events ? g_evl[i].fd : -1, .events = POLLIN };
 
         if (poll(&p, 1, 0) == 1) {
             g_evl[i].fn(g_evl[i].opaque, p.fd, POLLIN);
@@ -91,10 +105,12 @@ static void drv_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_n
 static void drv_notify_config(struct virtio_dev *vd) { (void)vd; g_notify_config++; }
 static bool drv_dma_enabled(struct virtio_dev *vd) { (void)vd; return true; }
 static void drv_transport_reset(struct virtio_dev *vd) { (void)vd; }
+static int g_drv_irqfd = -1;
+static int drv_queue_irqfd(struct virtio_dev *vd, unsigned qi) { (void)vd; (void)qi; return g_drv_irqfd; }
 
 static const struct virtio_transport_ops g_drv_transport = {
     .notify_queue = drv_notify_queue, .notify_config = drv_notify_config,
-    .dma_enabled = drv_dma_enabled, .reset = drv_transport_reset,
+    .dma_enabled = drv_dma_enabled, .reset = drv_transport_reset, .queue_irqfd = drv_queue_irqfd,
 };
 
 /* ------------------------------------------------------------------ */
@@ -114,8 +130,9 @@ static void drv_attach(struct virtio_dev *vd)
         exit(2);
 }
 
-/* features 是低 32 位里要接受的，VERSION_1 总是接受 */
-static void drv_start(struct virtio_dev *vd, uint32_t features)
+/* features 是低 32 位里要接受的，VERSION_1 总是接受。status 是写 DRIVER_OK 之后应该读到
+ * 的值 */
+static void drv_start_expect(struct virtio_dev *vd, uint32_t features, uint8_t status)
 {
     unsigned i, p;
 
@@ -142,14 +159,19 @@ static void drv_start(struct virtio_dev *vd, uint32_t features)
         virtio_queue_enable(vd, i);
     }
     virtio_set_status(vd, 0xF);
-    CHECK_U64(vd->status, 0xF, "DRIVER_OK");
+    CHECK_U64(vd->status, status, "DRIVER_OK");
+}
+
+static void drv_start(struct virtio_dev *vd, uint32_t features)
+{
+    drv_start_expect(vd, features, 0xF);
 }
 
 static uint16_t *drv_avail(unsigned qi) { return (uint16_t *)(g_ram + DRV_RING(qi, 1)); }
 
 /* 设备在队列 qi 上还回来的条数，以及第 i 条的 used len */
 static uint16_t drv_used(unsigned qi) { return ((uint16_t *)(g_ram + DRV_RING(qi, 2)))[1]; }
-static uint32_t drv_used_len(unsigned qi, unsigned i)
+static inline uint32_t drv_used_len(unsigned qi, unsigned i)
 {
     return ((uint32_t *)(g_ram + DRV_RING(qi, 2) + 4))[2 * (i % g_qsz[qi]) + 1];
 }
@@ -194,7 +216,7 @@ static void drv_run(struct virtio_dev *vd, unsigned qi)
 }
 
 /* chain 的可写部分从 from 起到后面的哨兵为止，被设备写过的字节数 */
-static unsigned drv_written_after(const struct chain *c, uint32_t from)
+static inline unsigned drv_written_after(const struct chain *c, uint32_t from)
 {
     unsigned n = 0;
 
