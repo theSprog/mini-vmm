@@ -91,7 +91,7 @@ fresh_share
 mkdir "$WORK/second"
 echo second > "$WORK/second/name"
 boot_case "两个设备各自导出一个目录，同一个设备可以再次挂载" \
-    --cmd "mkdir -p /mnt /mnt2; $MOUNT_9P one /mnt; $MOUNT_9P two /mnt2; echo A-\$(cat /mnt/hello) B-\$(cat /mnt2/name)" \
+    --cmd "dmesg -n 1; mkdir -p /mnt /mnt2; $MOUNT_9P one /mnt; $MOUNT_9P two /mnt2; echo A-\$(cat /mnt/hello) B-\$(cat /mnt2/name)" \
     --cmd "$MOUNT_9P other /mnt2 2>&1 | sed s/^/NOTAG-/" \
     --cmd 'cp /mnt/sub/random /mnt2/copy && cmp /mnt/sub/random /mnt2/copy && echo COPY-ok; mv /mnt/hello /mnt2/hello && echo MOVED-$(ls /mnt | grep -c hello)-$(cat /mnt2/hello)' \
     --cmd 'umount /mnt; cat /mnt2/hello > /dev/null && echo STILL-ok' \

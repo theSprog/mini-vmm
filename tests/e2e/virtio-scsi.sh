@@ -167,7 +167,7 @@ head1 "文件系统，PCI 与 MMIO"
 truncate -s 32M "$WORK/p.img"
 truncate -s 32M "$WORK/m.img"
 mke2fs -q -F -t ext4 "$WORK/p.img"
-boot --cmd "$FIND" --cmd 'P=$(of $(ls /sys/bus/scsi/devices | grep :3:0$)); M=$(of $(ls /sys/bus/scsi/devices | grep :4:0$)); mkdir -p /p /m' \
+boot --cmd "dmesg -n 1; $FIND" --cmd 'P=$(of $(ls /sys/bus/scsi/devices | grep :3:0$)); M=$(of $(ls /sys/bus/scsi/devices | grep :4:0$)); mkdir -p /p /m' \
      --cmd 'echo PATH-$(readlink -f /sys/block/${P#/dev/} | grep -c pci0000)-$(readlink -f /sys/block/${M#/dev/} | grep -c LNRO0005)' \
      --cmd 'mkfs.ext2 $M >/dev/null && mount -t ext2 $M /m && mount -t ext4 $P /p; echo MOUNT-$?' \
      --cmd 'for d in /p /m; do dd if=/dev/urandom of=$d/up bs=1M count=8 conv=fsync 2>/dev/null; echo UP-$d-$(sha256sum < $d/up | cut -c1-64); done' \
