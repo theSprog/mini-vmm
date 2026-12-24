@@ -90,11 +90,15 @@ SRCS := \
 	src/virtio/rng.c \
 	src/virtio/blk.c \
 	src/virtio/blk_device.c \
+	src/virtio/msgq.c \
+	src/virtio/p9.c \
+	src/virtio/p9_device.c \
 	src/virtio/fs.c \
 	src/virtio/fs_config.c \
 	src/virtio/fs_device.c \
 	src/fs/fuse_server.c \
 	src/fs/hostdir.c \
+	src/fs/p9_server.c \
 	src/iov.c \
 	src/virtio/net.c \
 	src/virtio/serial.c \
@@ -323,6 +327,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/hostdir_test \
              $(BUILD)/tests/fuse_server_test \
              $(BUILD)/tests/virtio_fs_test \
+             $(BUILD)/tests/p9_server_test \
+             $(BUILD)/tests/virtio_9p_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
@@ -498,7 +504,19 @@ $(BUILD)/tests/fuse_server_test: tests/unit/fuse_server_test.c $(FUSE_SRCS)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/virtio_fs_test: tests/unit/virtio_fs_test.c src/virtio/fs.c src/virtio/fs_config.c \
-                               $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
+                               src/virtio/msgq.c $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) \
+                               src/io_lock.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+P9_SRCS := src/fs/p9_server.c src/fs/hostdir.c src/iov.c
+
+$(BUILD)/tests/p9_server_test: tests/unit/p9_server_test.c $(P9_SRCS)
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/virtio_9p_test: tests/unit/virtio_9p_test.c src/virtio/p9.c src/virtio/msgq.c \
+                               $(P9_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

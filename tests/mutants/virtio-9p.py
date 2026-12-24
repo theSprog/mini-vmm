@@ -1,0 +1,135 @@
+# tests/mutants/virtio-9p.py — 里程碑 virtio-9p 的源码变异体，由 tests/mutate.py 读取
+#
+# 判据是 Plan 9 手册第 5 节（fid 的规则、Rwalk 走不完时的含义）、Linux 的 9P 客户端和
+# virtio 驱动（消息格式、对 qid.version 的用法、配置空间）、POSIX 的文件语义。目录访问
+# 层和 chain 的处理由别的里程碑变异，这里只变异 9P 特有的。
+
+SRV = "src/fs/p9_server.c"
+DEV = "src/virtio/p9.c"
+TP = ["p9_server_test"]
+TV = ["virtio_9p_test"]
+E2E = "virtio-9p"
+
+
+def m(name, breaks, file, old, new, **how):
+    return dict(name=name, breaks=breaks, file=file, old=old, new=new, **how)
+
+
+MUTANTS = [
+    # ---- 会话 ----
+    m("version-keeps-fids", "Tversion ends the old session", SRV,
+      "    p9_server_reset(s);\n    if (msize < MIN_MSIZE) {", "    if (msize < MIN_MSIZE) {",
+      tests=TP),
+    m("msize-not-limited", "the server has a limit of its own", SRV,
+      "r->n[0] < MAX_MSIZE ? (uint32_t)r->n[0] : MAX_MSIZE", "(uint32_t)r->n[0]", tests=TP),
+    m("msize-not-kept", "no message is longer than what was agreed", SRV,
+      "    if (s->msize && room > s->msize)\n        room = s->msize;\n", "", tests=TP),
+    m("tiny-msize-accepted", "a client cannot use less than 4096", SRV,
+      "    if (msize < MIN_MSIZE) {", "    if (msize == 0) {", tests=TP),
+    m("other-dialect-accepted", "messages of another dialect have other formats", SRV,
+      'const bool known = !strcmp(r->s[0], "9P2000.L");', "const bool known = true;", tests=TP),
+    m("requests-before-version", "a session begins with Tversion", SRV,
+      "if (!s->msize && type != TVERSION)", "if (0)", tests=TP),
+    m("aname-ignored", "there is only one tree to attach to", SRV,
+      'if (r->s[1][0] && strcmp(r->s[1], "/")) {', "if (0) {", tests=TP),
+    # ---- fid ----
+    m("walk-onto-used-fid", "a fid in use is not redirected behind the client's back", SRV,
+      " || (id != r->f[0]->id && *fid_slot(s, id)))", ")", tests=TP),
+    m("attach-onto-used-fid", "attach needs a new fid", SRV,
+      "if (id == NOFID || *fid_slot(s, id))", "if (id == NOFID)", tests=TP),
+    m("walk-from-open-fid", "an open fid is a file, not a place", SRV,
+      "else if (r->f[0]->fd >= 0 || id == NOFID", "else if (id == NOFID", tests=TP),
+    m("partial-walk-is-error", "a walk reports how far it came", SRV,
+      "        return i ? 0 : ret;", "        return ret;", tests=TP),
+    m("partial-walk-makes-fid", "a walk that does not arrive makes no fid", SRV,
+      "    if (ret < 0) {\n        hostdir_put(&s->dir, h);\n        return i ? 0 : ret;\n    }",
+      "    if (ret < 0 && i == 0) {\n        hostdir_put(&s->dir, h);\n        return ret;\n    }",
+      tests=TP),
+    m("walk-forgets-user", "the user of Tattach goes with every walk", SRV,
+      "return fid_add(s, id, r->f[0]->uid, h);", "return fid_add(s, id, 0, h);", tests=TP),
+    m("nobody-is-a-user", "a client may not say who it is", SRV,
+      "f->uid == NOUID ? 0 : f->uid", "f->uid", tests=TP),
+    m("clunk-keeps-fd", "Tclunk closes the file", SRV,
+      "    if (f->fd >= 0)\n        hostdir_close_fd(f->fd);\n", "", tests=TP),
+    m("grow-loses-fids", "every fid moves to the larger table", SRV,
+      "    for (i = 0; i < nr; i++) {\n        for (f = old[i]", "    for (i = 1; i < nr; i++) {\n        for (f = old[i]",
+      tests=TP),
+    m("fids-unlimited", "the guest cannot use up the memory of the host", SRV,
+      "    if (s->nr_fids < MAX_FIDS)\n", "", tests=TP),
+    # ---- 消息的形状 ----
+    m("size-ignored", "the size in the header must be true", SRV, "if (size != in_len) {",
+      "if (0) {", tests=TP),
+    m("reply-room-unchecked", "a change whose reply does not fit is not made", SRV,
+      " || r->room < op->reply_len) {", ") {", tests=TP),
+    m("walk-room-unchecked", "every name adds a qid to the reply", SRV,
+      "if (r->room < 2 + r->nr_names * QID_LEN)", "if (0)", tests=TP),
+    m("trailing-bytes", "a message is as long as its arguments", SRV,
+      "return ok && c.left == 0 ? 0 : -EINVAL;", "return ok ? 0 : -EINVAL;", tests=TP),
+    m("string-with-zero", "the name that was checked is the name that is used", SRV,
+      " || memchr(c->p, 0, len))", ")", tests=TP),
+    m("sixteen-names-refused", "Twalk has up to 16 names", SRV, " || nr > MAX_WALK)", " || nr >= MAX_WALK)", tests=TP),
+    m("missing-fid-errno", "a fid has to exist", SRV,
+      "                return -EBADF;\n            break;", "                return -EINVAL;\n            break;",
+      tests=TP),
+    m("body-too-long", "the body has to fit where it is parsed", SRV,
+      "if (fixed > sizeof(s->body) || ", "if (", tests=TP),
+    # ---- 属性 ----
+    m("version-is-mtime", "two writes can have the same time", SRV,
+      "(t ^ (uint64_t)st->st_size << 20)", "t", tests=TP),
+    m("version-of-inode", "qid.version changes with the content", SRV,
+      "    put(s, r, qid_version(st), 4);", "    put(s, r, (uint32_t)st->st_ino | 1, 4);", tests=TP),
+    m("version-may-be-zero", "0 forbids caching", SRV,
+      "return (uint32_t)(v >> 32) | 1;", "return 0;", tests=TP),
+    m("mode-before-owner", "chown clears the setuid bit", SRV,
+      "    if (ret == 0 && (valid & SET_MODE))\n", "    if (ret == 0 && (valid & SET_MODE) && !(valid & SET_UID))\n",
+      tests=TP),
+    m("special-nsec", "the guest's number is a number", SRV,
+      "t[1] < 1000000000 ? (long)t[1] : -1", "(long)t[1]", tests=TP),
+    m("set-time-is-now", "a time in the request is used", SRV,
+      "    if (!(valid & to))\n", "    if (valid)\n", tests=TP),
+    m("size-by-name", "a file created read-only is writable through its fid", SRV,
+      "ret = !f->writable ? hostdir_truncate", "ret = 1 ? hostdir_truncate", tests=TP),
+    # ---- 文件 ----
+    m("open-twice", "a fid is opened once", SRV,
+      "    if (f->fd >= 0)\n        return -EINVAL;\n    if (f->h->type == S_IFDIR",
+      "    if (f->h->type == S_IFDIR", tests=TP),
+    m("directory-for-writing", "directories are read only", SRV,
+      "if (f->h->type == S_IFDIR && (r->n[0] & (O_ACCMODE | L_TRUNC)))", "if (0)", tests=TP),
+    m("create-keeps-fid", "after Tlcreate the fid is the new file", SRV,
+      "    fid_move(s, f, h);\n    return opened", "    hostdir_put(&s->dir, h);\n    return opened",
+      tests=TP),
+    m("sync-ignored", "O_SYNC reaches the host", SRV,
+      "(f & L_SYNC ? O_SYNC : f & L_DSYNC ? O_DSYNC : 0)", "0", tests=TP),
+    m("append-at-offset", "the host decides where an append goes", SRV,
+      "f->append ? RWF_APPEND : 0", "0", tests=TP),
+    m("append-write-back", "a page of the guest's cache has its own place", SRV,
+      "(flags & L_APPEND) && (flags & O_ACCMODE) == O_WRONLY", "flags & L_APPEND", tests=TP),
+    m("write-count-trusted", "Twrite carries the data it announces", SRV,
+      "    if (r->n[1] != r->data_len) {", "    if (0) {", tests=TP),
+    m("read-past-reply", "a read is limited by the reply", SRV,
+      "    size_t count = r->n[1] < r->room - 4 ? r->n[1] : r->room - 4;\n    ssize_t n;",
+      "    size_t count = r->n[1];\n    ssize_t n;", tests=TP),
+    m("readdir-ignores-offset", "reading goes on where the client says", SRV,
+      "lseek(f->fd, (off_t)r->n[0], SEEK_SET)", "lseek(f->fd, 0, SEEK_CUR)", tests=TP),
+    m("readdir-empty-is-end", "0 bytes mean the end of the directory", SRV,
+      "    if (got > 0 && done == 0)\n", "    if (0)\n", tests=TP),
+    m("fsync-not-slow", "Tfsync waited for the disk", SRV, "    r->slow = true;\n", "", tests=TP),
+    m("lock-held", "nobody else holds the lock", SRV, "put(s, r, LOCK_UNLCK, 1);",
+      "put(s, r, r->n[0], 1);", tests=TP),
+    # ---- 设备 ----
+    m("no-mount-tag-feature", "Linux needs VIRTIO_9P_MOUNT_TAG", DEV,
+      "1ull << VIRTIO_9P_MOUNT_TAG", "0", tests=TV),
+    m("tag-terminated", "tag_len counts the tag only", DEV,
+      "htole16((uint16_t)len)", "htole16((uint16_t)(len + 1))", tests=TV),
+    m("tag-too-long", "256 bytes do not fit", DEV, "len > VIRTIO_P9_TAG_MAX",
+      "len > VIRTIO_P9_TAG_MAX + 1", tests=TV),
+    m("tag-empty", "the guest cannot mount an empty tag", DEV, "len == 0 || ", "", tests=TV),
+    m("reset-keeps-files", "a reset guest left its files open", DEV,
+      "    .reset        = p9_reset,\n", "", tests=TV),
+    # ---- e2e ----
+    m("e2e-no-mount-tag-feature", "Linux does not take the device without the feature", DEV,
+      "1ull << VIRTIO_9P_MOUNT_TAG", "0", suite=E2E),
+    m("e2e-reset-keeps-files", "rebooting with open files gives back every fd", SRV,
+      "            fid_drop(s, s->bucket[i]);", "            s->bucket[i] = s->bucket[i]->next;",
+      suite=E2E),
+]

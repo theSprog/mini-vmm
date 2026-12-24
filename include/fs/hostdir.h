@@ -79,6 +79,8 @@ void hostdir_put(struct hostdir *d, struct hostnode *n);
 
 /* st 里的 uid、gid 已经换成 guest 看到的 */
 int  hostdir_stat(struct hostdir *d, struct hostnode *n, struct stat *st);
+/* 设备节点的编号，按内核对外的 32 位编码。st_rdev 是 glibc 自己的编码，guest 看不懂 */
+uint32_t hostdir_rdev(const struct stat *st);
 int  hostdir_statfs(struct hostnode *n, struct statfs *st);
 /* 返回长度，结果没有结尾的 0；超过 size 的部分截掉 */
 int  hostdir_readlink(struct hostnode *n, char *buf, size_t size);

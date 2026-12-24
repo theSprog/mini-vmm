@@ -13,7 +13,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <linux/fuse.h>
 #include <sys/stat.h>
@@ -23,19 +22,7 @@
 #include "fs/fuse_server.h"
 #include "fs/hostdir.h"
 #include "harness.h"
-
-int vmm_log_level = -1;
-static char g_last_log[512];
-
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "share_dir.h"
 
 /* ------------------------------------------------------------------ */
 /* 客户端                                                              */
@@ -54,31 +41,12 @@ enum { LOOKUP = 1, FORGET, GETATTR, SETATTR, READLINK, SYMLINK, MKNOD = 8, MKDIR
 #define ROOT     1ull
 #define BUF_MAX  (2u << 20)
 
-static char g_tmp[32];         /* 只含本测试建的东西，结束时整个删掉 */
-static char g_share[48];       /* 当前用例共享的目录，每个用例一个新的 */
 static struct fuse_server *g_s;
 static uint8_t  g_req[BUF_MAX], g_rep[BUF_MAX];
 static uint8_t *g_body = g_rep + REPLY;
 static size_t   g_req_len;
 static uint32_t g_uid, g_gid;       /* 发请求的 guest 用户 */
 static bool     g_slow;
-
-/* 把 buf 随意切成最多 8 段，中间可能有空段 */
-static int split(struct iovec *iov, uint8_t *buf, size_t len)
-{
-    int n = 0;
-    size_t k;
-
-    while (len && n < 7) {
-        k = (size_t)rand() % 3 == 0 ? (size_t)rand() % 60 : (size_t)rand() % (len + 1);
-        k = k < len ? k : len;
-        iov[n++] = (struct iovec){ buf, k };
-        buf += k;
-        len -= k;
-    }
-    iov[n++] = (struct iovec){ buf, len };
-    return n;
-}
 
 /* 发出 g_req 里 len 字节的请求，回复最多 room 字节。返回 fuse_server_handle 的结果 */
 static int raw(size_t len, size_t room)
@@ -199,41 +167,11 @@ static int init(uint32_t major, uint32_t minor, uint32_t flags)
     return call(INIT, 0, in, minor < 36 ? 16 : 64, 64);
 }
 
-/* ------------------------------------------------------------------ */
-/* host 侧                                                             */
-/* ------------------------------------------------------------------ */
-
-static void sh(const char *cmd)
-{
-    char full[700];
-
-    snprintf(full, sizeof(full), "set -e; cd %s; %s", g_share, cmd);
-    if (system(full) != 0) {
-        fprintf(stderr, "failed: %s\n", full);
-        exit(2);
-    }
-}
-
-static struct stat host(const char *name)
-{
-    struct stat st = { 0 };
-    char p[300];
-
-    snprintf(p, sizeof(p), "%s/%s", g_share, name);
-    lstat(p, &st);
-    return st;
-}
-
 static unsigned g_base;     /* 只有根目录时的 fd 数 */
 
 static void fresh(void)
 {
-    static unsigned nr;
-
-    snprintf(g_share, sizeof(g_share), "%s/%u", g_tmp, nr++);
-    if (mkdir(g_share, 0755) != 0)
-        exit(2);
-    sh("mkdir dir; echo hello > file; echo inner > dir/inner");
+    share_fresh();
     if (g_s)
         fuse_server_free(g_s);
     CHECK_U64(hostdir_fds(), 0, "fds after free");
@@ -795,14 +733,10 @@ static void test_random(void)
 
 int main(int argc, char **argv)
 {
-    char cmd[100];
-
     T_MAIN_BEGIN();
     T_HANG_GUARD(60);
     srand(1);
-    strcpy(g_tmp, "/tmp/fuse_test.XXXXXX");
-    if (!mkdtemp(g_tmp))
-        return 2;
+    share_begin();
     test_init();
     test_shapes();
     test_references();
@@ -814,8 +748,6 @@ int main(int argc, char **argv)
     test_dev();
     test_random();
     fuse_server_free(g_s);
-    snprintf(cmd, sizeof(cmd), "chmod -R u+rwx %s; rm -rf %s", g_tmp, g_tmp);
-    if (system(cmd) != 0)
-        return 2;
+    share_end();
     return T_SUMMARY();
 }

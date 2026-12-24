@@ -121,11 +121,14 @@ fresh_share
 start_backend "${MAP_SELF[@]}" || { CUR_NAME="start $VFSD"; CUR_BAD=1; end_case; return; }
 share_case "$1：两侧的改动互相可见，重启后重新挂载" "mount -t virtiofs $2 /mnt" \
     --cmd 'echo TAG-$(cat /sys/fs/virtiofs/*/tag)' \
+    "${MAP_GUEST_WRITES[@]}" "${MAP_HOST_WRITES[@]}" \
     --cmd "$(irq_counts hiprio requests.0)" \
     --host "$CLIENT $MON 'info pci'" \
     -- "$VMM" --mode linux --smp 2 --mem 512M --mem-backend memfd \
        --device "$1,vhost-user=$SOCK,tag=$2" --monitor "$MON" --initrd "$INITRD" "$VMLINUX"
 expect_share "$3"
+expect_map_guest_writes
+expect_map_host_writes
 expect_has "$1: vhost-user back end $SOCK (pid $BE_PID)"
 expect_has "$1: file system \"$2\", 1 request queues"
 expect_line "TAG-$2"

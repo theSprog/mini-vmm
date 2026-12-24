@@ -9,7 +9,6 @@
 #include <string.h>
 #include <unistd.h>
 #include <linux/fuse.h>
-#include <sys/sysmacros.h>
 
 #include "vmm.h"
 #include "iov.h"
@@ -221,8 +220,6 @@ static void file_drop(struct fuse_server *s, uint64_t fh)
 
 static void fill_attr(struct fuse_attr *a, const struct stat *st)
 {
-    unsigned maj = major(st->st_rdev), min = minor(st->st_rdev);
-
     *a = (struct fuse_attr){
         .ino       = st->st_ino,
         .size      = (uint64_t)st->st_size,
@@ -237,8 +234,7 @@ static void fill_attr(struct fuse_attr *a, const struct stat *st)
         .nlink     = (uint32_t)st->st_nlink,
         .uid       = st->st_uid,
         .gid       = st->st_gid,
-        /* 内核自己的 dev_t 编码，和 glibc 的不同 */
-        .rdev      = (min & 0xff) | maj << 8 | (min & ~0xffu) << 12,
+        .rdev      = hostdir_rdev(st),
         .blksize   = (uint32_t)st->st_blksize,
     };
 }

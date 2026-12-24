@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="760" height="320" viewBox="0 0 760 320" role="img" aria-label="fid、节点和打开的文件">
+<title>fid、节点和打开的文件</title>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a">
+<rect width="760" height="320" rx="12" fill="#fff"/>
+<rect x="30" y="50" width="180" height="250" rx="10" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="120" y="35" text-anchor="middle" font-size="14">fid（客户端挑号）</text>
+<rect x="60" y="75" width="120" height="44" rx="8" fill="#fff" stroke="#38835b" stroke-width="1.5"/>
+<text x="120" y="102" text-anchor="middle" font-size="14">fid 1</text>
+<rect x="60" y="155" width="120" height="44" rx="8" fill="#fff" stroke="#38835b" stroke-width="1.5"/>
+<text x="120" y="182" text-anchor="middle" font-size="14">fid 2</text>
+<rect x="60" y="235" width="120" height="44" rx="8" fill="#fff" stroke="#38835b" stroke-width="1.5"/>
+<text x="120" y="262" text-anchor="middle" font-size="14">fid 3（已打开）</text>
+<rect x="310" y="50" width="420" height="250" rx="10" fill="#f7f8fa" stroke="#6b7785" stroke-width="1.5"/>
+<text x="520" y="35" text-anchor="middle" font-size="14">服务端持有的 Host fd</text>
+<rect x="340" y="75" width="150" height="44" rx="8" fill="#f3f0fa" stroke="#7a67ad" stroke-width="1.5"/>
+<text x="415" y="102" text-anchor="middle" font-size="14">节点：共享目录</text>
+<rect x="340" y="155" width="150" height="44" rx="8" fill="#f3f0fa" stroke="#7a67ad" stroke-width="1.5"/>
+<text x="415" y="182" text-anchor="middle" font-size="14">节点：hello</text>
+<rect x="560" y="235" width="140" height="44" rx="8" fill="#fff" stroke="#b7792a" stroke-width="1.5"/>
+<text x="630" y="262" text-anchor="middle" font-size="14">能读写的 fd</text>
+<line x1="180" y1="97" x2="335" y2="97" stroke="#4b5968" stroke-width="2" marker-end="url(#a)"/>
+<line x1="180" y1="177" x2="335" y2="177" stroke="#4b5968" stroke-width="2" marker-end="url(#a)"/>
+<path d="M180 250 H270 V188 H335" fill="none" stroke="#4b5968" stroke-width="2" marker-end="url(#a)"/>
+<line x1="180" y1="266" x2="555" y2="266" stroke="#b7792a" stroke-width="2" marker-end="url(#a)"/>
+</g></svg>

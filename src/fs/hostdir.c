@@ -12,6 +12,7 @@
 #include <linux/openat2.h>
 #include <sys/resource.h>
 #include <sys/syscall.h>
+#include <sys/sysmacros.h>
 
 #include "vmm.h"
 #include "fs/hostdir.h"
@@ -266,6 +267,13 @@ int hostdir_stat(struct hostdir *d, struct hostnode *n, struct stat *st)
     st->st_uid = st->st_uid == d->uid ? 0 : HOSTDIR_NOBODY;
     st->st_gid = st->st_gid == d->gid ? 0 : HOSTDIR_NOBODY;
     return 0;
+}
+
+uint32_t hostdir_rdev(const struct stat *st)
+{
+    const unsigned maj = major(st->st_rdev), min = minor(st->st_rdev);
+
+    return (min & 0xff) | maj << 8 | (min & ~0xffu) << 12;
 }
 
 int hostdir_statfs(struct hostnode *n, struct statfs *st)

@@ -239,6 +239,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E53 | vhost-user（`vhost_user_test`、`vhost_user_backend_test` 和 `vhost-user-blk` suite，判据是 QEMU `docs/interop/vhost-user.rst`（消息布局与编号、Ring states、REPLY_ACK、GET_VRING_BASE 之前做完在途请求），OASIS VirtIO 1.3 的 Device Status 与 Block Device，以及两个独立实现 `qemu-storage-daemon` 和 QEMU 的 `vhost-user-blk-pci`）：两头用同一份头文件，互相测只能证明彼此一致，所以单元测试的对端另写一份编号和布局，e2e 里 front end 对 QEMU 的后端、back end 对 QEMU 的 front end；front end 层面，每条设置消息都要求应答，KICK 最后发，停环前等 used.idx 追上 avail.idx、后端断开或报错时不再等，断开后设备要求复位且不能重新协商，非磁盘的设备类型走同一份代码；back end 层面，三套地址互不相同时换算正确，越界的 buffer 只弄坏环，启动与启用分开控制，换内存表不影响运行中的环；真实 guest 上，数据路径不经过 VMM，重启时在途请求先做完，后端被杀时报出是哪一个且 VM 继续运行 | **PASS** — `vhost_user_test`；`vhost_user_backend_test`；`vhost-user-blk`。对照：mutant 全部变红（`tests/mutate.py vhost-user-blk`） | `make test unit vhost-user-blk`；`tests/mutate.py vhost-user-blk` |
 | E54 | virtio-fs（`vhost_user_test` 的文件系统用例和 `virtio-fs` suite，判据是 OASIS VirtIO 的 File System Device，以及独立实现 virtiofsd 和 Linux 的 virtiofs 驱动）：请求由 virtiofsd 解释，VMM 只负责队列和配置空间，单元测试核对队列总数是 hiprio 加上 vCPU 数与后端余量中较小的、`num_request_queues` 不含 hiprio、tag 占满 36 字节、后端只有一个队列时拒绝；e2e 的 oracle 是两侧一致：同一条命令在 guest 挂载点和 host 目录各执行一次并逐行比较，每类改动再核对一个具体结果，因为两边都没变时也相同；host 的改动只在 guest 向它核对时可见，所以等过 virtiofsd 的缓存期限再比较，mmap 用例靠 `fstat` 触发核对 | **PASS** — `vhost_user_test`；`virtio-fs`。对照：mutant 全部变红（`tests/mutate.py virtio-fs`） | `make test unit virtio-fs`；`tests/mutate.py virtio-fs` |
 | E55 | 内置的 virtio-fs 后端（`hostdir_test`、`fuse_server_test`、`virtio_fs_test` 和 `virtio-fs-server` suite，判据是 `linux/fuse.h` 与 Linux 的客户端、POSIX 文件语义、OASIS VirtIO 的 File System Device）：e2e 用的文件操作与 `virtio-fs` 是同一份，所以独立实现 virtiofsd 就是对照；Linux 驱动不会发出的请求（伪造的编号、名字里的 `..` 和 `/`、长度不符、名字没有结尾）只能在单元测试里构造，目录外放一个哨兵文件，随机请求之后它的内容、权限和链接数不变，并且要求每种请求至少成功过一次，否则“没有越界”可能只是请求全被拒绝；资源的判据是持有的 fd 数，guest 归还全部引用后必须等于挂载前；协议结构体的长度在测试里另写一份，因为编译机的头文件可能比 guest 的协议新 | **PASS** — `hostdir_test`、`fuse_server_test`、`virtio_fs_test`；`virtio-fs-server`。对照：mutant 全部变红（`tests/mutate.py virtio-fs-server`） | `make test unit virtio-fs-server`；`tests/mutate.py virtio-fs-server` |
+| E56 | virtio-9p（`p9_server_test`、`virtio_9p_test` 和 `virtio-9p` suite，判据是 Plan 9 手册第 5 节、Linux 的 9P 客户端和 `net/9p/trans_virtio.c`、POSIX 文件语义）：9P2000.L 没有正式规范，所以消息格式以 Linux 的客户端为准，e2e 用的文件操作与 `virtio-fs` 是同一份，两种协议互为对照；fid 的规则（不能指到正在用的号码、走不完的 Twalk 不产生新 fid）Linux 驱动不会触犯，只能在单元测试里构造；随机请求之后目录外的哨兵文件不变，并且每种请求至少成功过一次；guest 映射着的文件看不到 host 的改动是协议的限制，不作要求，只要求 guest 写进映射的内容到达 host | **PASS** — `p9_server_test`、`virtio_9p_test`；`virtio-9p`。对照：mutant 全部变红（`tests/mutate.py virtio-9p`） | `make test unit virtio-9p`；`tests/mutate.py virtio-9p` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
@@ -292,6 +293,8 @@ make test virtio-fs                # E54
 tests/mutate.py virtio-fs          # E54 对照（含 e2e mutant）
 make test virtio-fs-server         # E55
 tests/mutate.py virtio-fs-server   # E55 对照（含 e2e mutant）
+make test virtio-9p                # E56
+tests/mutate.py virtio-9p          # E56 对照（含 e2e mutant）
 make test virtio-mmio              # E47（vDPA 用例的模拟设备由 sudo tools/setup_vdpa.sh 创建）
 tests/mutate.py virtio-mmio        # E47 对照（含 e2e mutant，基线要求 vDPA 用例不 SKIP）
 make test virtqueue-packed         # E48

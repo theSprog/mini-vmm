@@ -8,6 +8,7 @@
 DIR = "src/fs/hostdir.c"
 SRV = "src/fs/fuse_server.c"
 DEV = "src/virtio/fs.c"
+MQ = "src/virtio/msgq.c"
 IOV = "src/iov.c"
 GLUE = "src/virtio/fs_device.c"
 TD = ["hostdir_test"]
@@ -114,8 +115,8 @@ MUTANTS = [
       "        flags = RWF_APPEND;", "        flags = 0;", tests=TS),
     m("append-write-back", "a page of the guest's cache has its own place", SRV,
       " && !(a->write_flags & FUSE_WRITE_CACHE)", "", tests=TS),
-    m("rdev-by-glibc", "device numbers have the kernel's encoding", SRV,
-      "(min & 0xff) | maj << 8 | (min & ~0xffu) << 12", "(uint32_t)min | maj << 20", tests=TS),
+    m("rdev-by-glibc", "device numbers have the kernel's encoding", DIR,
+      "(min & 0xff) | maj << 8 | (min & ~0xffu) << 12", "min | maj << 20", tests=TS),
     m("readdir-ignores-offset", "reading goes on where the client says", SRV,
       "lseek(f->fd, (off_t)a->offset, SEEK_SET)", "lseek(f->fd, 0, SEEK_CUR)", tests=TS),
     m("readdirplus-counts-lost-entry", "an entry that does not fit is not counted", SRV,
@@ -127,17 +128,17 @@ MUTANTS = [
     m("copy-unbounded", "one copy must not hold up every other device", SRV,
       "a->len < COPY_MAX ? a->len : COPY_MAX", "a->len", tests=TS),
     # ---- 设备 ----
-    m("used-len-is-buffer", "used len is what the device wrote", DEV,
+    m("used-len-is-buffer", "used len is what the device wrote", MQ,
       "vq_push(q, e, (uint32_t)written);",
       "vq_push(q, e, (uint32_t)vq_seg_len(in, e->n_in));", tests=TV),
-    m("no-reply-room-ignored", "a chain without room for a reply breaks the queue", DEV,
+    m("no-reply-room-ignored", "a chain without room for a reply breaks the queue", MQ,
       "    if (written < 0) {", "    if (written < -1) {", tests=TV),
-    m("no-batch-limit", "vCPUs get the lock between batches", DEV,
+    m("no-batch-limit", "vCPUs get the lock between batches", MQ,
       "left -= cost < left ? cost : left;", "(void)cost;", tests=TV),
-    m("size-not-counted", "a large request is worth many small ones", DEV,
+    m("size-not-counted", "a large request is worth many small ones", MQ,
       "1 + (unsigned)(bytes / 65536)", "1", tests=TV),
-    m("slow-not-counted", "a request that waited for the disk ends the batch", DEV,
-      "slow ? VIRTIO_FS_BATCH : ", "", tests=TV),
+    m("slow-not-counted", "a request that waited for the disk ends the batch", MQ,
+      "slow ? VIRTIO_MSGQ_BATCH : ", "", tests=TV),
     m("reset-keeps-files", "a reset guest left its files open", DEV,
       "    .reset        = fs_reset,\n", "", tests=TV),
     m("queue-per-vcpu", "a request queue for each vCPU", DEV,
