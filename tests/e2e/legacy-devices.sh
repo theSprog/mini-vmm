@@ -62,8 +62,10 @@ CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 90 \
 CUR_RC=$?
 expect_rc 0
 
-# 串口：autoconfig 认成 16550A，IRQ 写死 4
-expect_has "serial8250: ttyS0 I/O:0x3f8 (irq = 4, base_baud = 115200) is a 16550A"
+# 串口：ACPI 的 COM1 给出端口和 IRQ 4，autoconfig 认成 16550A。
+# 行首是注册这个口的设备名（serial8250 平台设备或 ACPI 的 PNP0501 设备
+# 00:00），取决于内核里两条探测路径谁先跑，不钉住。
+expect_re "ttyS0 I/O:0x3f8 \(irq = 4, base_baud = 115200\) is a 16550A"
 expect_has "SER-16550A"
 # 另外三个 ISA 口没人应答，必须是 unknown 而不是被误认
 expect_has "SER1-unknown"

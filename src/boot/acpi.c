@@ -20,6 +20,7 @@
 #include "devices/acpi_pm.h"
 #include "devices/pvpanic.h"
 #include "devices/rtc.h"
+#include "devices/serial8250.h"
 #include "boot/aml.h"
 #include "pci/pci.h"
 
@@ -228,6 +229,7 @@ _Static_assert(sizeof(struct acpi_facs) == 64, "facs size");
 #define RES_DWORD_ADDRESS    0x87    /* DWord Address Space Descriptor */
 #define RES_END_TAG          0x79    /* 小型描述符，类型 0xF，长度 1 */
 #define RES_IO_PORT          0x47    /* 小型描述符，类型 0x8，长度 7（6.4.2.5） */
+#define RES_IRQ              0x22    /* 小型描述符，类型 0x4，长度 2（6.4.2.1） */
 #define RES_MEM32_FIXED      0x86    /* 32-Bit Fixed Memory Range Descriptor（6.4.3.4） */
 #define RES_EXT_IRQ          0x89    /* Extended Interrupt Descriptor（6.4.3.6） */
 #define RES_MEM32_FIXED_LEN  9
@@ -370,6 +372,48 @@ static void build_pvpanic(struct aml *a)
     aml_close(a, dev);
 }
 
+/* COM1（devices/serial8250.c）：
+ *   Device (COM1) {
+ *     Name (_HID, EisaId ("PNP0501"))
+ *     Name (_UID, 0)
+ *     Name (_CRS, ResourceTemplate () {
+ *       IO (Decode16, 0x3F8, 0x3FF, 1, 8)
+ *       IRQNoFlags () { 4 }
+ *     })
+ *   }
+ * Linux 的 8250_pnp 驱动按 _HID 绑定，端口、范围和中断都从 _CRS 取。中断用
+ * 2 字节的 IRQ 描述符：ACPICA 给这种描述符的缺省属性是边沿触发、高有效
+ * （acpi_rs_get_irq），正是 ISA UART 的接线，也不需要像 Extended Interrupt
+ * 那样手写 flags 位。IRQ 号必须是 VMM 真的接了线的那条，见
+ * machine.c 里 com1.irq_set 的赋值。 */
+static void build_com1(struct aml *a)
+{
+    uint8_t buf[32];
+    struct aml r;
+    size_t dev;
+
+    aml_init(&r, buf, sizeof(buf));
+    aml_byte(&r, RES_IO_PORT);
+    aml_byte(&r, RES_IO_DECODE16);
+    aml_word(&r, SERIAL_COM1_BASE);
+    aml_word(&r, SERIAL_COM1_BASE + SERIAL_NR_REGS - 1);
+    aml_byte(&r, 1);                        /* _ALN */
+    aml_byte(&r, SERIAL_NR_REGS);           /* _LEN */
+    aml_byte(&r, RES_IRQ);
+    aml_word(&r, 1u << SERIAL_COM1_IRQ);    /* 位图：IRQ 号即 bit 号 */
+    aml_byte(&r, RES_END_TAG);
+    aml_byte(&r, 0);
+
+    dev = aml_device(a, "COM1");
+    aml_name_decl(a, "_HID");
+    aml_int(a, aml_eisaid("PNP0501"));
+    aml_name_decl(a, "_UID");
+    aml_int(a, 0);
+    aml_name_decl(a, "_CRS");
+    aml_buffer(a, r.buf, r.len);
+    aml_close(a, dev);
+}
+
 /* virtio-mmio（virtio/mmio_transport.h），第 n 个设备：
  *   Device (VRnn) {
  *     Name (_HID, "LNRO0005")
@@ -426,6 +470,7 @@ static void build_virtio_mmio(struct aml *a, unsigned n, const struct boot_virti
  *       Name (_CRS, ResourceTemplate () { ... })
  *       Name (_PRT, Package () { ... })
  *     }
+ *     Device (COM1) { ... }               ISA 串口
  *     Device (PEVT) { ... }               挂了 pvpanic 时才有
  *     Device (VRnn) { ... }               每个经 ACPI 描述的 virtio-mmio 设备
  *   }
@@ -459,6 +504,7 @@ static int build_dsdt_aml(const struct boot_devices *devs, uint8_t *out,
     build_pci0_crs(&a);
     build_pci0_prt(&a);
     aml_close(&a, dev);
+    build_com1(&a);
     if (devs->pvpanic)
         build_pvpanic(&a);
     for (i = 0; i < devs->nr_virtio_mmio; i++)

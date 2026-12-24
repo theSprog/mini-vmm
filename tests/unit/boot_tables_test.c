@@ -915,6 +915,32 @@ static void check_pvpanic(const struct platform *acpi, bool want)
     }
 }
 
+/* COM1（devices/serial8250.h）：DSDT 里固定有一个 Device (COM1)，_HID 是
+ * EisaId("PNP0501")，_CRS 是 IO(Decode16, 0x3f8, 0x3ff, 1, 8) 加 2 字节的
+ * IRQ 描述符（0x22 加 16 位位图，第 4 位），后面跟 End Tag。缺了它，guest
+ * 的 8250 驱动只能自己探中断号（autoconfig_irq），会在串口上写出探测字节
+ * 0xff；_CRS 里的端口和中断必须和 VMM 挂的 serial8250 一致。 */
+static void check_com1(const struct platform *acpi)
+{
+    static const uint8_t hid[] = {
+        0x08, '_', 'H', 'I', 'D', 0x0c, 0x41, 0xd0, 0x05, 0x01,
+    };
+    static const uint8_t crs[] = {
+        0x47, 0x01, 0xf8, 0x03, 0xff, 0x03, 0x01, 0x08,
+        0x22, 0x10, 0x00,
+        0x79, 0x00,
+    };
+
+    if (!acpi->dsdt_aml)
+        return;
+    CHECK(memmem(acpi->dsdt_aml, acpi->dsdt_aml_len, "COM1", 4) != NULL,
+          "DSDT has no Device (COM1)");
+    CHECK(memmem(acpi->dsdt_aml, acpi->dsdt_aml_len, hid, sizeof(hid)) != NULL,
+          "COM1: DSDT has no Name(_HID, EisaId(\"PNP0501\"))");
+    CHECK(memmem(acpi->dsdt_aml, acpi->dsdt_aml_len, crs, sizeof(crs)) != NULL,
+          "COM1: DSDT has no IO(0x3f8, len 8) + IRQ(4)");
+}
+
 int main(int argc, char **argv)
 {
     static const int cpu_counts[] = { 1, 2, 4, VMM_MAX_VCPUS };
@@ -958,6 +984,7 @@ int main(int argc, char **argv)
         check_acpi(rsdp, n, &acpi);
         check_consistency(&mp, &acpi, n);
         check_pvpanic(&acpi, g_acpi.pvpanic);
+        check_com1(&acpi);
         check_virtio_mmio(&acpi, &g_acpi);
         check_boot_params(&vm, rsdp, cmdline);
         if (dump_dir && n == 4)
