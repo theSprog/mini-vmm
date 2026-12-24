@@ -12,6 +12,7 @@
  */
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "vmm.h"
@@ -263,6 +264,32 @@ static void case_mac(void)
     opts_free(&o);
 }
 
+static void case_bus(void)
+{
+    static const char *const bad[] = { "bus=s0", "bus=.0", "bus=", "bus=s0.1", "bus=0" };
+    struct opts o;
+    char *id;
+    size_t i;
+
+    T_CASE("bus=：控制器的 id 加 .0，没写时是 NULL");
+    CHECK_U64(opts_parse(&o, "--device", "bus=my.ctl.0", NULL), VMM_OK, "parse");
+    CHECK_U64(opts_get_bus(&o, &id), VMM_OK, "well formed");
+    CHECK(id && !strcmp(id, "my.ctl"), "id");
+    free(id);
+    opts_free(&o);
+    CHECK_U64(opts_parse(&o, "--device", "a=1", NULL), VMM_OK, "parse");
+    CHECK_U64(opts_get_bus(&o, &id), VMM_OK, "absent");
+    CHECK(!id, "NULL");
+    opts_free(&o);
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK_U64(opts_parse(&o, "--device", bad[i], NULL), VMM_OK, "parse %s", bad[i]);
+        CHECK_U64(opts_get_bus(&o, &id), VMM_ERR_INVAL, "\"%s\" rejected", bad[i]);
+        CHECK(strstr(g_last_log, "must be the id of a controller followed by .0") != NULL,
+              "message: \"%s\"", g_last_log);
+        opts_free(&o);
+    }
+}
+
 static void case_id(void)
 {
     T_CASE("id 规则同 QEMU 的 id_wellformed：字母开头，其后字母、数字或 -._");
@@ -292,6 +319,7 @@ int main(int argc, char **argv)
     case_bool();
     case_uint();
     case_mac();
+    case_bus();
     case_id();
     return T_SUMMARY();
 }

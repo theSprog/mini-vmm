@@ -775,23 +775,6 @@ static void port_free(struct vser_port *p)
     free(p);
 }
 
-/* bus= 的写法沿用 QEMU：virtio-serial 设备 id 加 ".0" */
-static int parse_bus(const struct opts *o, struct vser_port *p)
-{
-    const char *bus = opts_get(o, "bus");
-    size_t n;
-
-    if (!bus)
-        return VMM_OK;
-    n = strlen(bus);
-    if (n < 3 || strcmp(bus + n - 2, ".0")) {
-        vmm_err("--device %s: bus=%s must be <virtio-serial id>.0", o->arg, bus);
-        return VMM_ERR_INVAL;
-    }
-    p->bus_name = strndup(bus, n - 2);
-    return p->bus_name ? VMM_OK : VMM_ERR_NOMEM;
-}
-
 static int parse_name(const struct opts *o, struct vser_port *p)
 {
     const char *name = opts_get(o, "name");
@@ -825,7 +808,7 @@ static int port_create(const struct opts *o, void **dev, bool console)
         r = VMM_ERR_INVAL;
     }
     if (r == VMM_OK)
-        r = parse_bus(o, p);
+        r = opts_get_bus(o, &p->bus_name);
     if (r == VMM_OK)
         r = parse_name(o, p);
     if (r != VMM_OK) {

@@ -15,6 +15,7 @@
 #include "virtio/net.h"
 #include "virtio/p9_device.h"
 #include "virtio/rng.h"
+#include "virtio/scsi_device.h"
 #include "virtio/serial.h"
 
 static const struct vmm_device_type *const device_types[] = {
@@ -23,6 +24,7 @@ static const struct vmm_device_type *const device_types[] = {
     &edu_device_type,
     &pci_test_device_type,
     &pvpanic_device_type,
+    &scsi_hd_device_type,
     &virtio_9p_pci_device_type,
     &virtio_9p_mmio_device_type,
     &virtio_blk_pci_device_type,
@@ -33,6 +35,8 @@ static const struct vmm_device_type *const device_types[] = {
     &virtio_net_mmio_device_type,
     &virtio_rng_pci_device_type,
     &virtio_rng_mmio_device_type,
+    &virtio_scsi_pci_device_type,
+    &virtio_scsi_mmio_device_type,
     &virtio_serial_pci_device_type,
     &virtio_serial_mmio_device_type,
     &virtconsole_device_type,

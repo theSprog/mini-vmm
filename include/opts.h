@@ -68,6 +68,10 @@ int  opts_get_mac(const struct opts *o, const char *key, const char *def, uint8_
 int  opts_get_uint(const struct opts *o, const char *key, unsigned min,
                    unsigned max, unsigned def, unsigned *out);
 
+/* 控制器上的设备用 bus= 指定挂在哪个控制器上，写法沿用 QEMU：控制器的 id 加 ".0"（它的
+ * 第一条总线）。*id 是去掉 ".0" 之后的 id，调用者释放；没写 bus= 时是 NULL */
+int  opts_get_bus(const struct opts *o, char **id);
+
 /* id= 的取值规则，沿用 QEMU 的 id_wellformed（util/id.c）：字母开头，其后
  * 是字母、数字或 "-._"，这样从 QEMU 搬过来的命令行里的 id 都能直接用 */
 bool opts_id_wellformed(const char *id);

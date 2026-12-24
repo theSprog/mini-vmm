@@ -202,6 +202,21 @@ int opts_get_uint(const struct opts *o, const char *key, unsigned min,
     return VMM_OK;
 }
 
+int opts_get_bus(const struct opts *o, char **id)
+{
+    const char *bus = opts_get(o, "bus");
+    size_t n;
+
+    *id = NULL;
+    if (!bus)
+        return VMM_OK;
+    n = strlen(bus);
+    if (n < 3 || strcmp(bus + n - 2, ".0"))
+        return opts_fail(o, "bus=%s must be the id of a controller followed by .0", bus);
+    *id = strndup(bus, n - 2);
+    return *id ? VMM_OK : VMM_ERR_NOMEM;
+}
+
 bool opts_id_wellformed(const char *id)
 {
     size_t i;

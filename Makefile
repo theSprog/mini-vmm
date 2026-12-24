@@ -93,6 +93,10 @@ SRCS := \
 	src/virtio/msgq.c \
 	src/virtio/p9.c \
 	src/virtio/p9_device.c \
+	src/scsi/target.c \
+	src/scsi/disk.c \
+	src/virtio/scsi.c \
+	src/virtio/scsi_device.c \
 	src/virtio/fs.c \
 	src/virtio/fs_config.c \
 	src/virtio/fs_device.c \
@@ -329,6 +333,8 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_fs_test \
              $(BUILD)/tests/p9_server_test \
              $(BUILD)/tests/virtio_9p_test \
+             $(BUILD)/tests/scsi_test \
+             $(BUILD)/tests/virtio_scsi_test \
              $(BUILD)/tests/virtio_net_test \
              $(BUILD)/tests/virtio_serial_test \
              $(BUILD)/tests/chardev_test \
@@ -517,6 +523,18 @@ $(BUILD)/tests/p9_server_test: tests/unit/p9_server_test.c $(P9_SRCS)
 
 $(BUILD)/tests/virtio_9p_test: tests/unit/virtio_9p_test.c src/virtio/p9.c src/virtio/msgq.c \
                                $(P9_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+SCSI_SRCS := src/scsi/target.c src/scsi/disk.c src/iov.c
+
+$(BUILD)/tests/scsi_test: tests/unit/scsi_test.c $(SCSI_SRCS) src/block/blockdev.c src/backend.c \
+                          src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+
+$(BUILD)/tests/virtio_scsi_test: tests/unit/virtio_scsi_test.c src/virtio/scsi.c src/virtio/msgq.c \
+                                 $(SCSI_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 
