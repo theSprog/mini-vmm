@@ -189,19 +189,19 @@ static void err_fire(void *opaque, int fd, uint32_t events)
 /* 打开与关闭                                                          */
 /* ------------------------------------------------------------------ */
 
-/* 每个 RAM slot 一项的内存表，调用方 free */
+/* 每个内存 slot 一项的内存表，调用方 free */
 static struct vhost_memory *build_mem_table(struct vmm_vm *vm)
 {
     const struct vmm_mem_slot *s;
     struct vhost_memory *m;
     unsigned n = 0;
 
-    for (s = mem_next_ram_slot(vm, 0); s; s = mem_next_ram_slot(vm, s->gpa + s->size))
+    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
         n++;
     m = calloc(1, sizeof(*m) + n * sizeof(m->regions[0]));
     if (!m)
         return NULL;
-    for (s = mem_next_ram_slot(vm, 0); s; s = mem_next_ram_slot(vm, s->gpa + s->size))
+    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
         m->regions[m->nregions++] = (struct vhost_memory_region){
             .guest_phys_addr = s->gpa,
             .memory_size     = s->size,
@@ -250,6 +250,7 @@ int vhost_net_init(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *n
     unsigned p;
     int r = mem ? VMM_OK : VMM_ERR_NOMEM;
 
+    mem_share_layout(vm, vd->name);
     vn->vd = vd;
     vn->nd = nd;
     vn->nr_pairs = nd->nr_queues;

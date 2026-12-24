@@ -230,7 +230,7 @@ static int iotlb_send(struct vdpa_dev *v, uint8_t type, uint64_t iova, uint64_t 
     return VMM_ERR_SYS;
 }
 
-/* 每个 RAM slot 映射成 iova=GPA。设备支持批量时包成一批，硬件设备每批只
+/* 每个内存 slot 映射成 iova=GPA。设备支持批量时包成一批，硬件设备每批只
  * 更新一次页表 */
 static int map_ram(struct vdpa_dev *v, struct vmm_vm *vm, uint64_t backend)
 {
@@ -243,9 +243,10 @@ static int map_ram(struct vdpa_dev *v, struct vmm_vm *vm, uint64_t backend)
         return VMM_ERR_SYS;
     if (batch && iotlb_send(v, VHOST_IOTLB_BATCH_BEGIN, 0, 0, 0))
         return VMM_ERR_SYS;
-    for (s = mem_next_ram_slot(vm, 0); s && r == VMM_OK; s = mem_next_ram_slot(vm, s->gpa + s->size)) {
+    mem_share_layout(vm, v->vd.name);
+    for (s = mem_next_slot(vm, 0); s && r == VMM_OK; s = mem_next_slot(vm, s->gpa + s->size)) {
         if (s->gpa < range.first || s->gpa + s->size - 1 > range.last) {
-            vmm_err("%s: guest RAM 0x%llx-0x%llx is outside the IOVA range 0x%llx-0x%llx "
+            vmm_err("%s: guest memory 0x%llx-0x%llx is outside the IOVA range 0x%llx-0x%llx "
                     "the vDPA device can address", v->vd.name, (unsigned long long)s->gpa,
                     (unsigned long long)(s->gpa + s->size - 1),
                     (unsigned long long)range.first, (unsigned long long)range.last);

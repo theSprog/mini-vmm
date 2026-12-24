@@ -10,6 +10,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <sys/file.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 
 #include "vmm.h"
@@ -393,6 +394,19 @@ int blk_write_zeroes(struct blockdev *bd, uint64_t offset, uint64_t len,
         bd->stats.zero_bytes += len;
     }
     return r;
+}
+
+int blk_map(struct blockdev *bd, void **hva)
+{
+    void *p = mmap(NULL, bd->size, PROT_READ | PROT_WRITE, MAP_SHARED, bd->fd, 0);
+
+    if (p == MAP_FAILED) {
+        vmm_err("drive %s: mmap %llu bytes: %s", bd->id, (unsigned long long)bd->size,
+                strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    *hva = p;
+    return VMM_OK;
 }
 
 void blockdev_close(struct blockdev *bd)

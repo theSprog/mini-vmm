@@ -120,11 +120,15 @@ int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
 #define RAM_SIZE 0x40000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 
-/* mem_next_ram_slot 交出的 RAM，用例可以改 */
+/* mem_next_slot 交出的内存，用例可以改 */
 static struct vmm_mem_slot g_slots[2];
 static unsigned g_nr_slots;
 
-const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
+/* 内存布局交给过谁 */
+static const char *g_shared_with;
+void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
+
+const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
 {
     unsigned i;
 
@@ -669,6 +673,7 @@ static void case_open(void)
     check_update(1ULL << 32, 0x2000, g_ram + 0x1000);
     CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
     CHECK_U64(iotlb_next().type, 0, "nothing more");
+    CHECK(g_shared_with && !strcmp(g_shared_with, "vdpa-test"), "layout given to %s", g_shared_with);
 
     CHECK(g_v.vd.offloaded, "offloaded");
     CHECK_U64(g_v.vd.nr_queues, NR_VQS, "queue count from the device");

@@ -106,7 +106,11 @@ static struct vmm_mem_slot g_slots[VHOST_USER_MAX_REGIONS + 1];
 static unsigned g_nr_slots;
 static struct vmm_vm g_vm;
 
-const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
+/* 内存布局交给过谁 */
+static const char *g_shared_with;
+void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
+
+const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
 {
     unsigned i;
 
@@ -139,8 +143,10 @@ static void ram_init(void)
     if (g_ram == MAP_FAILED)
         exit(2);
     g_nr_slots = 2;
-    g_slots[0] = (struct vmm_mem_slot){ .gpa = 0, .size = PART, .hva = g_ram };
-    g_slots[1] = (struct vmm_mem_slot){ .gpa = HIGH_GPA, .size = PART, .hva = g_ram + PART };
+    g_slots[0] = (struct vmm_mem_slot){ .gpa = 0, .size = PART, .hva = g_ram,
+                                        .fd = g_vm.mem.ram_fd };
+    g_slots[1] = (struct vmm_mem_slot){ .gpa = HIGH_GPA, .size = PART, .hva = g_ram + PART,
+                                        .fd = g_vm.mem.ram_fd, .fd_offset = PART };
 }
 
 /* 环 0 在低的一段，环 1 起在高的一段 */
@@ -684,6 +690,21 @@ static void test_open(void)
     CHECK_U64(r[7], PART, "region 1: file offset");
     fstat(g_vm.mem.ram_fd, &st);
     CHECK(g_p.mem_ino[0] == st.st_ino && g_p.mem_ino[1] == st.st_ino, "both fds are guest RAM");
+    CHECK(g_shared_with && !strcmp(g_shared_with, "blk"), "layout given to %s", g_shared_with);
+
+    T_CASE("memory a device added is a region with its own file");
+    peer_fresh();
+    g_slots[2] = (struct vmm_mem_slot){ .gpa = 2 * HIGH_GPA, .size = 0x1000, .hva = g_ram + 0x3000,
+                                        .fd = memfd_create("dev", MFD_CLOEXEC), .fd_offset = 0 };
+    g_nr_slots = 3;
+    CHECK(open_blk(0) == VMM_OK && strstr(g_p.log, "MEM:3/3"), "three regions: %s", g_p.log);
+    CHECK_U64(r[8], 2 * HIGH_GPA, "region 2: GPA");
+    CHECK_U64(r[10], (uintptr_t)g_ram + 0x3000, "region 2: address in this process");
+    CHECK_U64(r[11], 0, "region 2: offset in its own file");
+    fstat(g_slots[2].fd, &st);
+    CHECK(g_p.mem_ino[2] == st.st_ino && g_p.mem_ino[0] != st.st_ino, "and its own fd");
+    close(g_slots[2].fd);
+    g_nr_slots = 2;
 
     T_CASE("the number of queues");
     peer_fresh();
@@ -752,7 +773,9 @@ static void test_open_refused(void)
 
         for (i = 0; i <= VHOST_USER_MAX_REGIONS; i++)
             g_slots[i] = (struct vmm_mem_slot){ .gpa = i * 0x2000ull, .size = 0x1000,
-                                                .hva = g_ram + i * 0x1000 };
+                                                .hva = g_ram + i * 0x1000,
+                                                .fd = g_vm.mem.ram_fd,
+                                                .fd_offset = i * 0x1000 };
         peer_fresh();
         g_nr_slots = 8;
         CHECK(open_blk(0) == VMM_OK && strstr(g_p.log, "MEM:8/8"), "8 fit: %s", g_p.log);

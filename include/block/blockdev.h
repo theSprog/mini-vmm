@@ -2,13 +2,14 @@
  *
  * 分层：磁盘控制器（AHCI，以后的 NVMe、virtio-blk）是前端，只和 guest 的
  * 寄存器、命令结构、DMA 打交道；后端负责把字节读写到 host 上的镜像文件。
- * 前端不碰后端 fd，后端不认识扇区、命令和寄存器，两者之间只有五个动作：
+ * 前端不碰后端 fd，后端不认识扇区、命令和寄存器，两者之间只有这些动作：
  *
  *   读   blk_preadv        从字节偏移 offset 读满整个 iovec
  *   写   blk_pwritev       把整个 iovec 写到 offset
  *   刷盘 blk_flush         之前写入的数据落到稳定存储
  *   丢弃 blk_discard       这段内容不再需要，host 可以收回空间
  *   清零 blk_write_zeroes  这段之后必须读出 0
+ *   映射 blk_map           把内容变成内存，之后的读写不再经过后端
  *
  * 丢弃和清零是两个动作，因为保证不同：丢弃只是提示，后端做不到也不影响正确性，
  * 之后读出什么没有约定；清零是数据操作，后端没有快捷办法时也必须逐字节写 0。
@@ -112,6 +113,10 @@ int  blk_discard(struct blockdev *bd, uint64_t offset, uint64_t len);
  * blk_pwritev */
 int  blk_write_zeroes(struct blockdev *bd, uint64_t offset, uint64_t len,
                       bool unmap);
+
+/* 把整个镜像以 MAP_SHARED 映射成可读写的内存，*hva 归调用方。通过它的改动是文件页
+ * 缓存里的脏页，blk_flush 照样让它们落盘，但不计入 stats。不能用在只读盘上 */
+int  blk_map(struct blockdev *bd, void **hva);
 
 /* 打印统计并关闭 fd，在所有 vCPU 停下之后调用 */
 void blockdev_close(struct blockdev *bd);

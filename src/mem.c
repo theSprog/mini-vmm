@@ -34,6 +34,13 @@ int mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
         return VMM_ERR_INVAL;
     }
 
+    if (m->shared_with) {
+        vmm_err("mem_add_region: %s already got its copy of the guest memory layout; "
+                "devices that add memory must come before it on the command line",
+                m->shared_with);
+        return VMM_ERR_INVAL;
+    }
+
     /* 与已有 slot 重叠检查：KVM 自己也会拒绝，但它的报错是 EINVAL，
      * 我们在这里拦下来能给出更有用的信息。 */
     for (i = 0; i < VMM_MEM_MAX_SLOTS; i++) {
@@ -66,6 +73,8 @@ int mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
     s->hva        = hva;
     s->flags      = flags;
     s->mmap_owned = mmap_owned;
+    s->fd         = -1;
+    s->fd_offset  = 0;
     s->ram        = false;
     s->used       = true;
 
@@ -84,14 +93,46 @@ int mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
     return VMM_OK;
 }
 
-/* 注册一段 RAM slot。失败时由调用方 mem_destroy() 回收已注册的部分。 */
-static int add_ram(struct vmm_vm *vm, uint64_t gpa, uint64_t size, void *hva)
+/* 注册一段 RAM slot，offset 是它在 ram_fd 里的偏移。失败时由调用方
+ * mem_destroy() 回收已注册的部分。 */
+static int add_ram(struct vmm_vm *vm, uint64_t gpa, uint64_t size, void *hva, uint64_t offset)
+{
+    int r = mem_add_region(vm, gpa, size, hva, 0, true);
+
+    if (r == VMM_OK) {
+        struct vmm_mem_slot *s = mem_find_slot(vm, gpa);
+
+        s->ram       = true;
+        s->fd        = vm->mem.ram_fd;
+        s->fd_offset = offset;
+    }
+    return r;
+}
+
+int mem_add_file(struct vmm_vm *vm, uint64_t gpa, uint64_t size, void *hva, int fd)
 {
     int r = mem_add_region(vm, gpa, size, hva, 0, true);
 
     if (r == VMM_OK)
-        mem_find_slot(vm, gpa)->ram = true;
+        mem_find_slot(vm, gpa)->fd = fd;
     return r;
+}
+
+uint64_t mem_free_gpa(struct vmm_vm *vm)
+{
+    const struct vmm_mem_slot *s;
+    uint64_t end = VMM_MEM_HIGH_START;
+
+    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
+        if (s->gpa + s->size > end)
+            end = s->gpa + s->size;
+    return ALIGN_UP(end, 1ULL << 30);
+}
+
+void mem_share_layout(struct vmm_vm *vm, const char *who)
+{
+    if (!vm->mem.shared_with)
+        vm->mem.shared_with = who;
 }
 
 int mem_init(struct vmm_vm *vm, uint64_t ram_size)
@@ -115,14 +156,14 @@ int mem_init(struct vmm_vm *vm, uint64_t ram_size)
 
     /* 每个 slot 只 munmap 自己那一段，所以注册成功的部分交给
      * mem_destroy()，还没注册的部分在这里释放。 */
-    r = add_ram(vm, 0, low, p);
+    r = add_ram(vm, 0, low, p, 0);
     if (r != VMM_OK) {
         munmap(p, ram_size);
         mem_destroy(vm);
         return r;
     }
     if (high) {
-        r = add_ram(vm, VMM_MEM_HIGH_START, high, p + low);
+        r = add_ram(vm, VMM_MEM_HIGH_START, high, p + low, low);
         if (r != VMM_OK) {
             munmap(p + low, high);
             mem_destroy(vm);
@@ -156,6 +197,7 @@ void mem_destroy(struct vmm_vm *vm)
     if (m->ram_fd >= 0)
         close(m->ram_fd);
     m->ram_fd = -1;
+    m->shared_with = NULL;
 }
 
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)
@@ -170,7 +212,7 @@ struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)
     return NULL;
 }
 
-const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
+static const struct vmm_mem_slot *next_slot(struct vmm_vm *vm, uint64_t gpa, bool ram_only)
 {
     const struct vmm_mem_slot *best = NULL;
     uint32_t i;
@@ -178,10 +220,21 @@ const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
     for (i = 0; i < VMM_MEM_MAX_SLOTS; i++) {
         const struct vmm_mem_slot *s = &vm->mem.slots[i];
 
-        if (s->used && s->ram && s->gpa >= gpa && (!best || s->gpa < best->gpa))
+        if (s->used && (s->ram || !ram_only) && s->gpa >= gpa &&
+            (!best || s->gpa < best->gpa))
             best = s;
     }
     return best;
+}
+
+const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
+{
+    return next_slot(vm, gpa, false);
+}
+
+const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
+{
+    return next_slot(vm, gpa, true);
 }
 
 const char *gpa_status_str(enum gpa_status st)

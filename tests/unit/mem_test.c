@@ -490,6 +490,7 @@ static void case_split_init(void)
           "high slot is [4GiB, 4GiB + rest)");
     CHECK(hi && !mem_next_ram_slot(&vm, hi->gpa + hi->size),
           "no third RAM slot");
+    CHECK_U64(mem_free_gpa(&vm), high_end, "device memory goes above high RAM");
 
     CHECK_PTR(uut_ptr(&vm, VMM_MEM_HOLE_START - 1, 1),
               (uint8_t *)lo->hva + VMM_MEM_HOLE_START - 1, "last low byte");
@@ -544,6 +545,11 @@ static void case_memfd_layout(void)
     CHECK_U64(mem_init(&vm, ram), VMM_OK, "mem_init(6GiB, memfd)");
     fd = vm.mem.ram_fd;
     CHECK(fd >= 0, "memfd backend keeps its file");
+    CHECK_U64(mem_find_slot(&vm, 0)->fd, fd, "low slot names the file");
+    CHECK_U64(mem_find_slot(&vm, 0)->fd_offset, 0, "low slot offset");
+    CHECK_U64(mem_find_slot(&vm, VMM_MEM_HIGH_START)->fd, fd, "high slot names the file");
+    CHECK_U64(mem_find_slot(&vm, VMM_MEM_HIGH_START)->fd_offset, VMM_MEM_HOLE_START,
+              "high slot offset");
     CHECK_U64(mem_write(&vm, VMM_MEM_HIGH_START, "high", 5), VMM_OK,
               "write at GPA 4GiB");
     CHECK_U64(mem_write(&vm, 0x1000, "low", 4), VMM_OK, "write at GPA 0x1000");
@@ -560,7 +566,50 @@ static void case_memfd_layout(void)
     vm.vm_fd = -1;
     CHECK_U64(mem_init(&vm, 16ULL << 20), VMM_OK, "mem_init(16MiB, anon)");
     CHECK_U64(vm.mem.ram_fd, (uint64_t)-1, "anon has no file");
+    CHECK_U64(mem_find_slot(&vm, 0)->fd, (uint64_t)-1, "neither has its slot");
     mem_destroy(&vm);
+}
+
+/* 设备内存：能被 DMA（gpa_to_hva、mem_next_slot 都看得到），但不是 guest 的 RAM */
+static void case_device_memory(void)
+{
+    static struct vmm_vm vm;
+    const uint64_t size = 2ULL << 20, at = VMM_MEM_HIGH_START;
+    int fd = memfd_create("dev", MFD_CLOEXEC);
+    const struct vmm_mem_slot *s;
+    void *p, *q;
+
+    T_CASE("mem_add_file：设备内存在 4GiB 以上，不算 RAM");
+    if (fd < 0 || ftruncate(fd, (off_t)size) != 0)
+        exit(2);
+    p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    q = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    memset(&vm, 0, sizeof(vm));
+    vm.vm_fd = -1;
+    CHECK_U64(mem_init(&vm, 16ULL << 20), VMM_OK, "mem_init(16MiB)");
+    CHECK_U64(mem_free_gpa(&vm), at, "first device memory at 4GiB");
+    CHECK_U64(mem_add_file(&vm, at, size, p, fd), VMM_OK, "add");
+    CHECK_U64(vm.mem.ram_size, 16ULL << 20, "RAM size unchanged");
+    CHECK_PTR(uut_ptr(&vm, at + size - 8, 8), (uint8_t *)p + size - 8, "reachable by its GPA");
+    CHECK(mem_next_ram_slot(&vm, 16ULL << 20) == NULL, "not RAM");
+    s = mem_next_slot(&vm, 16ULL << 20);
+    CHECK(s && s->gpa == at && s->fd == fd && s->fd_offset == 0, "listed with its file");
+    CHECK(mem_next_slot(&vm, 0) == mem_find_slot(&vm, 0), "RAM is listed first");
+    CHECK_U64(mem_free_gpa(&vm), at + (1ULL << 30), "the next one starts on a 1GiB boundary");
+
+    T_CASE("mem_share_layout：布局交出去之后不能再加内存");
+    mem_share_layout(&vm, "first");
+    mem_share_layout(&vm, "second");
+    CHECK(mem_add_file(&vm, at + (1ULL << 30), size, q, fd) != VMM_OK, "refused");
+    CHECK(!strcmp(vm.mem.shared_with, "first"), "names the first holder: %s", vm.mem.shared_with);
+    CHECK_U64(vm.mem.nr_slots, 2, "no slot added");
+    mem_destroy(&vm);
+    CHECK(fcntl(fd, F_GETFD) >= 0, "the file still belongs to the caller");
+    CHECK(msync(p, 4096, MS_ASYNC) < 0 && errno == ENOMEM, "the mapping is gone");
+    CHECK_U64(mem_init(&vm, 16ULL << 20), VMM_OK, "a new layout starts out private");
+    mem_destroy(&vm);
+    munmap(q, size);
+    close(fd);
 }
 
 /* 注册路径的参数校验，用一个干净的 vm，避免污染上面的布局 */
@@ -692,6 +741,7 @@ int main(int argc, char **argv)
     case_kvm_failure_rollback();
     case_split_init();
     case_memfd_layout();
+    case_device_memory();
 
     (void)g_kvm_calls; (void)g_kvm_last_slot;
     (void)g_kvm_last_gpa; (void)g_kvm_last_size;

@@ -488,17 +488,16 @@ static int read_config(struct vhost_user *vu, void *config, unsigned len)
     return VMM_OK;
 }
 
-/* 每个 RAM slot 一项。文件偏移等于 HVA 相对最低一段的偏移（memory.h 的 ram_fd），
- * 于是每一项都用同一个 fd、各自的偏移 */
+/* 每个内存 slot 一项，连同承载它的文件：后端映射这些文件，两边看到的是同一批页 */
 static int share_memory(struct vhost_user *vu, struct vmm_vm *vm)
 {
-    const struct vmm_mem_slot *s = mem_next_ram_slot(vm, 0);
-    const uint8_t *base = s ? s->hva : NULL;
+    const struct vmm_mem_slot *s;
     struct vhost_user_msg m = { .hdr.request = VHOST_USER_SET_MEM_TABLE };
 
-    for (; s; s = mem_next_ram_slot(vm, s->gpa + s->size)) {
+    mem_share_layout(vm, vu->vd.name);
+    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size)) {
         if (m.nr_fds == VHOST_USER_MAX_REGIONS) {
-            vmm_err("%s: guest RAM has more than %u regions", vu->vd.name,
+            vmm_err("%s: guest memory has more than %u regions", vu->vd.name,
                     VHOST_USER_MAX_REGIONS);
             return VMM_ERR_INVAL;
         }
@@ -506,9 +505,9 @@ static int share_memory(struct vhost_user *vu, struct vmm_vm *vm)
             .gpa         = s->gpa,
             .size        = s->size,
             .user_addr   = (uintptr_t)s->hva,
-            .mmap_offset = (uint64_t)((const uint8_t *)s->hva - base),
+            .mmap_offset = s->fd_offset,
         };
-        m.fds[m.nr_fds++] = vm->mem.ram_fd;
+        m.fds[m.nr_fds++] = s->fd;
     }
     m.memory.nr = m.nr_fds;
     m.hdr.size = (uint32_t)(offsetof(struct vhost_user_memory, region) +

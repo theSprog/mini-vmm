@@ -45,14 +45,14 @@ suite_script() {
     gshell) echo "offline/guest_shell.sh" ;;
     milestones) echo "offline/milestones.sh" ;;
     kbump)  echo "offline/kernel_bump.sh" ;;
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
     *)      echo "" ;;
     esac
 }
 
 suite_needs_kvm() {
     case "$1" in
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -95,6 +95,7 @@ suite_desc() {
     vhost-net)      echo "vhost-net 后端的 virtio-net：feature 与用户态后端相同、每对队列一个内核线程、收发不唤醒 I/O 线程、控制命令改 TAP、收包时复位、MMIO transport" ;;
     virtio-fs) echo "virtiofsd 导出的 host 目录：创建、删除、重命名、权限、链接、mmap 在 guest 和 host 两侧一致，重启后重新挂载，virtiofsd 崩溃时指名报错" ;;
     virtio-scsi) echo "SCSI 控制器：多个 target 和 LUN 与命令行一致，读写由 host 核对，出错时 guest 收到 sense，复位后报告 unit attention，PCI 与 MMIO，从 /dev/sda 启动" ;;
+    virtio-pmem) echo "持久内存：-o dax 下一次 store 直接到 host 的文件，virtio-blk 作对照，fsync 等 host 落盘并报告失败，别的设备对它做 DMA，PCI 与 MMIO，从 /dev/pmem0 启动" ;;
     virtio-9p) echo "9P2000.L 共享目录：与 virtio-fs 相同的一组文件操作两侧一致，多个实例各自导出，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件" ;;
     virtio-fs-server) echo "VMM 自己执行 guest 的文件请求：同一组文件操作不经 virtiofsd 也两侧一致，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件" ;;
     vhost-user-blk) echo "另一个进程提供的 virtio-blk：自己的后端、qemu-storage-daemon、QEMU 交叉对照，数据路径不经过 VMM，带着在途请求重启，后端崩溃时指名报错" ;;
@@ -106,7 +107,7 @@ suite_desc() {
 }
 
 # e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-mmio virtqueue-packed virtio-console arch-distro"
+E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-pmem virtio-mmio virtqueue-packed virtio-console arch-distro"
 ALL_SUITES="unit negctl tables gshell milestones kbump fuzz $E2E_SUITES"
 DEFAULT_SUITES="unit negctl tables gshell milestones kbump $E2E_SUITES"
 

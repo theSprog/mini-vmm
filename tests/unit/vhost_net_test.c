@@ -103,7 +103,11 @@ static struct vmm_mem_slot g_slots[2] = {
     { .gpa = RAM_SIZE / 2, .size = RAM_SIZE / 2, .hva = g_ram + RAM_SIZE / 2 },
 };
 
-const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa)
+/* 内存布局交给过谁 */
+static const char *g_shared_with;
+void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
+
+const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
 {
     unsigned i;
 
@@ -499,7 +503,7 @@ static void case_open(void)
 {
     unsigned p, i;
 
-    T_CASE("open: every instance gets an owner and one region per RAM slot");
+    T_CASE("open: every instance gets an owner and one region per memory slot");
     CHECK_U64(device(2), VMM_OK, "init");
     for (p = 0; p < 2; p++) {
         CHECK(g_in[p].owned, "instance %u owned", p);
@@ -510,6 +514,8 @@ static void case_open(void)
             CHECK_U64(g_in[p].region[i].userspace_addr, (uintptr_t)g_slots[i].hva, "HVA");
         }
     }
+
+    CHECK(g_shared_with && !strcmp(g_shared_with, "net"), "layout given to %s", g_shared_with);
 
     T_CASE("open: a vhost-net without a feature the guest is offered is refused");
     g_vhost_features = VHOST_FEATURES & ~F(VIRTIO_RING_F_EVENT_IDX);

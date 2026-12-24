@@ -45,7 +45,11 @@ struct vmm_mem_slot {
     void    *hva;       /* host 侧 mmap 得到的用户态虚拟地址 */
     uint32_t flags;     /* KVM_MEM_LOG_DIRTY_PAGES / KVM_MEM_READONLY */
     bool     mmap_owned;/* 是否由本模块 mmap，决定 destroy 时要不要 munmap */
-    bool     ram;       /* guest RAM（进 E820）；false 是设备内存，如以后的 VFIO BAR */
+    /* 承载这段内存的文件和它在文件里的偏移，把内存交给别的进程时用；fd 为 -1
+     * 表示没有文件，别的进程看不到这段内存 */
+    int      fd;
+    uint64_t fd_offset;
+    bool     ram;       /* guest RAM，进 E820；false 是设备提供的内存，由设备的驱动发现 */
     bool     used;
 };
 
@@ -53,9 +57,8 @@ struct vmm_mem {
     struct vmm_mem_slot slots[VMM_MEM_MAX_SLOTS];
     uint32_t            nr_slots;
     uint64_t            ram_size;   /* 所有 RAM slot 之和 */
-    /* 承载全部 guest RAM 的文件，-1 表示匿名内存。文件偏移等于 RAM 在
-     * HVA 上相对低段起点的偏移，把它交给别的进程时按这个对应关系映射 */
-    int                 ram_fd;
+    int                 ram_fd;     /* 承载全部 guest RAM 的文件，-1 表示匿名内存 */
+    const char         *shared_with;/* 见 mem_share_layout，NULL 表示还没有 */
 };
 
 /* 按 vm->cfg.mem_backend 分配 ram_size 字节，按上面的布局注册成一个或两个
@@ -68,13 +71,29 @@ void mem_destroy(struct vmm_vm *vm);
 int  mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
                     void *hva, uint32_t flags, bool mmap_owned);
 
+/* 把映射在 hva 处的整个文件 fd 注册成设备内存。成功后映射归本模块，mem_destroy
+ * 时解除；fd 仍归调用方，要活到最后一个设备挂载完 */
+int  mem_add_file(struct vmm_vm *vm, uint64_t gpa, uint64_t size, void *hva, int fd);
+
+/* 设备内存放在哪里：高于所有已有 slot 和 4GiB，按 1GiB 对齐。这里 guest 不会有
+ * 别的东西：E820 没有描述它，PCI 的 BAR 只在 32 位窗口里；1GiB 对齐让两级页表
+ * 都能用最大的页 */
+uint64_t mem_free_gpa(struct vmm_vm *vm);
+
 /* 查 slot；找不到返回 NULL */
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa);
 
-/* 起始 GPA >= gpa 的 RAM slot 里起点最低的一个，没有返回 NULL。
- * 按 GPA 升序遍历所有 RAM：
- *   for (s = mem_next_ram_slot(vm, 0); s; s = mem_next_ram_slot(vm, s->gpa + s->size)) */
+/* 起始 GPA >= gpa 的 slot 里起点最低的一个，没有返回 NULL。按 GPA 升序遍历：
+ *   for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
+ * 前者遍历全部内存，后者只有 RAM。告诉 guest“哪些内存归你分配”时用后者；让设备
+ * 能访问 guest 内存时用前者，因为设备内存在 guest 里也可以是 DMA 的目标 */
+const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa);
 const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa);
+
+/* 遍历 slot 并把结果交给 VMM 以外的处理方（内核或别的进程）之前调用，who 出现在错
+ * 误信息里，要一直有效。那份拷贝不会跟着更新，之后新增的 slot 对方看不到，guest
+ * 让它访问时才以难懂的方式失败，所以从这时起 mem_add_region 拒绝新的 slot */
+void mem_share_layout(struct vmm_vm *vm, const char *who);
 
 /* gpa_to_hva 的结果。拒绝的原因分开报，是因为它们指向不同的 bug：
  * WRAP 几乎总是 guest 填了垃圾地址，CROSSES_SLOT 是调用方该拆分却没拆，

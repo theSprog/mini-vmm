@@ -4,10 +4,15 @@
  * 好的页面直接由 guest 的页缓存提供。BusyBox 没有写映射或盯着映射看的 applet。
  *
  * 用法：mapfile write FILE TEXT          把 TEXT 写进映射的开头并 msync
+ *       mapfile store FILE TEXT          同上，但不 msync：只有几条 store 指令
  *       mapfile wait FILE TEXT SECONDS [nostat]
  *         打印映射开头和 TEXT 等长的内容，等它变成 TEXT 后再打印一次；到时间还
  *         没变，打印 stale 并返回 3。每次查看之前 fstat 一次，内核借此发现文件变
  *         了；nostat 不这样做，用来观察只看映射时的结果
+ *       mapfile todisk FILE DISK
+ *       mapfile fromdisk FILE DISK
+ *         在 DISK 开头和 FILE 之间拷贝整个文件，FILE 这边用映射，DISK 用 O_DIRECT，
+ *         于是磁盘的 DMA 直接发生在映射的那些页上。FILE 的大小是 512 的倍数
  */
 #define _GNU_SOURCE
 #include <fcntl.h>
@@ -51,15 +56,65 @@ static int wait_for(int fd, const volatile char *map, const char *text, int seco
     }
 }
 
+/* 映射 path 的整个文件，长度放进 *len */
+static char *map_all(const char *path, size_t *len)
+{
+    int fd = open(path, O_RDWR);
+    struct stat st;
+    char *map;
+
+    if (fd < 0 || fstat(fd, &st) != 0) {
+        perror(path);
+        return NULL;
+    }
+    *len = (size_t)st.st_size;
+    map = mmap(NULL, *len, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (map == MAP_FAILED) {
+        perror("mmap");
+        return NULL;
+    }
+    return map;
+}
+
+static int disk_copy(const char *path, const char *disk, int to_disk)
+{
+    size_t len = 0, done = 0;
+    char *map = map_all(path, &len);
+    int fd = open(disk, O_RDWR | O_DIRECT);
+    ssize_t n;
+
+    if (fd < 0)
+        perror(disk);
+    if (!map || fd < 0)
+        return 1;
+    while (done < len) {
+        n = to_disk ? write(fd, map + done, len - done) : read(fd, map + done, len - done);
+        if (n <= 0) {
+            perror(to_disk ? "write" : "read");
+            return 1;
+        }
+        done += (size_t)n;
+    }
+    if (fsync(fd) != 0 || msync(map, len, MS_SYNC) != 0) {
+        perror("sync");
+        return 1;
+    }
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
-    int writing = argc == 4 && !strcmp(argv[1], "write"), fd;
+    int sync = argc == 4 && !strcmp(argv[1], "write");
+    int writing = sync || (argc == 4 && !strcmp(argv[1], "store")), fd;
     size_t len = argc > 3 ? strlen(argv[3]) : 0;
     char *map;
 
+    if (argc == 4 && (!strcmp(argv[1], "todisk") || !strcmp(argv[1], "fromdisk")))
+        return disk_copy(argv[2], argv[3], argv[1][0] == 't');
     if (!writing && (argc < 5 || argc > 6 || strcmp(argv[1], "wait") ||
                      (argc == 6 && strcmp(argv[5], "nostat")))) {
-        fprintf(stderr, "usage: mapfile write FILE TEXT | mapfile wait FILE TEXT SECONDS [nostat]\n");
+        fprintf(stderr, "usage: mapfile write|store FILE TEXT | mapfile wait FILE TEXT SECONDS [nostat] | "
+                "mapfile todisk|fromdisk FILE DISK\n");
         return 2;
     }
     if (len == 0 || len > 256) {
@@ -79,7 +134,7 @@ int main(int argc, char **argv)
     if (!writing)
         return wait_for(fd, map, argv[3], atoi(argv[4]), argc == 5);
     memcpy(map, argv[3], len);
-    if (msync(map, len, MS_SYNC) != 0) {
+    if (sync && msync(map, len, MS_SYNC) != 0) {
         perror("msync");
         return 1;
     }

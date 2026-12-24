@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock · virtio-gpu · virtio-balloon · virtio-mem · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
@@ -677,9 +677,9 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 块设备的每次读写都经过 guest 页缓存和一次 virtqueue 往返；virtio-pmem 把 host 文件直接映射成 guest 的一段物理内存，guest 的文件系统用 DAX 直接 load/store，没有页缓存，也没有请求。数据什么时候算持久，靠一个 flush 请求让 host `fsync`。
 
-- [ ] guest 出现 `/dev/pmem0`，`mount -o dax` 之后 mmap 写入的数据直接出现在 host 文件里
-- [ ] guest 发出的 flush 请求让 host 对后端文件 `fsync`，完成之前不报告
-- [ ] 同一负载下和 virtio-blk 对比 exit 次数、吞吐和 guest 页缓存占用，结论写进笔记
+- [x] guest 出现 `/dev/pmem0`，`mount -o dax` 之后 mmap 写入的数据直接出现在 host 文件里
+- [x] guest 发出的 flush 请求让 host 对后端文件 `fsync`，完成之前不报告
+- [x] 同一负载下和 virtio-blk 对比 exit 次数、吞吐和 guest 页缓存占用，结论写进笔记
 
 ### custom-virtio — 自定义 virtio 设备与 guest 驱动
 

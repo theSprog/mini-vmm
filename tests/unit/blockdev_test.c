@@ -21,6 +21,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <sys/mman.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/uio.h>
@@ -416,6 +417,21 @@ static void case_range(void)
     blockdev_close(bd);
 }
 
+static void case_map(void)
+{
+    struct blockdev *bd = open_ok(make_image("map.img", 8192), false);
+    uint8_t b[4];
+    void *hva = NULL;
+
+    T_CASE("blk_map：映射和读写看到的是同一份内容");
+    CHECK_U64(blk_map(bd, &hva), VMM_OK, "map");
+    CHECK(((uint8_t *)hva)[8191] == pattern(8191), "last byte");
+    memcpy((uint8_t *)hva + 4094, "abcd", 4);
+    CHECK_U64(blk_preadv(bd, &(struct iovec){ b, 4 }, 1, 4094), VMM_OK, "read");
+    CHECK(!memcmp(b, "abcd", 4), "a store is visible to the file");
+    munmap(hva, 8192);
+}
+
 static void case_readonly(void)
 {
     char *img = make_image("ro.img", 4096);
@@ -604,6 +620,7 @@ int main(int argc, char **argv)
     case_open();
     case_rw();
     case_range();
+    case_map();
     case_readonly();
     case_partial();
     case_discard();

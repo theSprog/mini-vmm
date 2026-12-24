@@ -57,7 +57,7 @@ MUTANTS = [
     m("queues-limit-off-by-one", "all VIRTIO_MAX_QUEUES queues can be used", U,
       "        max = VIRTIO_MAX_QUEUES;\n", "        max = VIRTIO_MAX_QUEUES - 1;\n", tests=TF),
     m("mmap-offset-zero", "each region starts at its own offset in the RAM file", U,
-      "(uint64_t)((const uint8_t *)s->hva - base)", "0", tests=TF),
+      ".mmap_offset = s->fd_offset,", ".mmap_offset = 0,", tests=TF),
     m("region-gpa-as-user-addr", "rings are addressed by the VMM's virtual address", U,
       ".user_addr   = (uintptr_t)s->hva,", ".user_addr   = s->gpa,", tests=TF),
     m("region-limit", "the memory table holds 8 regions", U,
