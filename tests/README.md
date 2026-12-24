@@ -61,6 +61,7 @@ tests/
 │   ├── boot_tables_test.c  MP/ACPI/boot_params 字段检查，MP table 与 _PRT 的 PCI 中断路由一致，virtio-mmio 设备只在按 ACPI 发现时出现在 DSDT 里且窗口与中断描述正确
 │   ├── aml_test.c          AML 编码：PkgLength 各长度的切换点、整数前缀、EisaId
 │   ├── pci_bus_test.c      配置空间 conf1 访问、BAR 探测与路由、COMMAND decode、INTx 线电平、Bus Master 与 DMA、MSI capability 与 INTx 互斥、非法 MSI 的诊断；MSI-X capability 与 table/PBA 的读写属性和访问宽度、单项屏蔽与 Function Mask 下的 pending 与补发、补发用最新表项、8 字节写先低后高、MSI-X 打开后 INTx 不拉、复位；irqfd 在解除屏蔽时设路由再挂上、屏蔽和关 Enable 时摘下、改地址数据时路由跟着改、挂不上时退回 KVM_SIGNAL_MSI
+│   ├── smp_test.c          vCPU 线程的停机（运行循环是桩）：停机时踢醒其余线程，不给已经被 join 的线程发信号
 │   ├── gsi_route_test.c    KVM GSI 路由表（ioctl 是桩）：每次提交都带上基础段和 MSI 段的整张表、消息没变不提交、提交失败时表退回 KVM 手上的那张、MSI 段的分配与上限、KVM_IRQFD 的挂摘
 │   ├── vdpa_test.c         vhost-vdpa 后端（ioctl 是桩、IOTLB 消息经管道收）：打开时的拒绝条件、IOTLB 里 iova 是 GPA、提供给 guest 的 feature、队列在 DRIVER_OK 之前交给设备、call eventfd 跟着 MSI-X 屏蔽和向量在 irqfd 与中转之间切换、复位转给设备并读掉 irqfd 里的旧计数、配置空间按设备长度截断、复位后重新协商
 │   ├── vhost_net_test.c    vhost-net 后端（vhost ioctl 和 TAP 是桩，动作记进同一份日志，次序就是判据）：内存表与环地址、没协商 MQ 时控制队列留在本进程、复位先停 vhost、减少队列对数先停接收再摘 TAP、关 offload 时排空、过滤转成 TAP 过滤器、VRING_ERR 使设备要求复位；最后一组用真的 `/dev/vhost-net` 和 net namespace 里的 TAP 收发，不可用时打印 SKIP

@@ -116,6 +116,8 @@ struct vmm_vcpu {
     size_t          run_size;
 
     pthread_t       thread;     /* 每个 vCPU 一个线程，见 smp.c */
+    /* 线程存在、可以给它发信号。写和发信号都持 work_lock，见 smp.c 的 vcpu_kick()；只想知
+     * 道“我是不是这个 vCPU 的线程”时可以不拿锁读，自己的线程不会在这时结束 */
     bool            thread_started;
     /* 用 __atomic 读写：请求停机的线程和 vCPU 线程之间的顺序要求见
      * smp.c 的 vm_request_stop() */
@@ -142,7 +144,8 @@ struct vmm_vcpu {
      * kvm_vcpu_stats_read），所以在 vCPU 线程启动前打开好，之后随时可读 */
     int             stats_fd;
 
-    /* 交给本 vCPU 线程执行的工作，见 smp.h 的 vcpu_queue_work() */
+    /* 交给本 vCPU 线程执行的工作，见 smp.h 的 vcpu_queue_work()。持这把锁时不再拿别的锁，
+     * 所以在哪里都可以踢 vCPU */
     pthread_mutex_t   work_lock;
     struct vcpu_work *work_head, **work_tail;
     bool              work_open;    /* 线程在运行、接受新工作 */

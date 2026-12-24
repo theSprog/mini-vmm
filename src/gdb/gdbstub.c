@@ -66,16 +66,6 @@ static void wake_thread(struct gdbstub *g)
 /* 暂停与放行                                                          */
 /* ------------------------------------------------------------------ */
 
-static void kick_locked(struct gdbstub *g, int i)
-{
-    struct vmm_vcpu *v = &g->vm->vcpus[i];
-
-    __atomic_store_n(&v->run->immediate_exit, 1, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&v->thread_started, __ATOMIC_ACQUIRE) &&
-        !pthread_equal(v->thread, pthread_self()))
-        pthread_kill(v->thread, SIGUSR1);
-}
-
 /* 发起一次停机，ev 是要报告给 gdb 的事件。已有停机在进行时什么都不做，
  * 后来的事件被丢弃，理由见 gdb/gdbstub.h。 */
 static void stop_all_locked(struct gdbstub *g, const struct rsp_stop *ev)
@@ -89,7 +79,7 @@ static void stop_all_locked(struct gdbstub *g, const struct rsp_stop *ev)
     for (i = 0; i < g->vm->nr_vcpus; i++) {
         if (g->run[i]) {
             g->run[i] = false;
-            kick_locked(g, i);
+            vcpu_kick(&g->vm->vcpus[i]);
         }
     }
     wake_thread(g);

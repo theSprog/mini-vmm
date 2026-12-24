@@ -271,14 +271,18 @@ static void kick_handler(int sig)
  * 清零要么早于调用方的置位（置位留下，下一次 KVM_RUN 立即返回），要么晚于
  * 它（那么清零之后的检查一定看得到事），不会出现事已写好、置位却被清掉、
  * vCPU 又睡回去的交错。
+ *
+ * 线程结束并被 join 之后线程号就失效了，再发信号会访问已经释放的线程栈。所以“线程还在”
+ * 的判断和发信号在同一段 work_lock 里，vCPU 线程结束之前也拿这把锁清 thread_started。
  */
 void vcpu_kick(struct vmm_vcpu *v)
 {
     if (v->run)
         __atomic_store_n(&v->run->immediate_exit, 1, __ATOMIC_SEQ_CST);
-    if (__atomic_load_n(&v->thread_started, __ATOMIC_ACQUIRE) &&
-        !pthread_equal(v->thread, pthread_self()))
+    pthread_mutex_lock(&v->work_lock);
+    if (v->thread_started && !pthread_equal(v->thread, pthread_self()))
         pthread_kill(v->thread, SIGUSR1);
+    pthread_mutex_unlock(&v->work_lock);
 }
 
 /* should_stop 置位后不再清零（只有 vm_reset 在所有线程 join 之后清），
@@ -369,6 +373,11 @@ static void *vcpu_thread(void *arg)
     pthread_mutex_unlock(&v->work_lock);
     vcpu_run_work(v);
     __atomic_store_n(&v->state, VCPU_STOPPED, __ATOMIC_RELAXED);
+
+    /* 从这里起不会再有人给本线程发信号 */
+    pthread_mutex_lock(&v->work_lock);
+    __atomic_store_n(&v->thread_started, false, __ATOMIC_RELEASE);
+    pthread_mutex_unlock(&v->work_lock);
     return NULL;
 }
 
@@ -403,13 +412,18 @@ int vm_run(struct vmm_vm *vm)
     for (i = 0; i < vm->nr_vcpus; i++) {
         struct vmm_vcpu *v = &vm->vcpus[i];
 
-        if (pthread_create(&v->thread, NULL, vcpu_thread, v) != 0) {
-            vmm_err("pthread_create for vCPU %d failed", i);
+        /* 创建和置位在一段锁里，线程很快就结束时它的清零也排在后面 */
+        pthread_mutex_lock(&v->work_lock);
+        err = pthread_create(&v->thread, NULL, vcpu_thread, v);
+        if (err == 0)
+            __atomic_store_n(&v->thread_started, true, __ATOMIC_RELEASE);
+        pthread_mutex_unlock(&v->work_lock);
+        if (err != 0) {
+            vmm_err("pthread_create for vCPU %d failed: %s", i, strerror(err));
             r = VMM_ERR_SYS;
             vm_request_stop(vm);
             break;
         }
-        __atomic_store_n(&v->thread_started, true, __ATOMIC_RELEASE);
         started++;
     }
     vmm_info("%d vCPU thread(s) running", started);
@@ -418,7 +432,6 @@ int vm_run(struct vmm_vm *vm)
         struct vmm_vcpu *v = &vm->vcpus[i];
 
         pthread_join(v->thread, NULL);
-        __atomic_store_n(&v->thread_started, false, __ATOMIC_RELEASE);
         if (r == VMM_OK && v->result != VMM_OK)
             r = v->result;
     }

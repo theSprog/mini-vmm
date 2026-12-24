@@ -334,6 +334,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtio_fs_test \
              $(BUILD)/tests/p9_server_test \
              $(BUILD)/tests/virtio_9p_test \
+             $(BUILD)/tests/smp_test \
              $(BUILD)/tests/scsi_test \
              $(BUILD)/tests/virtio_scsi_test \
              $(BUILD)/tests/virtio_pmem_test \
@@ -432,6 +433,10 @@ $(BUILD)/tests/ahci_test: tests/unit/ahci_test.c src/devices/ahci.c src/block/bl
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
 
 $(BUILD)/tests/edu_test: tests/unit/edu_test.c src/devices/edu.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/smp_test: tests/unit/smp_test.c src/smp.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

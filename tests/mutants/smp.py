@@ -1,6 +1,7 @@
 # tests/mutants/smp.py — 里程碑 smp 的源码变异体，由 tests/mutate.py 读取
 #
-# CPUID 拓扑只有真实 guest 看得出来，全部是 e2e mutant（suite=），要跑它们：
+# 停机时的线程次序由 smp_test 挡住。CPUID 拓扑只有真实 guest 看得出来，是 e2e mutant
+# （suite=），要跑它们：
 #   tests/mutate.py smp
 # 每个变异体改错一个字段。guest 内核解析 CPUID 时会用后读的叶子覆盖先读的，
 # 有的字段填错了 /proc/cpuinfo 和 sysfs 都看不出来，挡住它们的是 smp suite
@@ -15,6 +16,32 @@
 SMP = "src/smp.c"
 
 MUTANTS = [
+    # ---- 停机 ----
+    dict(
+        name="kick-outside-lock",
+        breaks="a thread cannot end between the check and the signal",
+        file=SMP,
+        old="    pthread_mutex_lock(&v->work_lock);\n    if (v->thread_started && !pthread_equal(v->thread, pthread_self()))\n        pthread_kill(v->thread, SIGUSR1);\n    pthread_mutex_unlock(&v->work_lock);\n",
+        new="    if (v->thread_started && !pthread_equal(v->thread, pthread_self()))\n        pthread_kill(v->thread, SIGUSR1);\n",
+        tests=["smp_test"],
+    ),
+    dict(
+        name="ended-thread-kickable",
+        breaks="a thread that ended is not signalled any more",
+        file=SMP,
+        old="    __atomic_store_n(&v->thread_started, false, __ATOMIC_RELEASE);\n",
+        new="",
+        tests=["smp_test"],
+    ),
+    dict(
+        name="kick-without-signal",
+        breaks="a vCPU asleep in KVM_RUN only wakes up for a signal",
+        file=SMP,
+        old="        pthread_kill(v->thread, SIGUSR1);\n",
+        new="        (void)0;\n",
+        tests=["smp_test"],
+    ),
+    # ---- CPUID 拓扑 ----
     dict(
         name="leaf1-apicid-zero",
         breaks="CPUID.1:EBX[31:24] is each vCPU's initial APIC ID",
