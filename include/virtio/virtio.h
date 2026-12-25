@@ -19,7 +19,7 @@
  *     VIRTIO_F_VERSION_1（不支持 legacy 接口），不满足就不置这一位，驱动读回
  *     发现它是 0，就知道协商失败；置上之后 feature 不再改变，直到复位。
  *   - DRIVER_OK：之前必须有 FEATURES_OK。设备在 DRIVER_OK 之前不碰队列、
- *     不发通知。
+ *     不发通知；这时已经在队列里的请求由本层安排处理，不等驱动再 kick。
  * 队列里出现无法处理的内容（virtqueue broken）或设备自己出错时，设备置
  * DEVICE_NEEDS_RESET、发配置变更通知，之后不再处理任何队列，直到驱动复位。
  *

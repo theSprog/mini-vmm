@@ -342,9 +342,10 @@ static void bad_width(void)
 static void bad_bus_master(void)
 {
     dev_start(0);
+    /* 请求在关掉之后才放：设备启动时会自己看一遍队列 */
+    cfg_write(PCI_COMMAND, 2, PCI_COMMAND_MEMORY);
     put_desc(0, BUF_GPA, 64, F_WRITE, 0);
     make_avail(0);
-    cfg_write(PCI_COMMAND, 2, PCI_COMMAND_MEMORY);
     kick();
     quiet_polls(2000);
     EXPECT(USED->idx == 0);

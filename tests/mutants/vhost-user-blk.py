@@ -75,8 +75,9 @@ MUTANTS = [
         set_vring_fd(vu, VHOST_USER_SET_VRING_KICK, qi, q->kick_fd) != VMM_OK)""",
       """        set_vring_fd(vu, VHOST_USER_SET_VRING_KICK, qi, q->kick_fd) != VMM_OK ||
         set_vring(vu, VHOST_USER_SET_VRING_ENABLE, qi, 1) != VMM_OK)""", tests=TF),
-    m("no-start-kick", "requests posted before the ring started need a kick", U,
-      "    signal_fd(vu, q->kick_fd);\n    vmm_dbg", "    vmm_dbg", tests=TF),
+    m("no-start-kick", "requests posted before the ring started need a kick",
+      "src/virtio/virtio.c", "            queue_signal(&vd->queues[i]);\n", "            ;\n",
+      tests=TF),
     m("used-avail-swapped", "SET_VRING_ADDR has the used ring before the avail ring", U,
       ".avail_user_addr = (uintptr_t)hva[1],\n        .used_user_addr  = (uintptr_t)hva[2],",
       ".avail_user_addr = (uintptr_t)hva[2],\n        .used_user_addr  = (uintptr_t)hva[1],",

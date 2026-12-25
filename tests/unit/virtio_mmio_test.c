@@ -506,6 +506,7 @@ static void case_notify(void)
     T_CASE("notify and interrupt");
     fresh(TOY_BASE);
     driver_start(2);
+    CHECK_U64(io_run(), 2, "every queue is looked at once when the device starts");
     post(1, 0, 16);
     w(VIRTIO_MMIO_QUEUE_NOTIFY, 4, 1);
     CHECK_U64(io_run(), 1, "queue 1 kicked");

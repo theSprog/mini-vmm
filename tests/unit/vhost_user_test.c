@@ -262,6 +262,7 @@ static struct peer {
     struct wire addr[PEER_RINGS];
     int       kick[PEER_RINGS], call[PEER_RINGS], err[PEER_RINGS];
     unsigned  kicks[PEER_RINGS];
+    bool      pending[PEER_RINGS];  /* 收到 kick 时看到的请求，还没有做 */
     bool      running[PEER_RINGS];
 } g_p;
 
@@ -389,8 +390,10 @@ static bool peer_kicked(unsigned qi)
 
     if (read(g_p.kick[qi], &n, sizeof(n)) != sizeof(n))
         return true;
-    g_p.kicks[qi]++;
-    if (AVAIL_IDX(qi) == USED_IDX(qi))
+    g_p.pending[qi] = AVAIL_IDX(qi) != USED_IDX(qi);
+    /* 看完环才计数：running 等到计数之后放进环的请求，这次 kick 不会带上 */
+    __atomic_add_fetch(&g_p.kicks[qi], 1, __ATOMIC_RELEASE);
+    if (!g_p.pending[qi])
         return true;
     if (g_p.on_kick == HANG_UP)
         return false;
@@ -406,8 +409,8 @@ static void peer_work(void)
     unsigned qi;
 
     for (qi = 0; qi < PEER_RINGS; qi++)
-        if (g_p.running[qi] && g_p.kicks[qi] && g_p.on_kick == DO_REQUESTS &&
-            AVAIL_IDX(qi) != USED_IDX(qi)) {
+        if (g_p.running[qi] && g_p.pending[qi] && g_p.on_kick == DO_REQUESTS) {
+            g_p.pending[qi] = false;
             peer_log("DONE%u", qi);
             __atomic_store_n(&USED_IDX(qi), AVAIL_IDX(qi), __ATOMIC_RELEASE);
         }
@@ -628,10 +631,18 @@ static void driver_ok(unsigned mask)
 /* 默认的后端上起一台两个队列的磁盘，驱动启动 mask 里的队列，清掉日志 */
 static void running(unsigned mask)
 {
+    unsigned qi;
+    int left;
+
     CHECK(open_blk(0) == VMM_OK, "opened:\n%s", g_logs);
     CHECK(negotiate(), "negotiated:\n%s", g_logs);
     driver_ok(mask);
     CHECK_U64(VD->status, 0xF, "the driver is running");
+    /* 等后端处理掉启动时的 kick，之后放进环的请求要有新的 kick 它才会看到 */
+    for (qi = 0; qi < PEER_RINGS; qi++)
+        for (left = 5000; (mask >> qi & 1) && left &&
+             !__atomic_load_n(&g_p.kicks[qi], __ATOMIC_ACQUIRE); left--)
+            usleep(1000);
     g_p.log[0] = 0;
     g_logs[0] = 0;
 }

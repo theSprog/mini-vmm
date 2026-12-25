@@ -735,6 +735,11 @@ static void case_reset_before_io(void)
     post(0, 0, 16);
     CHECK_U64(io_run(), 1, "stale kick");
     CHECK_U64(used(0)[1], 0, "no buffer is consumed before DRIVER_OK");
+
+    /* 这个请求的 kick 已经被吃掉，驱动不会再发 */
+    w(STATUS, 1, S_OK);
+    io_run();
+    CHECK_U64(used(0)[1], 1, "DRIVER_OK handles what the driver put there before");
 }
 
 static void case_window(void)

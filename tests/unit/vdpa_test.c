@@ -749,6 +749,7 @@ static void case_driver_ok(void)
     CHECK(!evl_has(g_v.vd.queues[0].kick_fd), "the I/O thread does not poll kick eventfds");
 
     /* MMIO 路径上的通知也写到同一个 eventfd，由设备取走 */
+    CHECK_U64(drain(g_v.vd.queues[0].kick_fd), 1, "the device looks at the ring when it starts");
     w(VIRTIO_PCI_NOTIFY_OFF, 2, 0);
     CHECK_U64(drain(g_v.vd.queues[0].kick_fd), 1, "kick reached the device's eventfd");
 

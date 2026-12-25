@@ -249,8 +249,6 @@ static int ring_start(struct vhost_user *vu, unsigned qi)
         set_vring_fd(vu, VHOST_USER_SET_VRING_KICK, qi, q->kick_fd) != VMM_OK)
         return VMM_ERR_SYS;
     r->started = true;
-    /* 协议要求启动之后 kick 一次：启动之前驱动放进来的请求可能没人看到 */
-    signal_fd(vu, q->kick_fd);
     vmm_dbg("%s: ring %u handed to the back end, size %u", vu->vd.name, qi, q->size);
     return VMM_OK;
 }

@@ -245,8 +245,9 @@ int netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs
 
 /* 帧不经过本进程：下面两个被调用就是没交出去 */
 int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
-{ (void)nd; (void)qi; (void)iov; (void)iovcnt; abort(); }
-void netdev_rx_resume(struct netdev *nd, unsigned qi) { (void)nd; (void)qi; abort(); }
+{ (void)nd; (void)qi; (void)iov; (void)iovcnt; CHECK(false, "a frame is sent by this process"); return 0; }
+void netdev_rx_resume(struct netdev *nd, unsigned qi)
+{ (void)nd; (void)qi; CHECK(false, "this process receives from the TAP"); }
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
 { (void)nd; (void)fe; (void)opaque; }
 

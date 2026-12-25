@@ -116,6 +116,31 @@ void virtio_device_error(struct virtio_dev *vd, const char *why)
     set_needs_reset(vd);
 }
 
+/* eventfd 是非阻塞的，计数加到上限时写会返回 EAGAIN。那时计数不为 0，I/O
+ * 线程本来就会被唤醒，这次通知没有丢 */
+static void queue_signal(struct virtio_queue *q)
+{
+    static const uint64_t one = 1;
+
+    if (write(q->kick_fd, &one, sizeof(one)) != sizeof(one) && errno != EAGAIN)
+        vmm_err("%s: write(eventfd) failed: %s", q->vd->name, strerror(errno));
+}
+
+/* 设备开始工作。驱动可以在 DRIVER_OK 之前就把 buffer 放进队列，spec 要求它之后才通知，但
+ * Linux 的 virtio_balloon 放好统计 buffer 后立刻通知，之后再也不通知。那次通知没有被处理，
+ * 所以每个队列都看一遍。交给进程外的队列同样需要：处理方在 driver_ok 里才开始看环，
+ * vhost-user 协议也要求启动一个环之后 kick 它一次 */
+static void start(struct virtio_dev *vd)
+{
+    unsigned i;
+
+    if (vd->ops->driver_ok)
+        vd->ops->driver_ok(vd);
+    for (i = 0; i < vd->nr_queues; i++)
+        if (vd->queues[i].enabled)
+            queue_signal(&vd->queues[i]);
+}
+
 void virtio_set_status(struct virtio_dev *vd, uint8_t val)
 {
     uint8_t old = vd->status, add;
@@ -147,8 +172,8 @@ void virtio_set_status(struct virtio_dev *vd, uint8_t val)
          * 不再启动，驱动复位之后重来 */
         if (vd->status & VIRTIO_CONFIG_S_NEEDS_RESET)
             vd->transport->notify_config(vd);
-        else if (vd->ops->driver_ok)
-            vd->ops->driver_ok(vd);
+        else
+            start(vd);
     }
 }
 
@@ -251,16 +276,6 @@ void virtio_queue_disable(struct virtio_dev *vd, unsigned qi)
     memset(q->addr, 0, sizeof(q->addr));
     /* kick_fd 里可能还有没处理的计数，不必清：回调看到队列没启用就什么都不做，
      * 多一次空转不影响重新启用后的队列 */
-}
-
-/* eventfd 是非阻塞的，计数加到上限时写会返回 EAGAIN。那时计数不为 0，I/O
- * 线程本来就会被唤醒，这次通知没有丢 */
-static void queue_signal(struct virtio_queue *q)
-{
-    static const uint64_t one = 1;
-
-    if (write(q->kick_fd, &one, sizeof(one)) != sizeof(one) && errno != EAGAIN)
-        vmm_err("%s: write(eventfd) failed: %s", q->vd->name, strerror(errno));
 }
 
 void virtio_kick(struct virtio_dev *vd, unsigned qi)

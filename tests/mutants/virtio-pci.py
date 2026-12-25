@@ -90,6 +90,14 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="early-buffers-forgotten",
+        breaks="buffers placed before DRIVER_OK are handled without another notification",
+        file=VIO,
+        old="            queue_signal(&vd->queues[i]);\n",
+        new="            ;\n",
+        tests=T,
+    ),
+    dict(
         name="suppression-ignored",
         breaks="2.7.7: the device honours NO_INTERRUPT and used_event",
         file=VIO,
