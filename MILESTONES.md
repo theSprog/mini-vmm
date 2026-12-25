@@ -247,10 +247,11 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 
 ### pcie-ecam — PCIe 扩展配置空间
 
-依赖: pci-bus · 参考: PCIe Base Spec（ECAM）、PCI Firmware Spec（MCFG）
+依赖: pci-bus · 参考: PCIe Base Spec（ECAM、Function Level Reset）、PCI Firmware Spec（MCFG）、Linux `drivers/pci/pci.c` 的 `pcie_reset_flr`
 
 - [ ] 提供 MCFG 表和 ECAM MMIO 窗口，guest 能读写 0x100 以上的扩展配置空间
 - [ ] guest `lspci -vvv` 能遍历扩展 capability 链
+- [ ] virtio 设备带 PCIe capability 并支持 FLR：guest 往 sysfs 的 `reset` 写 1，驱动的 `reset_prepare`、`reset_done` 被调用，之后设备照常工作；这一步也是故障注入工具的一种管理操作
 
 ### pci-bridge — PCIe root port 与多级总线
 
