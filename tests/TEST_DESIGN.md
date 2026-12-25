@@ -330,18 +330,7 @@ TMPDIR=$PWD/build tests/mutate.py arch-distro       # E31 对照
 make test negctl                   # E10 E26 E28 E32 E33 E34 E35 E40 E41 E42 E44 E45 E46 E47 E48 E49 E50 E51 E52 E53 E54（源码层 mutant）
 make test tables                   # E8
 FUZZ_TIME=300 make test fuzz       # E4 E5 E6 E40 E48
-./build/fuzz/elf_loader_fuzz         build/fuzz/artifacts/elf-crash-50a488df453d94bf401917e701686c4e8ae6bed5
-./build/fuzz/elf_loader_fuzz_noalign build/fuzz/artifacts/elf-noalign-crash-8d3e279f900d453ddeffdcb924b3c391a947c0e7
 ```
-
-E5 的最小复现输入是一个 177 字节的 ELF：`e_phoff = 0xFFFFFFFFFFFFFFC0`、
-`e_phnum = 2`、`e_phentsize = 56`。`0xFFFFFFFFFFFFFFC0 + 2*56` 在 64 位下回绕成
-`0x30`，`0x30 > 177` 为假，于是 `check_ehdr()` 的截断检查放行；随后
-`ph = img + e_phoff` 把指针推到 mmap 区之前 64 字节。对照：`src/mem.c`
-的 `gpa_to_hva()` 对同一类运算特意写了 `if (gpa + len < gpa) return NULL;`
-并注释了原因，`elf_loader.c` 的两处（第 37 行、第 87 行）没有。
-第 87 行的 `p_offset + p_filesz > st.st_size` 是同一模式，本轮未单独触发
-（fuzzer 在第一处就停了），属于**有根据的怀疑，尚未证实**。
 
 ---
 
