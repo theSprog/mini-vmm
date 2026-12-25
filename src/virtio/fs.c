@@ -48,6 +48,8 @@ int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, uint
     vd->ops        = &fs_ops;
     vd->nr_queues  = VIRTIO_FS_HIPRIO_QUEUES + (nr_vcpus < max ? nr_vcpus : max);
     vd->queue_size = VIRTIO_FS_QUEUE_SIZE;
+    /* 1.4 的 5.11.6.2：设备可以按任意次序处理请求 */
+    vd->unordered_queues = ~0u;
     vd->config     = &f->cfg;
     vd->config_len = sizeof(f->cfg);
     virtio_group_all(vd);

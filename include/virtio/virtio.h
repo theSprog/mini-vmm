@@ -132,6 +132,22 @@ struct virtio_transport_ops {
     int  (*queue_irqfd)(struct virtio_dev *vd, unsigned qi);
 };
 
+/* 旁观并改变设备的时序，不改变它做什么。装上（vd->hooks 非 NULL）和去掉都要持 io_lock 并处
+ * 于 virtio_pause 之中 */
+struct virtio_hooks {
+    /* 队列刚启用、即将停用。设备已暂停 */
+    void (*queue_enabled)(struct virtio_dev *vd, unsigned qi);
+    void (*queue_disabled)(struct virtio_dev *vd, unsigned qi);
+    /* 该发一次 used buffer 通知了，持队列 qi 的锁。返回 true 表示由钩子负责发，本层不发 */
+    bool (*notify)(struct virtio_dev *vd, unsigned qi);
+    /* 见 virtio_settle */
+    void (*settle)(struct virtio_dev *vd);
+    /* 驱动刚完成一次寄存器访问（不含 kick 和中断状态：它们和驱动的其他步骤并发，次序不固
+     * 定），持 io_lock。off 是 transport 自己的寄存器偏移，只用于诊断 */
+    void (*accessed)(struct virtio_dev *vd, bool write, uint32_t off, uint32_t size,
+                     const void *data);
+};
+
 /* 三块环地址寄存器的下标，spec 的名字是 Descriptor / Driver / Device Area */
 enum virtio_ring_part { VIRTIO_RING_DESC, VIRTIO_RING_DRIVER, VIRTIO_RING_DEVICE };
 
@@ -178,6 +194,13 @@ struct virtio_dev {
     struct virtio_queue_group    groups[VIRTIO_MAX_QUEUES];
     unsigned                     nr_groups;
 
+    /* 位 i 表示队列 i 的请求互不依赖，完成的次序没有意义，设备可以按任意次序归还。置位要有
+     * spec 的依据；接收方向的队列（网络包、字节流）归还的次序就是数据的次序，不能置 */
+    uint32_t                     unordered_queues;
+
+    /* 用户给的 --device id，没有时为 NULL */
+    const char                  *id;
+
     /* 由 transport 在 virtio_init 之前填写 */
     const struct virtio_transport_ops *transport;
     void                              *transport_data;
@@ -188,6 +211,8 @@ struct virtio_dev {
     /* 由本层维护 */
     struct vmm_vm      *vm;
     struct event_loop  *loop;
+    const struct virtio_hooks *hooks;       /* 平时为 NULL */
+    void               *hooks_data;
     uint8_t             status;
     uint64_t            driver_features;    /* 驱动写进来的，可能含无效位 */
     bool                driver_features_high;   /* 驱动接受过 64 位以上的 feature */
@@ -224,6 +249,10 @@ void virtio_resume(struct virtio_dev *vd);
 void virtio_set_dma(struct virtio_dev *vd, bool allowed);
 
 /* ---- transport 把驱动的寄存器访问翻译成下面的调用 ---- */
+
+/* 每次驱动的寄存器访问处理完之后调用，见 struct virtio_hooks 的 accessed */
+void virtio_accessed(struct virtio_dev *vd, bool write, uint32_t off, uint32_t size,
+                     const void *data);
 
 /* 驱动写 device status；写完之后的值在 vd->status */
 void virtio_set_status(struct virtio_dev *vd, uint8_t val);
@@ -272,6 +301,10 @@ bool virtio_queue_live(struct virtio_dev *vd, unsigned qi);
 
 /* vq_flush 之后调用：按通知抑制规则决定要不要发 used buffer 通知 */
 void virtio_queue_notify(struct virtio_dev *vd, unsigned qi);
+
+/* 接下来要完成的请求让驱动以为此前的请求都已完成（中止命令、减少队列数之类）：让驱动此刻就看
+ * 到它们。持设备每一组的锁调用。exclusive 的队列由本层在处理之前调 */
+void virtio_settle(struct virtio_dev *vd);
 
 /* 队列 qi 的 kick 交给进程外的处理方（on）或收回本进程，只用于没有置
  * vd->offloaded 的设备。交出去之后本层不再为它调 handle_queue */

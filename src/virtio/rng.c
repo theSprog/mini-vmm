@@ -83,6 +83,7 @@ void virtio_rng_init(struct virtio_rng *rng, const char *name)
     rng->vd.ops        = &rng_ops;
     rng->vd.nr_queues  = 1;
     rng->vd.queue_size = VIRTIO_RNG_QUEUE_SIZE;
+    rng->vd.unordered_queues = ~0u;     /* 每个 buffer 里都是互不相干的随机数 */
 }
 
 /* ------------------------------------------------------------------ */

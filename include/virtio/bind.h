@@ -22,9 +22,12 @@ enum virtio_bind_kind { VIRTIO_BIND_PCI, VIRTIO_BIND_MMIO };
 #define VIRTIO_BIND_PROPS "packed"
 
 struct virtio_bind {
+    struct virtio_bind   *next;     /* 有 id 的设备串在一起，见 virtio_bind_find */
+    struct virtio_dev    *vd;
     enum virtio_bind_kind kind;
     const char           *name;     /* --device 类型名，日志和报错用 */
     bool                  packed;
+    char                 *id;       /* --device 的 id=，没有时为 NULL */
     union {
         struct virtio_pci  pci;
         struct virtio_mmio mmio;
@@ -37,5 +40,8 @@ int  virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, con
 int  virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
                         const struct vmm_attach_ctx *ctx);
 void virtio_bind_reset(struct virtio_bind *b);
+
+/* 按 --device 的 id= 找已经挂上的 virtio 设备，没有时返回 NULL */
+struct virtio_dev *virtio_bind_find(const char *id);
 
 #endif /* VMM_VIRTIO_BIND_H */

@@ -60,6 +60,7 @@ void virtio_pmem_init(struct virtio_pmem *p, const char *name, struct blockdev *
     p->vd.ops        = &pmem_ops;
     p->vd.nr_queues  = 1;
     p->vd.queue_size = VIRTIO_PMEM_QUEUE_SIZE;
+    p->vd.unordered_queues = ~0u;       /* 每个 flush 只管它提交之前的写 */
     p->vd.config     = &p->cfg;
     p->vd.config_len = sizeof(p->cfg);
     virtio_group_all(&p->vd);

@@ -81,6 +81,15 @@ tools/guest_run/guest_run.py --programs tests/mine -- ./run.sh
 
 它起一个干净的 guest，把程序目录只读、结果目录可写地共享进去，跑完以命令的退出码退出；guest 内核打出报告、崩溃、卡死各有自己的退出码。被测内核可以换成别的树、叠加调试选项，测试可以停在同步点上让 host 改 guest 的内存，再和不加事件的基线对比。用法和退出码见 `--help`。
 
+## 查 virtio 驱动：设备合法但难伺候
+
+```sh
+tools/build_guest_kernel.sh --src ~/linux-guest --out guest-kernel-debug --fragment tools/debug-kernel.config
+tools/virtio_fault/virtio_fault.py blk --kernel guest-kernel-debug
+```
+
+设备在 VirtIO 规范允许的范围内把完成推迟、打乱次序、攒成一批，多发或合并中断，随时变更配置；与此同时 guest 解绑、移除、休眠、恢复这个设备，或者让驱动的某一次内存分配失败。每一格的判据是内核没有报告、数据没有错、停止注入后设备还能用。哪些设备、有哪些操作和注入、怎样只重跑一格见 `--help`。同样的注入也可以在任何一次运行里从 monitor 打开：`virtio-fault ID delay=3000,reorder=on`，`info virtio-fault` 看做了什么。
+
 ## 测试
 
 ```sh

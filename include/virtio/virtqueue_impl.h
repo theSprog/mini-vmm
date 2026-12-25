@@ -53,7 +53,7 @@ int vq_map_ring(struct vq *q, const char *name, uint64_t gpa, uint64_t len, uint
 /* packed 格式的实现，语义同 virtqueue.h 里对应的 vq_* */
 int  vqp_enable(struct vq *q);
 enum vq_pop_result vqp_pop(struct vq *q, struct vq_elem *e);
-void vqp_push(struct vq *q, const struct vq_elem *e, uint32_t written);
+void vqp_push(struct vq *q, const struct vq_ref *ref, uint32_t written);
 void vqp_flush(struct vq *q);
 bool vqp_should_interrupt(struct vq *q);
 void vqp_rewind(struct vq *q, const struct vq_ref *first);

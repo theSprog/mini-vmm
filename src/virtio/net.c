@@ -841,6 +841,8 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
     vd->nr_groups    = net->vhost ? 0 : n->max_pairs;
     for (i = 0; i < 2 * vd->nr_groups; i++)
         vd->queues[i].group = &vd->groups[i / 2];
+    for (i = 0; i < n->max_pairs; i++)
+        vd->unordered_queues |= 1u << (2 * i + 1);  /* 发送的完成只是归还 buffer */
     vd->dev_features = OFFERED | (n->max_pairs > 1 ? FEATURE(VIRTIO_NET_F_MQ) : 0);
 }
 

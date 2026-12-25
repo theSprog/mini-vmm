@@ -129,6 +129,14 @@ struct vq_ring_used;
 struct vq_packed_desc;
 struct vq_event;
 
+/* 完成的去向。装上之后 vq_push 和 vq_flush 不再碰环，只告诉它，由它决定什么时候、按什么
+ * 次序用 vq_push_now 和 vq_flush_now 还给驱动。请求的数据在 vq_push 之前已经写好，推迟的只是
+ * 驱动看到完成的时刻。两个回调和调用它们的函数持同一把锁 */
+struct vq_sink {
+    void (*push)(void *opaque, const struct vq_ref *ref, uint32_t written);
+    void (*flush)(void *opaque);
+};
+
 /* 放在头文件里是为了让设备把它直接嵌进自己的结构体；字段只由
  * virtqueue.c 和 virtqueue_packed.c 读写 */
 struct vq {
@@ -162,6 +170,8 @@ struct vq {
             bool     batch_open;
         } packed;
     };
+    const struct vq_sink *sink;     /* NULL 表示直接写环 */
+    void                 *sink_opaque;
     bool pushed;         /* 上次判断之后有没有 push 过 */
     bool enabled;
     bool broken;
@@ -180,6 +190,9 @@ void vq_split_rings(const struct vq *q, void *hva[3]);
 /* split 队列下一个要取的 avail 条目，和 avail.idx 一样是不取模的计数。停下一个
  * 队列时用它告诉对方处理到了哪里 */
 uint16_t vq_split_next_avail(const struct vq *q);
+
+/* 装上（sink 非 NULL）或去掉完成的去向。vq_enable 和 vq_reset 都会去掉它 */
+void vq_set_sink(struct vq *q, const struct vq_sink *sink, void *opaque);
 
 /* 回到未启用状态，清掉 broken。之前 pop 出来的 elem 全部作废 */
 void vq_reset(struct vq *q);
@@ -220,6 +233,10 @@ void vq_rewind(struct vq *q, const struct vq_ref *first);
 
 /* 发布到目前为止 push 的条目（release 写 used.idx） */
 void vq_flush(struct vq *q);
+
+/* 不经过 sink 的 vq_push 和 vq_flush，给 sink 用 */
+void vq_push_now(struct vq *q, const struct vq_ref *ref, uint32_t written);
+void vq_flush_now(struct vq *q);
 
 /* vq_flush 之后调用：按 spec 的通知抑制规则判断要不要通知 guest（split：
  * EVENT_IDX 时看 used_event，否则看 avail.flags；packed：看 driver event

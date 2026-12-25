@@ -252,6 +252,15 @@ static bool config_access(const struct virtio_mmio *mio, uint64_t off, uint32_t 
            off - VIRTIO_MMIO_CONFIG_OFF + size <= virtio_config_window(mio->vd);
 }
 
+/* 中断状态和 kick 与驱动的其他步骤并发，见 struct virtio_hooks 的 accessed */
+static void accessed(struct virtio_mmio *mio, bool write, uint64_t off, uint32_t size,
+                     const void *data)
+{
+    if (off != VIRTIO_MMIO_INTERRUPT_STATUS && off != VIRTIO_MMIO_INTERRUPT_ACK &&
+        off != VIRTIO_MMIO_QUEUE_NOTIFY)
+        virtio_accessed(mio->vd, write, (uint32_t)off, size, data);
+}
+
 static int window_read(void *opaque, uint64_t off, uint32_t size, void *data)
 {
     struct virtio_mmio *mio = opaque;
@@ -259,12 +268,14 @@ static int window_read(void *opaque, uint64_t off, uint32_t size, void *data)
 
     if (config_access(mio, off, size)) {
         virtio_config_read(mio->vd, (unsigned)(off - VIRTIO_MMIO_CONFIG_OFF), size, data);
+        accessed(mio, false, off, size, data);
         return VMM_OK;
     }
     if (size == 4 && off % 4 == 0 && off < VIRTIO_MMIO_CONFIG_OFF &&
         reg_read(mio, (uint32_t)off, &v)) {
         v = htole32(v);
         memcpy(data, &v, 4);
+        accessed(mio, false, off, size, data);
         return VMM_OK;
     }
     virtio_guest_warn(mio->vd, "%u-byte read at offset 0x%llx is not a register access, "
@@ -279,12 +290,16 @@ static int window_write(void *opaque, uint64_t off, uint32_t size, const void *d
     uint32_t v;
 
     if (config_access(mio, off, size) &&
-        virtio_config_write(mio->vd, (unsigned)(off - VIRTIO_MMIO_CONFIG_OFF), size, data))
+        virtio_config_write(mio->vd, (unsigned)(off - VIRTIO_MMIO_CONFIG_OFF), size, data)) {
+        accessed(mio, true, off, size, data);
         return VMM_OK;
+    }
     if (size == 4 && off % 4 == 0 && off < VIRTIO_MMIO_CONFIG_OFF) {
         memcpy(&v, data, 4);
-        if (reg_write(mio, (uint32_t)off, le32toh(v)))
+        if (reg_write(mio, (uint32_t)off, le32toh(v))) {
+            accessed(mio, true, off, size, data);
             return VMM_OK;
+        }
     }
     virtio_guest_warn(mio->vd, "%u-byte write at offset 0x%llx is not a register access, ignored",
                       size, (unsigned long long)off);

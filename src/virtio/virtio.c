@@ -354,6 +354,8 @@ void virtio_queue_enable(struct virtio_dev *vd, unsigned qi)
     }
     virtio_pause(vd);
     q->enabled = vq_enable(&q->vq, &cfg, &vd->mem) == VMM_OK;
+    if (q->enabled && vd->hooks)
+        vd->hooks->queue_enabled(vd, qi);
     virtio_resume(vd);
     if (!q->enabled) {
         virtio_device_error(vd, "the driver enabled a queue with bad parameters");
@@ -369,6 +371,8 @@ void virtio_queue_disable(struct virtio_dev *vd, unsigned qi)
     struct virtio_queue *q = &vd->queues[qi];
 
     virtio_pause(vd);
+    if (vd->hooks)
+        vd->hooks->queue_disabled(vd, qi);
     vq_reset(&q->vq);
     q->enabled = false;
     virtio_resume(vd);
@@ -398,8 +402,22 @@ void virtio_kick(struct virtio_dev *vd, unsigned qi)
 
 void virtio_queue_notify(struct virtio_dev *vd, unsigned qi)
 {
-    if (vq_should_interrupt(&vd->queues[qi].vq))
+    if (vq_should_interrupt(&vd->queues[qi].vq) &&
+        !(vd->hooks && vd->hooks->notify(vd, qi)))
         vd->transport->notify_queue(vd, qi);
+}
+
+void virtio_settle(struct virtio_dev *vd)
+{
+    if (vd->hooks)
+        vd->hooks->settle(vd);
+}
+
+void virtio_accessed(struct virtio_dev *vd, bool write, uint32_t off, uint32_t size,
+                     const void *data)
+{
+    if (vd->hooks)
+        vd->hooks->accessed(vd, write, off, size, data);
 }
 
 void virtio_queue_raise(struct virtio_dev *vd, unsigned qi)
@@ -491,6 +509,7 @@ static void queue_run_exclusive(struct virtio_queue *q)
 
     lock_take(&vd->vm->io_lock);
     virtio_pause(vd);
+    virtio_settle(vd);
     more = queue_run(q);
     virtio_resume(vd);
     if (more)

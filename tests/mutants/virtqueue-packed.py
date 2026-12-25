@@ -81,7 +81,7 @@ MUTANTS = [
         name="used-advances-one",
         breaks="2.8.6: the device's used position skips as many slots as the buffer took",
         file=VQP,
-        old="    advance(q, &q->packed.next_used, &q->packed.used_wrap, e->ref.ndesc);",
+        old="    advance(q, &q->packed.next_used, &q->packed.used_wrap, ref->ndesc);",
         new="    advance(q, &q->packed.next_used, &q->packed.used_wrap, 1);",
         tests=T,
     ),

@@ -134,6 +134,7 @@ static void drain_requests(struct virtio_scsi *s)
         if (vq_broken(&s->vd.queues[qi].vq))
             virtio_data_error(&s->vd, "request queue is broken");
     }
+    virtio_settle(&s->vd);
 }
 
 /* 返回 response。请求队列已经处理过，没有还在执行的命令，所以中止之类的不用再做什么 */
@@ -278,6 +279,8 @@ void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queue
     vd->queue_size = VIRTIO_SCSI_QUEUE_SIZE;
     vd->config     = c;
     vd->config_len = sizeof(*c);
+    /* 1.4 的 5.6.6.1：请求队列里的命令没有次序约束 */
+    vd->unordered_queues = ~0u << VIRTIO_SCSI_REQQ;
     virtio_group_all(vd);
 
     c->num_queues      = htole32(nr_queues);

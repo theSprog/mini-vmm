@@ -266,7 +266,7 @@ void vqp_rewind(struct vq *q, const struct vq_ref *first)
  * 下一个位置，第一个不变它就看不到后面任何一个，所以后面的 flags 可以随写
  * 随放，整批只要 vq_flush 一次 release（spec 2.8.9 对一批里第一个描述符的
  * 要求也是最后才标记）。 */
-void vqp_push(struct vq *q, const struct vq_elem *e, uint32_t written)
+void vqp_push(struct vq *q, const struct vq_ref *ref, uint32_t written)
 {
     uint16_t slot = q->packed.next_used;
     struct vq_packed_desc *d = &q->packed.desc[slot];
@@ -275,7 +275,7 @@ void vqp_push(struct vq *q, const struct vq_elem *e, uint32_t written)
     /* spec 2.8.3：WRITE 表示设备往这个 buffer 写过数据 */
     if (written)
         flags |= VQ_DESC_F_WRITE;
-    vq_st16(&d->id, e->ref.id);
+    vq_st16(&d->id, ref->id);
     vq_st32(&d->len, written);
     if (q->packed.batch_open) {
         vq_st16(&d->flags, flags);
@@ -284,7 +284,7 @@ void vqp_push(struct vq *q, const struct vq_elem *e, uint32_t written)
         q->packed.batch_flags = flags;
         q->packed.batch_open  = true;
     }
-    advance(q, &q->packed.next_used, &q->packed.used_wrap, e->ref.ndesc);
+    advance(q, &q->packed.next_used, &q->packed.used_wrap, ref->ndesc);
     q->pushed = true;
 }
 

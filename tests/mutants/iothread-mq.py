@@ -54,8 +54,8 @@ MUTANTS = [
       "    virtio_pause(vd);\n    status_advance(vd, val);\n    virtio_resume(vd);\n",
       "    status_advance(vd, val);\n", THREADS),
     m("disable-without-pause", "a disabled queue is not being processed", CORE,
-      "    virtio_pause(vd);\n    vq_reset(&q->vq);\n    q->enabled = false;\n"
-      "    virtio_resume(vd);\n",
+      "    virtio_pause(vd);\n    if (vd->hooks)\n        vd->hooks->queue_disabled(vd, qi);\n"
+      "    vq_reset(&q->vq);\n    q->enabled = false;\n    virtio_resume(vd);\n",
       "    vq_reset(&q->vq);\n    q->enabled = false;\n", THREADS),
     m("error-without-pause", "NEEDS_RESET stops the other groups", CORE,
       "    virtio_pause(vd);\n    set_needs_reset(vd);\n    virtio_resume(vd);\n",
@@ -131,8 +131,8 @@ MUTANTS = [
       "    return qi == ctrl_index((struct virtio_net *)vd);", "    return (void)vd, (void)qi, false;",
       "virtio_net_test"),
     m("exclusive-without-pause", "an exclusive queue runs while the device is stopped", CORE,
-      "    virtio_pause(vd);\n    more = queue_run(q);\n    virtio_resume(vd);\n",
-      "    more = queue_run(q);\n", "virtio_net_test"),
+      "    virtio_pause(vd);\n    virtio_settle(vd);\n    more = queue_run(q);\n    virtio_resume(vd);\n",
+      "    virtio_settle(vd);\n    more = queue_run(q);\n", "virtio_net_test"),
     m("vhost-with-iothreads", "iothreads= is refused when the kernel processes the queues", NET,
       "    if (dev->net->vhost && dev->nr_iothreads) {", "    if (0) {", "virtio_net_test"),
     m("more-threads-than-groups", "a thread without work is refused", CORE,

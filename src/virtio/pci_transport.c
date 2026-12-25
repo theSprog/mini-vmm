@@ -369,8 +369,11 @@ static int bar_read(void *opaque, uint64_t off, uint32_t size, void *data)
 {
     struct virtio_pci *vp = opaque;
 
-    if (size <= VIRTIO_PCI_BAR_SIZE - off && region_read(vp, (uint32_t)off, size, data))
+    if (size <= VIRTIO_PCI_BAR_SIZE - off && region_read(vp, (uint32_t)off, size, data)) {
+        if (off != VIRTIO_PCI_ISR_OFF)
+            virtio_accessed(vp->vd, false, (uint32_t)off, size, data);
         return VMM_OK;
+    }
     virtio_guest_warn(vp->vd, "%u-byte read at BAR0+0x%llx is not a register access, "
                       "returns all ones", size, (unsigned long long)off);
     memset(data, 0xFF, size);
@@ -381,8 +384,11 @@ static int bar_write(void *opaque, uint64_t off, uint32_t size, const void *data
 {
     struct virtio_pci *vp = opaque;
 
-    if (size <= VIRTIO_PCI_BAR_SIZE - off && region_write(vp, (uint32_t)off, size, data))
+    if (size <= VIRTIO_PCI_BAR_SIZE - off && region_write(vp, (uint32_t)off, size, data)) {
+        if (off - off % VIRTIO_PCI_REGION_SIZE != VIRTIO_PCI_NOTIFY_OFF)
+            virtio_accessed(vp->vd, true, (uint32_t)off, size, data);
         return VMM_OK;
+    }
     virtio_guest_warn(vp->vd, "%u-byte write at BAR0+0x%llx is not a register access, ignored",
                       size, (unsigned long long)off);
     return VMM_OK;

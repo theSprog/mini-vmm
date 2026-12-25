@@ -244,6 +244,7 @@ $(addprefix $(BUILD)/tests/,$(UNIT_TESTS)): %: %.o $(BUILD)/asan/libvmm.a
 $(BUILD)/tests/mem_test: $(BUILD)/tests/mem_mutants.o
 $(BUILD)/tests/io_bus_test: $(BUILD)/tests/io_bus_mutants.o
 $(BUILD)/tests/virtio_net_test: LDFLAGS_TEST := -Wl,--wrap=vq_kick_enable
+$(BUILD)/tests/virtio_faults_test: LDFLAGS_TEST := -Wl,--wrap=clock_gettime,--wrap=timerfd_settime
 
 # 多线程测试的对象文件单独放在 build/tsan/，因为 ThreadSanitizer 和 ASan 不能用在同一个程序里。
 # -Wno-tsan：它不认识单独的 fence，会把靠 fence 建立的次序当成没有，也就是只会误报、不会漏

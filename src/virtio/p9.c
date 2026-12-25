@@ -59,6 +59,8 @@ int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, uint
     vd->dev_features = 1ull << VIRTIO_9P_MOUNT_TAG;
     vd->nr_queues    = 1;
     vd->queue_size   = VIRTIO_P9_QUEUE_SIZE;
+    /* 9P 用 tag 对应请求和回复，服务端可以按任意次序回复 */
+    vd->unordered_queues = ~0u;
     vd->config       = &p->cfg;
     vd->config_len   = (uint32_t)(sizeof(p->cfg.tag_len) + len);
     virtio_group_all(vd);

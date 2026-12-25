@@ -100,8 +100,8 @@ MUTANTS = [
         name="suppression-ignored",
         breaks="2.7.7: the device honours NO_INTERRUPT and used_event",
         file=VIO,
-        old="    if (vq_should_interrupt(&vd->queues[qi].vq))\n",
-        new="    vq_should_interrupt(&vd->queues[qi].vq);\n",
+        old="    if (vq_should_interrupt(&vd->queues[qi].vq) &&\n",
+        new="    if ((vq_should_interrupt(&vd->queues[qi].vq), true) &&\n",
         tests=T,
     ),
     dict(

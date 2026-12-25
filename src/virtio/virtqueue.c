@@ -363,24 +363,48 @@ void vq_fail_elem(struct vq *q, const struct vq_elem *e, const char *why)
 /* 归还与通知                                                          */
 /* ------------------------------------------------------------------ */
 
+void vq_set_sink(struct vq *q, const struct vq_sink *sink, void *opaque)
+{
+    q->sink = sink;
+    q->sink_opaque = opaque;
+}
+
 void vq_push(struct vq *q, const struct vq_elem *e, uint32_t written)
+{
+    if (!q->enabled || q->broken)
+        return;
+    if (q->sink)
+        q->sink->push(q->sink_opaque, &e->ref, written);
+    else
+        vq_push_now(q, &e->ref, written);
+}
+
+void vq_push_now(struct vq *q, const struct vq_ref *ref, uint32_t written)
 {
     struct vq_ring_used_elem *u;
 
     if (!q->enabled || q->broken)
         return;
     if (q->cfg.packed) {
-        vqp_push(q, e, written);
+        vqp_push(q, ref, written);
         return;
     }
     u = &q->split.used->ring[q->split.used_idx & (q->cfg.num - 1)];
-    vq_st32(&u->id, e->ref.id);
+    vq_st32(&u->id, ref->id);
     vq_st32(&u->len, written);
     q->split.used_idx++;
     q->pushed = true;
 }
 
 void vq_flush(struct vq *q)
+{
+    if (q->enabled && q->sink)
+        q->sink->flush(q->sink_opaque);
+    else
+        vq_flush_now(q);
+}
+
+void vq_flush_now(struct vq *q)
 {
     if (!q->enabled)
         return;

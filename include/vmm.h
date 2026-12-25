@@ -222,6 +222,10 @@ struct vmm_vm {
      * 它在锁的层级里是最外层，见 lock.h。 */
     struct ranked_lock io_lock;
 
+    /* 设备在处理一次寄存器访问时设置：这个 vCPU 在这次访问完成、放开 io_lock 之后再等这么
+     * 久才回到 guest，相当于一次很慢的寄存器访问。持 io_lock 读写 */
+    unsigned int access_stall_us;
+
     struct vmm_config cfg;
 
     /* --gdb 时非 NULL，见 gdb/gdbstub.h。vCPU 运行循环和 vm_request_stop()

@@ -3,6 +3,7 @@
  * 每个 vCPU 线程（smp.c）都在 vcpu_run_loop 里循环：进 KVM_RUN，回到用户态
  * 后按 exit_reason 分发，PIO/MMIO 交给 io_bus.c。 */
 #define _GNU_SOURCE
+#include <unistd.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -211,11 +212,17 @@ int vcpu_handle_exit(struct vmm_vcpu *vcpu)
     }
 
     case KVM_EXIT_MMIO: {
+        unsigned int stall_us;
         int r;
 
         lock_take(&vcpu->vm->io_lock);
         r = handle_mmio(vcpu);
+        stall_us = vcpu->vm->access_stall_us;
+        vcpu->vm->access_stall_us = 0;
         lock_release(&vcpu->vm->io_lock);
+        /* 停机的信号会打断它 */
+        if (stall_us)
+            usleep(stall_us);
         return r;
     }
 

@@ -285,6 +285,7 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
     vd->nr_queues    = nr_queues;
     vd->queue_size   = VIRTIO_BLK_QUEUE_SIZE;
     vd->nr_groups    = nr_queues;
+    vd->unordered_queues = ~0u;     /* 1.4 的 5.2：请求“很可能不按次序”完成 */
     for (i = 0; i < nr_queues; i++)
         vd->queues[i].group = &vd->groups[i];
     vd->config       = c;
