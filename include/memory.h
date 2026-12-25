@@ -59,6 +59,8 @@ struct vmm_mem {
     uint64_t            ram_size;   /* 所有 RAM slot 之和 */
     int                 ram_fd;     /* 承载全部 guest RAM 的文件，-1 表示匿名内存 */
     const char         *shared_with;/* 见 mem_share_layout，NULL 表示还没有 */
+    const char         *discarder;  /* 见 mem_allow_discard */
+    const char         *pinned_by;  /* 见 mem_forbid_discard */
 };
 
 /* 按 vm->cfg.mem_backend 分配 ram_size 字节，按上面的布局注册成一个或两个
@@ -94,6 +96,23 @@ const struct vmm_mem_slot *mem_next_ram_slot(struct vmm_vm *vm, uint64_t gpa);
  * 误信息里，要一直有效。那份拷贝不会跟着更新，之后新增的 slot 对方看不到，guest
  * 让它访问时才以难懂的方式失败，所以从这时起 mem_add_region 拒绝新的 slot */
 void mem_share_layout(struct vmm_vm *vm, const char *who);
+
+/* 运行中把 guest 不用的 RAM 还给 host。
+ *
+ * GPA 到 HVA 的映射不变，只是背后没有页了：KVM 经 MMU notifier 撤掉 guest 页表里的对
+ * 应项，之后谁再碰到（guest、本进程、映射同一个文件的别的进程），host 都重新分配一
+ * 个清零的页。所以使用者只需要确认 guest 不在乎内容，不必协调“拿回去”。
+ *
+ * 前提是所有的访问都经过页表。把页钉住再交给设备做 DMA 的一方（VFIO、vhost-vdpa）不
+ * 是这样：页还回去之后，设备仍然读写被钉住的旧页，guest 看到的是新页，数据从此分成两
+ * 份。这两种使用者因此互相排斥，各自在启动时声明，后来的一方得到错误，who 要一直有效 */
+int  mem_allow_discard(struct vmm_vm *vm, const char *who);
+int  mem_forbid_discard(struct vmm_vm *vm, const char *who);
+
+/* 还掉完整落在 [gpa, gpa+len) 里的页，两头不满一页的部分保留。范围不在一个 RAM slot 里
+ * 时返回 VMM_ERR_GUEST：设备内存背后是用户的文件，不能清掉。调用过 mem_allow_discard
+ * 才能用 */
+int  mem_discard(struct vmm_vm *vm, uint64_t gpa, uint64_t len);
 
 /* gpa_to_hva 的结果。拒绝的原因分开报，是因为它们指向不同的 bug：
  * WRAP 几乎总是 guest 填了垃圾地址，CROSSES_SLOT 是调用方该拆分却没拆，

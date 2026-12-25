@@ -31,9 +31,9 @@
  *   monitor_init → monitor_register（命令）→ monitor_listen（evl_start 之前）
  *   → 运行 → evl_stop → monitor_close。monitor_close 在 I/O 线程停下之后
  *   调用，把还没送回 I/O 线程的异步请求逐个调 finish 释放掉，回复丢弃。
- *   异步请求的发起方必须保证 evl_stop 之前它会调 mon_req_post()：vCPU 工作
- *   队列在 vCPU 线程退出时把剩余工作执行完（见 smp.h），vm_run 返回时所有
- *   工作都已 post。
+ *   异步请求的发起方必须保证 monitor_close 之前它会调 mon_req_post()，等的事
+ *   情不会再发生时也一样。例如 vCPU 工作队列在 vCPU 线程退出时把剩余工作执行
+ *   完（见 smp.h），vm_run 返回时所有工作都已 post。
  *
  * 加锁顺序：命令处理函数在 I/O 线程上，需要设备状态时先拿 vm->io_lock，
  * 和 io/event_loop.h 写明的顺序一致。

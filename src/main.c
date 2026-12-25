@@ -23,6 +23,7 @@
 #include "block/blockdev.h"
 #include "chardev/chardev.h"
 #include "devices/hotplug.h"
+#include "virtio/balloon.h"
 #include "virtio/serial.h"
 #include "virtio/vsock.h"
 #include "smp.h"
@@ -90,6 +91,8 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
         r = virtio_serial_monitor_register(mon);
     if (r == VMM_OK && m->pci.vm)
         r = virtio_vsock_monitor_register(mon);
+    if (r == VMM_OK && m->pci.vm)
+        r = virtio_balloon_monitor_register(mon);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;
@@ -190,6 +193,7 @@ out:
     /* monitor 的回调在 I/O 线程上运行，先停 I/O 线程再关 monitor。
      * 正常路径上 I/O 线程已经停了，evl_stop 在未启动或已停止时直接返回 */
     evl_stop(&loop);
+    virtio_balloon_stop();
     if (mon_inited)
         monitor_close(&mon);
     /* 先于 vm_destroy：gdbstub 线程可能还在用 vCPU fd 和 guest 内存 */

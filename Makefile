@@ -97,6 +97,8 @@ SRCS := \
 	src/scsi/disk.c \
 	src/virtio/scsi.c \
 	src/virtio/scsi_device.c \
+	src/virtio/balloon.c \
+	src/virtio/balloon_device.c \
 	src/virtio/pmem.c \
 	src/virtio/fs.c \
 	src/virtio/fs_config.c \
@@ -343,6 +345,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/smp_test \
              $(BUILD)/tests/scsi_test \
              $(BUILD)/tests/virtio_scsi_test \
+             $(BUILD)/tests/virtio_balloon_test \
              $(BUILD)/tests/virtio_pmem_test \
              $(BUILD)/tests/virtio_vsock_test \
              $(BUILD)/tests/vsock_uds_test \
@@ -556,6 +559,12 @@ $(BUILD)/tests/virtio_scsi_test: tests/unit/virtio_scsi_test.c src/virtio/scsi.c
 
 $(BUILD)/tests/virtio_pmem_test: tests/unit/virtio_pmem_test.c src/virtio/pmem.c src/virtio/msgq.c \
                                  src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+
+$(BUILD)/tests/virtio_balloon_test: tests/unit/virtio_balloon_test.c src/virtio/balloon.c \
+                                    src/virtio/balloon_device.c src/iov.c src/virtio/virtio.c \
+                                    $(VQ_SRCS) src/io_lock.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
 

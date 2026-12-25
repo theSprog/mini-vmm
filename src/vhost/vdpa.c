@@ -239,6 +239,9 @@ static int map_ram(struct vdpa_dev *v, struct vmm_vm *vm, uint64_t backend)
     bool batch = backend & BIT(VHOST_BACKEND_F_IOTLB_BATCH);
     int r = VMM_OK;
 
+    /* vhost-vdpa 映射一段内存时就把页钉住 */
+    if (mem_forbid_discard(vm, v->vd.name) != VMM_OK)
+        return VMM_ERR_INVAL;
     if (vdpa_ioctl(v, VHOST_VDPA_GET_IOVA_RANGE, &range, "VHOST_VDPA_GET_IOVA_RANGE"))
         return VMM_ERR_SYS;
     if (batch && iotlb_send(v, VHOST_IOTLB_BATCH_BEGIN, 0, 0, 0))

@@ -244,6 +244,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E58 | virtio-pmem（`virtio_pmem_test`、`mem_test`、`blockdev_test`、三个 vhost 的单测和 `virtio-pmem` suite，判据是 OASIS VirtIO 1.4 第 5.19 节、`include/memory.h` 的约定、Linux ext4 的 DAX 语义）：数据不经过设备，所以判据是 host 直接读镜像文件：guest 只执行 store、不做系统调用，host 就在文件里看到它；同样的操作在 virtio-blk 上看不到，证明这个判据分得开两种设备。flush 是否真的等到落盘，从功能上看不出来，因为没有断电；改为在 strace 下推迟或弄坏 host 的 `fdatasync`，看 guest 的 fsync 跟着变慢或报错。设备内存能不能被别的设备 DMA，由 O_DIRECT 读写 DAX 映射检验，进程内的设备和另一个进程里的后端走两条不同的地址翻译 | **PASS** — `virtio_pmem_test`，`mem_test`；`virtio-pmem`。对照：mutant 全部变红（`tests/mutate.py virtio-pmem`） | `make test unit virtio-pmem`；`tests/mutate.py virtio-pmem` |
 | E59 | virtio-vsock（`virtio_vsock_test`、`vsock_uds_test` 和 `virtio-vsock` suite，判据是 OASIS VirtIO 1.4 第 5.10 节、Linux `net/vmw_vsock/` 的行为、`include/vsock/uds.h` 的约定）：两个方向的内容都是周期不为 2 的幂的已知序列，丢、重、错位都能看出来。流控只看数据完整是不够的，所以单测核对发出的字节数正好等于额度、不多读 host 的 socket 一个字节，e2e 让一个连接停住再要求别的能用。计数回绕靠每个方向真的传过 4 GiB，直接调协议层，不经过队列。资源的判据是数量配平：每个单测用例结束时、e2e 每个阶段之后，连接数为 0，进程打开的 fd 数回到基线。unix socket 的测试用真的 epoll，因为边沿触发漏读一次就再也没有事件，替身模拟不出这个错误 |
 | E60 | vhost-vsock 后端（`vhost_vsock_test` 和 `vhost-vsock` suite，判据是 Linux `drivers/vhost/vsock.c`、`drivers/vhost/vhost.c`：先 SET_OWNER，运行着的 vring 不能改大小和起点，SET_RUNNING(0) 返回后不再访问环但连接还在，关闭实例才重置连接、丢掉排着的包，CID 在 host 上唯一）：桩能检查次序、能让任意一步失败，但只会按作者的理解回答，所以同一个测试的后半用真的内核：用例直接写环扮演驱动，另一头是真的 AF_VSOCK socket，能精确停在“host 的数据已发出、guest 没有接收 buffer”的时刻再复位，要求 host 得到 ECONNRESET、新驱动收到的第一个包是新连接的请求。复位的 e2e 判据站在 host 的程序一侧，因为不换实例时 guest 重启和新连接都正常，只有旧连接永远挂着。VMM 不在数据路径上由 I/O 线程的唤醒次数和 VMM 发出的中断数判断，数据正确分不出是谁在处理 |
+| E61 | virtio-balloon（`virtio_balloon_test`、`mem_test` 和 `virtio-balloon` suite，判据是 OASIS VirtIO 1.4 第 5.5 节和 `include/memory.h` 的约定）：设备说自己还了多少内存不能当证据，所以还页用 host 的账目判断：单测问 `mincore` 和文件的块数，e2e 看 VMM 进程的 RSS。RSS 下降也可能是别的原因，所以用同样的 guest 命令再跑一次不开上报的 VM，要求 RSS 不降。还错页的后果是 guest 的数据变成 0，由一直留在 guest 里的随机文件的哈希检验，并且充气放气时有磁盘 I/O 同时在进行。统计要求是请求之后取的：两次查询之间 guest 用掉已知数量的内存，第二次的数字必须反映它。超时、复位、停机时还挂着的请求由单测构造，真的驱动总是马上回答 | **PASS** — `virtio_balloon_test`，`mem_test`；`virtio-balloon`。对照：mutant 全部变红（`tests/mutate.py virtio-balloon`） | `make test unit virtio-balloon`；`tests/mutate.py virtio-balloon` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
@@ -307,6 +308,8 @@ make test virtio-vsock             # E59
 tests/mutate.py virtio-vsock       # E59 对照（含 e2e mutant）
 make test vhost-vsock              # E60
 tests/mutate.py vhost-vsock        # E60 对照（含 e2e mutant）
+make test virtio-balloon           # E61
+tests/mutate.py virtio-balloon     # E61 对照
 make test virtio-mmio              # E47（vDPA 用例的模拟设备由 sudo tools/setup_vdpa.sh 创建）
 tests/mutate.py virtio-mmio        # E47 对照（含 e2e mutant，基线要求 vDPA 用例不 SKIP）
 make test virtqueue-packed         # E48

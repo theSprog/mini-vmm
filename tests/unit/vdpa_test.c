@@ -128,6 +128,15 @@ static unsigned g_nr_slots;
 static const char *g_shared_with;
 void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
 
+static int g_forbid_result = VMM_OK;
+static const char *g_pinned_by;
+int mem_forbid_discard(struct vmm_vm *vm, const char *who)
+{
+    (void)vm;
+    g_pinned_by = who;
+    return g_forbid_result;
+}
+
 const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
 {
     unsigned i;
@@ -639,6 +648,12 @@ static void case_open_refusals(void)
     CHECK_U64(init_dev(), VMM_ERR_INVAL, "no VERSION_1");
 
     dev_fresh();
+    g_forbid_result = VMM_ERR_INVAL;
+    CHECK_U64(init_dev(), VMM_ERR_INVAL, "a balloon gives pages away");
+    CHECK_U64(iotlb_next().type, 0, "nothing was mapped");
+    g_forbid_result = VMM_OK;
+
+    dev_fresh();
     g_dev.range.first = 0x1000;
     CHECK_U64(init_dev(), VMM_ERR_INVAL, "RAM below the IOVA range");
     CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch opened");
@@ -674,6 +689,7 @@ static void case_open(void)
     CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
     CHECK_U64(iotlb_next().type, 0, "nothing more");
     CHECK(g_shared_with && !strcmp(g_shared_with, "vdpa-test"), "layout given to %s", g_shared_with);
+    CHECK(g_pinned_by && !strcmp(g_pinned_by, "vdpa-test"), "pages pinned by %s", g_pinned_by);
 
     CHECK(g_v.vd.offloaded, "offloaded");
     CHECK_U64(g_v.vd.nr_queues, NR_VQS, "queue count from the device");

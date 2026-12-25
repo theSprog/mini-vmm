@@ -17,6 +17,12 @@
 #define PAGE_SIZE 4096ULL
 #define ALIGN_UP(x, a) (((x) + (a) - 1) & ~((a) - 1))
 
+/* Linux 5.18 加入；取值来自 include/uapi/asm-generic/mman-common.h，头文件比运行的内核
+ * 旧时补上 */
+#ifndef MADV_DONTNEED_LOCKED
+#define MADV_DONTNEED_LOCKED 24
+#endif
+
 int mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
                    void *hva, uint32_t flags, bool mmap_owned)
 {
@@ -135,6 +141,62 @@ void mem_share_layout(struct vmm_vm *vm, const char *who)
         vm->mem.shared_with = who;
 }
 
+int mem_allow_discard(struct vmm_vm *vm, const char *who)
+{
+    if (vm->mem.pinned_by) {
+        vmm_err("%s: guest memory cannot be given back to the host, %s keeps it pinned for DMA",
+                who, vm->mem.pinned_by);
+        return VMM_ERR_INVAL;
+    }
+    /* 驱动一次交出 4 KiB，而且互不相邻，几乎凑不成一个大页 */
+    if (vm->cfg.mem_backend.hugetlb) {
+        vmm_err("%s: does not work with --mem-backend hugetlb=on, the host can only take back "
+                "whole huge pages", who);
+        return VMM_ERR_INVAL;
+    }
+    vm->mem.discarder = who;
+    return VMM_OK;
+}
+
+int mem_forbid_discard(struct vmm_vm *vm, const char *who)
+{
+    if (vm->mem.discarder) {
+        vmm_err("%s: needs guest memory pinned for DMA, but %s gives pages back to the host",
+                who, vm->mem.discarder);
+        return VMM_ERR_INVAL;
+    }
+    vm->mem.pinned_by = who;
+    return VMM_OK;
+}
+
+int mem_discard(struct vmm_vm *vm, uint64_t gpa, uint64_t len)
+{
+    const struct vmm_mem_slot *s;
+    uint64_t start, end;
+    void *hva;
+    int r;
+
+    if (gpa_to_hva(vm, gpa, len, &hva) != GPA_OK || !(s = mem_find_slot(vm, gpa))->ram)
+        return VMM_ERR_GUEST;
+    start = ALIGN_UP(gpa, PAGE_SIZE);
+    end   = (gpa + len) & ~(PAGE_SIZE - 1);
+    if (start >= end)
+        return VMM_OK;
+    /* 文件里的页属于文件，madvise(MADV_DONTNEED) 只撤掉本进程的映射，页还在 */
+    if (s->fd >= 0)
+        r = fallocate(s->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+                      (off_t)(s->fd_offset + (start - s->gpa)), (off_t)(end - start));
+    else
+        r = madvise((uint8_t *)hva + (start - gpa), end - start,
+                    vm->cfg.mem_backend.lock ? MADV_DONTNEED_LOCKED : MADV_DONTNEED);
+    if (r < 0) {
+        vmm_guest_warn("cannot give GPA [0x%llx, 0x%llx) back to the host: %s",
+                       (unsigned long long)start, (unsigned long long)end, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
 int mem_init(struct vmm_vm *vm, uint64_t ram_size)
 {
     uint64_t low, high;
@@ -198,6 +260,8 @@ void mem_destroy(struct vmm_vm *vm)
         close(m->ram_fd);
     m->ram_fd = -1;
     m->shared_with = NULL;
+    m->discarder = NULL;
+    m->pinned_by = NULL;
 }
 
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)

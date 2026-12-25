@@ -27,6 +27,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
+#include <sys/syscall.h>
 
 #include "vmm.h"
 #include "memory.h"
@@ -612,6 +614,97 @@ static void case_device_memory(void)
     close(fd);
 }
 
+/* 从 hva 起 n 页里有多少页此刻有物理内存。只问页表，不会引起缺页 */
+static unsigned resident(const void *hva, unsigned n)
+{
+    unsigned char vec[64];
+    unsigned i, sum = 0;
+
+    if (n > sizeof(vec) || mincore((void *)hva, n * 4096ul, vec) != 0)
+        exit(2);
+    for (i = 0; i < n; i++)
+        sum += vec[i] & 1;
+    return sum;
+}
+
+/* 填满 GPA 起的 16 页，还掉第 1 到 3 页零 1 字节再加上第 0 页的末尾：只有完整的那三页
+ * 消失，读出来是 0，其余原样 */
+static void discard_one(struct vmm_vm *vm, uint64_t gpa, const char *what)
+{
+    uint8_t *p = uut_ptr(vm, gpa, 16 * 4096);
+    off_t blocks = 0;
+    struct stat st;
+
+    memset(p, 0xA5, 16 * 4096);
+    if (vm->mem.ram_fd >= 0 && fstat(vm->mem.ram_fd, &st) == 0)
+        blocks = st.st_blocks;
+    CHECK_U64(mem_discard(vm, gpa + 4095, 3 * 4096 + 2), VMM_OK, what);
+    CHECK_U64(resident(p, 16), 13, "three pages are gone");
+    if (vm->mem.ram_fd >= 0 && fstat(vm->mem.ram_fd, &st) == 0)
+        CHECK_U64((uint64_t)(blocks - st.st_blocks), 3 * 8, "the file is smaller by three pages");
+    CHECK(p[4095] == 0xA5 && p[4096] == 0 && p[4 * 4096 - 1] == 0 && p[4 * 4096] == 0xA5,
+          "%s: %02x %02x %02x %02x", what, p[4095], p[4096], p[4 * 4096 - 1], p[4 * 4096]);
+    CHECK_U64(mem_discard(vm, gpa + 1, 4096), VMM_OK, "no whole page inside");
+    CHECK_U64(p[1], 0xA5, "nothing happens");
+}
+
+static void case_discard(void)
+{
+    static const struct { enum mem_backend_type type; bool lock; const char *name; } backs[] = {
+        { MEM_BACKEND_ANON, false, "anon" }, { MEM_BACKEND_ANON, true, "anon,lock=on" },
+        { MEM_BACKEND_MEMFD, false, "memfd" }, { MEM_BACKEND_MEMFD, true, "memfd,lock=on" },
+    };
+    static struct vmm_vm vm;
+    unsigned i;
+
+    for (i = 0; i < sizeof(backs) / sizeof(backs[0]); i++) {
+        uint64_t ram = backs[i].lock ? 1ULL << 20 : VMM_MEM_HOLE_START + (1ULL << 20);
+        int fd = memfd_create("dev", MFD_CLOEXEC);
+        uint8_t *dev;
+
+        T_CASE(backs[i].name);
+        if (fd < 0 || ftruncate(fd, 2 << 20) != 0)
+            exit(2);
+        memset(&vm, 0, sizeof(vm));
+        vm.vm_fd = -1;
+        vm.cfg.mem_backend.type = backs[i].type;
+        vm.cfg.mem_backend.lock = backs[i].lock;
+        CHECK_U64(mem_init(&vm, ram), VMM_OK, "mem_init");
+        /* AddressSanitizer 把 mlock 换成什么都不做的版本，直接进内核才真的锁住 */
+        if (backs[i].lock)
+            CHECK_U64((uint64_t)syscall(SYS_mlock, uut_ptr(&vm, 0, ram), ram), 0, "locked");
+        CHECK_U64(mem_allow_discard(&vm, "first"), VMM_OK, "allowed");
+        discard_one(&vm, 0x10000, "low RAM");
+        if (!backs[i].lock)
+            discard_one(&vm, VMM_MEM_HIGH_START + 0x10000, "high RAM");
+
+        CHECK_U64(mem_discard(&vm, VMM_MEM_HOLE_START, 4096), VMM_ERR_GUEST, "not in a slot");
+        CHECK_U64(mem_discard(&vm, 0xfff, (uint64_t)-1), VMM_ERR_GUEST, "wraps");
+        dev = mmap(NULL, 2 << 20, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        memset(dev, 0xA5, 2 << 20);
+        CHECK_U64(mem_add_file(&vm, 1ULL << 40, 2 << 20, dev, fd), VMM_OK, "device memory");
+        CHECK_U64(mem_discard(&vm, 1ULL << 40, 4096), VMM_ERR_GUEST, "device memory is refused");
+        CHECK_U64(dev[0], 0xA5, "and keeps its content");
+        mem_destroy(&vm);
+        close(fd);
+    }
+
+    T_CASE("mem_allow_discard and mem_forbid_discard exclude each other");
+    memset(&vm, 0, sizeof(vm));
+    vm.vm_fd = -1;
+    CHECK_U64(mem_init(&vm, 1 << 20), VMM_OK, "mem_init");
+    CHECK_U64(mem_allow_discard(&vm, "first"), VMM_OK, "discard first");
+    CHECK(mem_forbid_discard(&vm, "second") != VMM_OK, "then pinning is refused");
+    mem_destroy(&vm);
+    CHECK_U64(mem_init(&vm, 1 << 20), VMM_OK, "mem_init");
+    CHECK_U64(mem_forbid_discard(&vm, "first"), VMM_OK, "pin first");
+    CHECK_U64(mem_forbid_discard(&vm, "second"), VMM_OK, "two may pin");
+    CHECK(mem_allow_discard(&vm, "third") != VMM_OK, "then discarding is refused");
+    mem_destroy(&vm);
+    vm.cfg.mem_backend.hugetlb = true;
+    CHECK(mem_allow_discard(&vm, "first") != VMM_OK, "huge pages cannot be split");
+}
+
 /* 注册路径的参数校验，用一个干净的 vm，避免污染上面的布局 */
 static void case_add_region_validation(void)
 {
@@ -742,6 +835,7 @@ int main(int argc, char **argv)
     case_split_init();
     case_memfd_layout();
     case_device_memory();
+    case_discard();
 
     (void)g_kvm_calls; (void)g_kvm_last_slot;
     (void)g_kvm_last_gpa; (void)g_kvm_last_size;

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="330" viewBox="0 0 780 330" role="img" aria-label="Guest 与 Host 对同一段内存的看法">
+<title>Guest 与 Host 对同一段内存的看法</title>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="14">
+<rect width="780" height="330" rx="12" fill="#fff"/>
+<g text-anchor="middle"><text x="245" y="34">删除文件之前</text><text x="595" y="34">删除文件之后</text></g>
+<g text-anchor="end"><text x="66" y="97">Guest</text><text x="66" y="237">Host</text></g>
+<g stroke="#6b7785" stroke-width="1.5">
+<rect x="85" y="65" width="90" height="54" fill="#e8f0fb"/><rect x="175" y="65" width="140" height="54" fill="#e8f0fb"/><rect x="315" y="65" width="90" height="54" fill="#fff" stroke-dasharray="5 4"/>
+<rect x="435" y="65" width="90" height="54" fill="#e8f0fb"/><rect x="525" y="65" width="140" height="54" fill="#fff" stroke-dasharray="5 4"/><rect x="665" y="65" width="90" height="54" fill="#fff" stroke-dasharray="5 4"/>
+<rect x="85" y="205" width="230" height="54" fill="#e9f6ee" stroke="#38835b"/><rect x="435" y="205" width="230" height="54" fill="#e9f6ee" stroke="#38835b"/>
+<rect x="315" y="205" width="90" height="54" fill="#fff" stroke-dasharray="5 4"/><rect x="665" y="205" width="90" height="54" fill="#fff" stroke-dasharray="5 4"/>
+</g>
+<g text-anchor="middle">
+<text x="130" y="97">程序</text><text x="245" y="97">文件的页缓存</text><text x="360" y="97">空闲</text>
+<text x="480" y="97">程序</text><text x="595" y="97">空闲</text><text x="710" y="97">空闲</text>
+<text x="200" y="237">已分配</text><text x="360" y="237">未分配</text><text x="550" y="237">已分配</text><text x="710" y="237">未分配</text>
+</g>
+<g stroke="#9aa5b1" stroke-width="1.5" stroke-dasharray="3 4"><line x1="85" y1="119" x2="85" y2="205"/><line x1="315" y1="119" x2="315" y2="205"/><line x1="405" y1="119" x2="405" y2="205"/><line x1="435" y1="119" x2="435" y2="205"/><line x1="665" y1="119" x2="665" y2="205"/><line x1="755" y1="119" x2="755" y2="205"/></g>
+<g stroke="#c0392b" stroke-width="2.5"><line x1="525" y1="278" x2="665" y2="278"/><line x1="525" y1="271" x2="525" y2="285"/><line x1="665" y1="271" x2="665" y2="285"/></g>
+<text x="595" y="306" text-anchor="middle" fill="#c0392b">Host 拿不回来的部分</text>
+</g></svg>

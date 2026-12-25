@@ -85,6 +85,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | virtio-pmem：文件映射成 guest 内存，DAX，flush，设备内存与 DMA，内存布局的共享 | `include/virtio/pmem.h`、`include/memory.h`、`src/virtio/pmem.c` | `blog/61` |
 | virtio-vsock：连接、credit 流控、关闭，host 一侧用 unix socket | `include/virtio/vsock.h`、`include/vsock/`、`src/vsock/` | `blog/62` |
 | vhost-vsock：收发队列交给 host 内核，复位时换实例，和 vhost-net 共用的队列交接 | `include/vhost/vsock.h`、`src/vhost/vsock.c`、`src/vhost/vhost.c` | `blog/63` |
+| virtio-balloon：向 guest 要回内存，空闲页上报，把页还给 host 的方法和它的前提 | `include/virtio/balloon.h`、`include/memory.h`、`src/virtio/balloon.c` | `blog/64` |
 | chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/53` |
 
 ## 已知的小缺口

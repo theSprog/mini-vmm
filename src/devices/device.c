@@ -10,6 +10,7 @@
 #include "devices/edu.h"
 #include "devices/pci_test.h"
 #include "devices/pvpanic.h"
+#include "virtio/balloon.h"
 #include "virtio/blk_device.h"
 #include "virtio/fs_device.h"
 #include "virtio/net.h"
@@ -29,6 +30,8 @@ static const struct vmm_device_type *const device_types[] = {
     &scsi_hd_device_type,
     &virtio_9p_pci_device_type,
     &virtio_9p_mmio_device_type,
+    &virtio_balloon_pci_device_type,
+    &virtio_balloon_mmio_device_type,
     &virtio_blk_pci_device_type,
     &virtio_blk_mmio_device_type,
     &virtio_fs_pci_device_type,
