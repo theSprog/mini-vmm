@@ -33,7 +33,7 @@ static int set_backend(struct vhost_net_vq *q, bool on)
 
     if (q->running == on)
         return VMM_OK;
-    if (vhost_ioctl(q->q.vhost_fd, VHOST_NET_SET_BACKEND, &f, q->vn->vd->name,
+    if (vhost_ioctl(q->q.in->fd, VHOST_NET_SET_BACKEND, &f, q->vn->vd->name,
                     "VHOST_NET_SET_BACKEND") != VMM_OK)
         return VMM_ERR_SYS;
     q->running = on;
@@ -48,7 +48,7 @@ static int start_all(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
     for (qi = 0; qi < 2 * pairs; qi++) {
         struct vhost_vq *q = &vn->vq[qi].q;
 
-        if (q->index == 0 && vhost_ioctl(q->vhost_fd, VHOST_SET_FEATURES, &f, vn->vd->name,
+        if (q->index == 0 && vhost_ioctl(q->in->fd, VHOST_SET_FEATURES, &f, vn->vd->name,
                                          "VHOST_SET_FEATURES") != VMM_OK)
             return VMM_ERR_SYS;
         if (vhost_vq_hand_over(q) != VMM_OK)
@@ -136,11 +136,11 @@ int vhost_net_init(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *n
     vn->nd = nd;
     vn->nr_pairs = nd->nr_queues;
     for (p = 0; p < vn->nr_pairs && r == VMM_OK; p++) {
-        r = vhost_instance_setup(fds[p], vd->name, vm, VQ_FEATURES, NULL);
+        r = vhost_instance_setup(&vn->in[p], fds[p], vd->name, vm, VQ_FEATURES, NULL);
         for (i = 0; i < 2 && r == VMM_OK; i++) {
             vn->vq[2 * p + i].vn = vn;
-            r = vhost_vq_init(&vn->vq[2 * p + i].q, vd, 2 * p + i, fds[p], i, on_vring_error,
-                              loop);
+            r = vhost_vq_init(&vn->vq[2 * p + i].q, vd, 2 * p + i, &vn->in[p], i,
+                              on_vring_error, loop);
         }
     }
     if (r == VMM_OK)
@@ -176,7 +176,9 @@ void vhost_net_close(struct vhost_net *vn)
     unsigned p;
 
     /* 关闭 fd 就停下：vhost_net_release 先摘后端、等线程做完手上的事 */
-    for (p = 0; p < vn->nr_pairs; p++)
-        close(vn->vq[2 * p].q.vhost_fd);
+    for (p = 0; p < vn->nr_pairs; p++) {
+        close(vn->in[p].fd);
+        vn->in[p].fd = -1;
+    }
     vn->nr_pairs = 0;
 }

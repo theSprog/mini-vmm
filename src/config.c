@@ -15,6 +15,7 @@
 #include "boot/gdt_pgtable.h"
 #include "boot/zeropage.h"
 #include "devices/device.h"
+#include "opts.h"
 #include "net/netdev.h"
 #include "block/blockdev.h"
 #include "chardev/chardev.h"
@@ -164,26 +165,6 @@ void vmm_usage(const char *prog)
             prog, prog, prog, prog, prog, prog, prog, prog);
 }
 
-static int parse_size(const char *s, uint64_t *out)
-{
-    char *end;
-    unsigned long long v = strtoull(s, &end, 0);
-
-    if (end == s)
-        return VMM_ERR_INVAL;
-    switch (*end) {
-    case 'g': case 'G': v <<= 30; end++; break;
-    case 'm': case 'M': v <<= 20; end++; break;
-    case 'k': case 'K': v <<= 10; end++; break;
-    case '\0': break;
-    default: return VMM_ERR_INVAL;
-    }
-    if (*end)
-        return VMM_ERR_INVAL;
-    *out = v;
-    return VMM_OK;
-}
-
 static int parse_hex(const char *s, uint64_t *out)
 {
     char *end;
@@ -239,7 +220,7 @@ static int opt_mode(struct parse_state *st, char *arg)
 
 static int opt_mem(struct parse_state *st, char *arg)
 {
-    if (parse_size(arg, &st->cfg->ram_size) != VMM_OK) {
+    if (opts_parse_size(arg, &st->cfg->ram_size) != VMM_OK) {
         vmm_err("cannot parse --mem: %s", arg);
         return VMM_ERR_INVAL;
     }
@@ -294,7 +275,7 @@ static int parse_hex_opt(const char *opt, const char *arg, uint64_t *out)
 
 static int opt_map(struct parse_state *st, char *arg)
 {
-    if (parse_size(arg, &st->cfg->map_size) != VMM_OK) {
+    if (opts_parse_size(arg, &st->cfg->map_size) != VMM_OK) {
         vmm_err("cannot parse --map: %s", arg);
         return VMM_ERR_INVAL;
     }

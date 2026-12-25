@@ -31,6 +31,7 @@
 #include "vhost/vsock.h"
 #include "virtio/vsock.h"
 #include "virtio_driver.h"
+#include "fake_mem.h"
 
 #define F(b)     (1ULL << (b))
 #define CID      42
@@ -68,24 +69,11 @@ static void __attribute__((format(printf, 1, 2))) act(const char *fmt, ...)
 #define CHECK_LOG(want, what)                                                 \
     CHECK(!strcmp(g_log, (want)), "%s\n       got  \"%s\"\n       want \"%s\"", what, g_log, want)
 
-static struct vmm_mem_slot g_slots[2] = {
+static struct vmm_mem_slot g_slots[9] = {
     { .gpa = 0, .size = DRV_RAM_SIZE / 2, .hva = g_ram },
     { .gpa = DRV_RAM_SIZE / 2, .size = DRV_RAM_SIZE / 2, .hva = g_ram + DRV_RAM_SIZE / 2 },
 };
-
-static const char *g_shared_with;
-void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
-
-const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
-{
-    unsigned i;
-
-    (void)vm;
-    for (i = 0; i < 2; i++)
-        if (g_slots[i].gpa >= gpa)
-            return &g_slots[i];
-    return NULL;
-}
+static unsigned g_nr_slots = 2;
 
 /* ------------------------------------------------------------------ */
 /* 假的 vhost-vsock                                                    */
@@ -259,6 +247,7 @@ static int device(uint32_t cid)
     g_nr_evl = 0;
     g_drv_irqfd = -1;
     memset(&g_v, 0, sizeof(g_v));
+    g_listeners = NULL;
     g_log[0] = 0;
     r = vhost_vsock_init(&g_v, "vsock", cid, &g_vm, NULL);
     if (r == VMM_OK)
@@ -377,11 +366,21 @@ static void case_reset(void)
     CHECK_LOG("RING:0 RING:1 RUN:1", "the new instance runs");
     CHECK_U64(g_in.call[0], g_v.vq[0].call.relay_fd, "and got its own call eventfd");
 
+    T_CASE("memory changes reach the instance that is open now");
+    g_ranges[0] = (struct mem_range){ .gpa = 0, .len = DRV_RAM_SIZE, .hva = g_ram };
+    g_nr_ranges = 1;
+    CHECK_U64(fake_mem_changed(0, DRV_RAM_SIZE, 2 << 20, true), VMM_OK, "plugged");
+    CHECK_U64(g_in.nregions, 1, "a new table");
+    CHECK_U64(g_in.region[0].memory_size, DRV_RAM_SIZE, "with the new memory");
+    CHECK(g_listeners && !g_listeners->next, "one listener, however often it was opened");
+    g_nr_ranges = 0;
+
     T_CASE("reset: when the CID is lost the device needs a reset, and comes back with it");
     g_cid_taken = true;
     virtio_set_status(&g_v.vd, 0);
     drv_start_expect(&g_v.vd, 0, 0xF | DRV_NEEDS_RESET);
     CHECK_U64(g_in.fd, 0, "no instance");
+    CHECK_U64(fake_mem_changed(0, 2 << 20, 2 << 20, true), VMM_OK, "memory may still change");
     g_cid_taken = false;
     start(0);
     CHECK(g_in.running, "running again");
@@ -668,7 +667,7 @@ int main(int argc, char **argv)
     T_MAIN_BEGIN();
     if (argc > 1 && !strcmp(argv[1], "-v"))
         vmm_log_level = 3;
-    alarm(120);                         /* 只兜处理写成死循环 */
+    T_HANG_GUARD(120);                  /* 只兜处理写成死循环 */
 
     case_open();
     case_start();

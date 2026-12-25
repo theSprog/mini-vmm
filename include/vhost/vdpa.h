@@ -35,7 +35,8 @@
  * 匿名私有内存会被悄悄跳过、ioctl 仍然成功，设备随后访问失败；按物理页
  * 映射的会把页 pin 住，受 RLIMIT_MEMLOCK 限制。从用户态分不出是哪一种，
  * 所以要求 guest RAM 是共享的文件映射（--mem-backend memfd），不满足就在
- * 启动时报错。guest 运行期间 RAM 布局不变，映射只在打开时建一次。
+ * 启动时报错。之后映射只随内存插拔变化：插上的块映射给设备，拔出的块先解除映
+ * 射，页才能还给 host。
  *
  * 参考：linux/vhost.h、linux/vhost_types.h，内核 drivers/vhost/vdpa.c；
  * OASIS VirtIO 1.3 第 2、3 章。
@@ -45,6 +46,7 @@
 
 #include <stdint.h>
 
+#include "mem_plug.h"
 #include "vhost/vhost.h"
 #include "virtio/virtio.h"
 
@@ -57,6 +59,9 @@ struct vdpa_dev {
     uint64_t          features;     /* 设备提供的全部 feature */
     struct vhost_call call[VIRTIO_MAX_QUEUES];
     int               config_fd;    /* 设备通知配置变更的 eventfd */
+    struct vmm_vm    *vm;
+    bool              iotlb_batch;  /* 设备支持把 IOTLB 消息包成一批 */
+    struct mem_listener mem;        /* 插拔内存时更新映射 */
 };
 
 /* 打开 path，按 vDPA 设备填好 v->vd（名字 name，device ID 必须是

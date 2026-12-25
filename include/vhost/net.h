@@ -9,8 +9,8 @@
  * 内核里：接收过滤和 offload 设在 TAP 上，用几对队列由本模块开关接收方向。
  *
  * 交给内核的东西：
- *   - 内存表：每个 RAM slot 一项，guest 物理地址 → 本进程虚拟地址。描述符里的
- *     buffer 地址由内核按它翻译；guest 运行期间 RAM 布局不变，打开时设一次。
+ *   - 内存表：guest 物理地址 → 本进程虚拟地址。描述符里的 buffer 地址由内核按它
+ *     翻译；打开时设一次，插拔内存时更新。
  *   - 三块环的地址是本进程虚拟地址（VHOST_SET_VRING_ADDR），不经过内存表。
  *   - kick 就是队列的 ioeventfd，call 见 vhost/vhost.h 的 struct vhost_call。
  *   - 后端是 TAP 队列的 fd（VHOST_NET_SET_BACKEND）。设上它 vhost 才开始碰
@@ -62,6 +62,7 @@ struct vhost_net {
     struct virtio_dev  *vd;
     struct netdev      *nd;
     unsigned            nr_pairs;
+    struct vhost_instance in[NETDEV_MAX_QUEUES];     /* 每对队列一个 */
     struct vhost_net_vq vq[2 * NETDEV_MAX_QUEUES];   /* 下标就是 virtio 队列号 */
 };
 

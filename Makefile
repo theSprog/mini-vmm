@@ -17,7 +17,7 @@ BUILD   := build
 SRCS := \
 	src/log.c \
 	src/kvm_wrappers.c \
-	src/mem.c \
+	src/mem.c src/mem_plug.c \
 	src/mem_backend.c \
 	src/vm.c \
 	src/vcpu.c \
@@ -99,6 +99,8 @@ SRCS := \
 	src/virtio/scsi_device.c \
 	src/virtio/balloon.c \
 	src/virtio/balloon_device.c \
+	src/virtio/mem.c \
+	src/virtio/mem_device.c \
 	src/virtio/pmem.c \
 	src/virtio/fs.c \
 	src/virtio/fs_config.c \
@@ -310,6 +312,7 @@ VQ_SRCS := src/virtio/virtqueue.c src/virtio/virtqueue_packed.c
 UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/boot_tables_test_noalign \
              $(BUILD)/tests/mem_test \
+             $(BUILD)/tests/mem_plug_test \
              $(BUILD)/tests/mem_backend_test \
              $(BUILD)/tests/io_bus_test \
              $(BUILD)/tests/serial8250_test \
@@ -346,6 +349,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/scsi_test \
              $(BUILD)/tests/virtio_scsi_test \
              $(BUILD)/tests/virtio_balloon_test \
+             $(BUILD)/tests/virtio_mem_test \
              $(BUILD)/tests/virtio_pmem_test \
              $(BUILD)/tests/virtio_vsock_test \
              $(BUILD)/tests/vsock_uds_test \
@@ -395,16 +399,17 @@ UNIT_OBJS += $(call test_objs,tests/unit/$(1).c $(2))
 endef
 
 $(eval $(call unit_test,boot_tables_test,src/boot/mptable.c src/boot/acpi.c src/boot/zeropage.c \
-        src/boot/aml.c src/mem.c src/mem_backend.c src/opts.c))
+        src/boot/aml.c src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
 
 $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
                                          src/boot/mptable.c src/boot/acpi.c \
-                                         src/boot/zeropage.c src/boot/aml.c src/mem.c \
+                                         src/boot/zeropage.c src/boot/aml.c src/mem.c src/mem_plug.c \
                                          src/mem_backend.c src/opts.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST_NOALIGN) -o $@ $(filter %.c,$^)
 
-$(eval $(call unit_test,mem_test,tests/unit/mem_mutants.c src/mem.c src/mem_backend.c src/opts.c))
+$(eval $(call unit_test,mem_test,tests/unit/mem_mutants.c src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
+$(eval $(call unit_test,mem_plug_test,src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
 $(eval $(call unit_test,mem_backend_test,src/mem_backend.c src/opts.c))
 $(eval $(call unit_test,io_bus_test,tests/unit/io_bus_mutants.c src/io_bus.c src/io_lock.c \
         src/vcpu.c))
@@ -462,6 +467,9 @@ $(eval $(call unit_test,virtio_scsi_test,src/virtio/scsi.c src/virtio/msgq.c $(S
         src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
 $(eval $(call unit_test,virtio_pmem_test,src/virtio/pmem.c src/virtio/msgq.c src/iov.c \
         src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+$(eval $(call unit_test,virtio_mem_test,src/virtio/mem.c src/virtio/mem_device.c src/mem.c \
+        src/mem_plug.c src/mem_backend.c src/virtio/msgq.c src/iov.c src/virtio/virtio.c \
+        $(VQ_SRCS) src/io_lock.c src/opts.c))
 $(eval $(call unit_test,virtio_balloon_test,src/virtio/balloon.c src/virtio/balloon_device.c \
         src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
 $(eval $(call unit_test,virtio_vsock_test,src/virtio/vsock.c src/vsock/conn.c src/iov.c \

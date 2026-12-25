@@ -36,7 +36,7 @@ static int set_cid(struct vhost_vsock *v)
 {
     uint64_t cid = v->guest_cid;
 
-    if (ioctl(v->fd, VHOST_VSOCK_SET_GUEST_CID, &cid) == 0)
+    if (ioctl(v->in.fd, VHOST_VSOCK_SET_GUEST_CID, &cid) == 0)
         return VMM_OK;
     if (errno == EADDRINUSE)
         vmm_err("%s: guest CID %u is already in use on this host", v->vd.name, v->guest_cid);
@@ -47,30 +47,27 @@ static int set_cid(struct vhost_vsock *v)
 
 static void instance_close(struct vhost_vsock *v)
 {
-    if (v->fd >= 0)
-        close(v->fd);
-    v->fd = -1;
+    if (v->in.fd >= 0)
+        close(v->in.fd);
+    v->in.fd = -1;
 }
 
 static int instance_open(struct vhost_vsock *v)
 {
     uint64_t have;
-    unsigned i;
 
-    v->fd = open(VHOST_VSOCK_PATH, O_RDWR | O_CLOEXEC);
-    if (v->fd < 0) {
+    v->in.fd = open(VHOST_VSOCK_PATH, O_RDWR | O_CLOEXEC);
+    if (v->in.fd < 0) {
         vmm_err("%s: cannot open %s: %s (vhost=on needs the vhost_vsock module and read-write "
                 "access to it)", v->vd.name, VHOST_VSOCK_PATH, strerror(errno));
         return VMM_ERR_SYS;
     }
-    if (vhost_instance_setup(v->fd, v->vd.name, v->vm, RING_FEATURES, &have) != VMM_OK ||
-        set_cid(v) != VMM_OK) {
+    if (vhost_instance_setup(&v->in, v->in.fd, v->vd.name, v->vm, RING_FEATURES,
+                             &have) != VMM_OK || set_cid(v) != VMM_OK) {
         instance_close(v);
         return VMM_ERR_SYS;
     }
     v->vd.dev_features = have & DEV_FEATURES;
-    for (i = 0; i < VHOST_VSOCK_NR_VQS; i++)
-        v->vq[i].vhost_fd = v->fd;
     return VMM_OK;
 }
 
@@ -80,7 +77,7 @@ static int instance_open(struct vhost_vsock *v)
 
 static int set_running(struct vhost_vsock *v, int on)
 {
-    return vhost_ioctl(v->fd, VHOST_VSOCK_SET_RUNNING, &on, v->vd.name,
+    return vhost_ioctl(v->in.fd, VHOST_VSOCK_SET_RUNNING, &on, v->vd.name,
                        "VHOST_VSOCK_SET_RUNNING");
 }
 
@@ -89,7 +86,7 @@ static int start(struct vhost_vsock *v)
     uint64_t f = v->vd.driver_features & (RING_FEATURES | DEV_FEATURES);
     unsigned i;
 
-    if (vhost_ioctl(v->fd, VHOST_SET_FEATURES, &f, v->vd.name, "VHOST_SET_FEATURES") != VMM_OK)
+    if (vhost_ioctl(v->in.fd, VHOST_SET_FEATURES, &f, v->vd.name, "VHOST_SET_FEATURES") != VMM_OK)
         return VMM_ERR_SYS;
     for (i = 0; i < VHOST_VSOCK_NR_VQS; i++)
         if (vhost_vq_hand_over(&v->vq[i]) != VMM_OK)
@@ -110,7 +107,7 @@ static void stop(struct vhost_vsock *v)
             vhost_vq_take_back(&v->vq[i]);
         instance_close(v);
     }
-    if (v->fd < 0 && instance_open(v) != VMM_OK)
+    if (v->in.fd < 0 && instance_open(v) != VMM_OK)
         vmm_err("%s: the device does not work any more, CID %u is no longer reserved",
                 v->vd.name, v->guest_cid);
 }
@@ -140,7 +137,7 @@ static void vhost_vsock_driver_ok(struct virtio_dev *vd)
 {
     struct vhost_vsock *v = of(vd);
 
-    if (v->fd < 0) {
+    if (v->in.fd < 0) {
         virtio_device_error(vd, "the vhost-vsock instance is gone");
         return;
     }
@@ -200,7 +197,7 @@ int vhost_vsock_init(struct vhost_vsock *v, const char *name, uint32_t guest_cid
     v->vd.config_len = sizeof(v->cfg);
     r = instance_open(v);
     for (i = 0; i < VHOST_VSOCK_NR_VQS && r == VMM_OK; i++)
-        r = vhost_vq_init(&v->vq[i], &v->vd, i, v->fd, i, on_vring_error, loop);
+        r = vhost_vq_init(&v->vq[i], &v->vd, i, &v->in, i, on_vring_error, loop);
     return r;
 }
 

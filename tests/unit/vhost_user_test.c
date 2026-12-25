@@ -48,6 +48,7 @@
 #include "virtio/blk.h"
 #include "vhost_user_wire.h"
 #include "harness.h"
+#include "fake_mem.h"
 
 #define F(b) (1ULL << (b))
 
@@ -102,24 +103,7 @@ int clock_gettime(clockid_t id, struct timespec *t)
 #define PART     0x40000u
 #define HIGH_GPA 0x100000000ull
 static uint8_t *g_ram;
-static struct vmm_mem_slot g_slots[VHOST_USER_MAX_REGIONS + 1];
-static unsigned g_nr_slots;
 static struct vmm_vm g_vm;
-
-/* 内存布局交给过谁 */
-static const char *g_shared_with;
-void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
-
-const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
-{
-    unsigned i;
-
-    (void)vm;
-    for (i = 0; i < g_nr_slots; i++)
-        if (g_slots[i].gpa >= gpa)
-            return &g_slots[i];
-    return NULL;
-}
 
 static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 {

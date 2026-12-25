@@ -23,6 +23,10 @@
  * 参数交出去之后内核还不碰环，开始和停止的办法由具体的设备定义（vhost-net 是给队列设后
  * 端，vhost-vsock 是 SET_RUNNING）。
  *
+ * 内存表每一项是一段连续的、此刻可以访问的 guest 内存，插拔内存时换一张新的，运行中的实例
+ * 也能换。内核限制项数（vhost 模块的 max_mem_regions）。插上的块零散得超过它时，每个可插拔
+ * 的区域合成一项，从第一个插上的块到最后一个：中间没插上的块又能被访问，好过插不上内存。
+ *
  * 所有函数失败时已带设备名和 errno 记了日志，返回 VMM_ERR_SYS。
  *
  * 参考：linux/vhost.h、linux/vhost_types.h，内核 drivers/vhost/vhost.c。
@@ -35,6 +39,8 @@
 
 #include <linux/virtio_config.h>
 #include <linux/virtio_ring.h>
+
+#include "mem_plug.h"
 
 struct event_loop;
 struct virtio_dev;
@@ -86,16 +92,24 @@ int vhost_call_init(struct vhost_call *c, struct event_loop *loop);
  * 只管运行中设备已启用的队列，别的队列在启动时才交给 vhost。持 io_lock */
 int vhost_call_sync(struct vhost_call *c);
 
-/* 打开之后的第一步：占有实例，确认内核支持 need 里的每一位 feature，交出内存表（每个
- * RAM slot 一项，guest 运行期间 RAM 布局不变，设一次就行）。have 非空时放内核支持的全部
- * feature。失败时 fd 仍由调用方关闭 */
-int vhost_instance_setup(int fd, const char *dev, struct vmm_vm *vm, uint64_t need,
-                         uint64_t *have);
+/* 一个实例。fd 由使用者打开和关闭，关闭后要写成 -1 */
+struct vhost_instance {
+    int                 fd;
+    const char         *name;       /* 设备名 */
+    struct vmm_vm      *vm;
+    struct mem_listener mem;        /* 内存插拔时换一张新的内存表 */
+};
+
+/* 打开之后的第一步：占有实例，确认内核支持 need 里的每一位 feature，交出内存表。have 非空
+ * 时放内核支持的全部 feature。in 起初清零，换一个新的 fd 时可以再调一次。失败时 fd 仍由调用
+ * 方关闭 */
+int vhost_instance_setup(struct vhost_instance *in, int fd, const char *name,
+                         struct vmm_vm *vm, uint64_t need, uint64_t *have);
 
 /* 交给一个实例的一个队列 */
 struct vhost_vq {
     struct vhost_call call;         /* 必须是第一个成员，set_call 里由它转回 */
-    int               vhost_fd;
+    struct vhost_instance *in;
     unsigned          index;        /* 队列在实例里的编号 */
     int               err_fd;       /* VRING_ERR eventfd */
     bool              ready;        /* 环的参数已经交给内核 */
@@ -104,11 +118,11 @@ struct vhost_vq {
     void            (*on_error)(struct vhost_vq *q, unsigned avail_idx);
 };
 
-/* 设备的第 qi 个队列对应实例 fd 的第 index 个 vring。q 已清零。把中断和错误的 eventfd
+/* 设备的第 qi 个队列对应实例 in 的第 index 个 vring。q 已清零。把中断和错误的 eventfd
  * 登记到还没启动的事件循环 */
-int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi, int fd,
-                  unsigned index, void (*on_error)(struct vhost_vq *, unsigned),
-                  struct event_loop *loop);
+int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi,
+                  struct vhost_instance *in, unsigned index,
+                  void (*on_error)(struct vhost_vq *, unsigned), struct event_loop *loop);
 
 /* DRIVER_OK 时：kick 不再由本进程处理，队列启用了就把环的参数交给内核。没启用的也收走
  * kick，驱动误发的 kick 才不会落到本进程的代码上。失败时由调用方 vhost_vq_take_back。

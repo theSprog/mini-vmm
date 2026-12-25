@@ -12,6 +12,8 @@
 #include <stddef.h>
 #include <stdbool.h>
 
+struct mem_blocks;
+struct mem_listener;
 struct vmm_vm;
 
 #define VMM_MEM_MAX_SLOTS 8
@@ -49,6 +51,8 @@ struct vmm_mem_slot {
      * 表示没有文件，别的进程看不到这段内存 */
     int      fd;
     uint64_t fd_offset;
+    bool     fd_owned;  /* fd 只属于这个 slot，destroy 时关掉 */
+    struct mem_blocks *blocks;  /* 非 NULL 时可以按块插拔，见 mem_plug.h */
     bool     ram;       /* guest RAM，进 E820；false 是设备提供的内存，由设备的驱动发现 */
     bool     used;
 };
@@ -61,6 +65,7 @@ struct vmm_mem {
     const char         *shared_with;/* 见 mem_share_layout，NULL 表示还没有 */
     const char         *discarder;  /* 见 mem_allow_discard */
     const char         *pinned_by;  /* 见 mem_forbid_discard */
+    struct mem_listener *listeners; /* 见 mem_plug.h */
 };
 
 /* 按 vm->cfg.mem_backend 分配 ram_size 字节，按上面的布局注册成一个或两个
@@ -109,10 +114,13 @@ void mem_share_layout(struct vmm_vm *vm, const char *who);
 int  mem_allow_discard(struct vmm_vm *vm, const char *who);
 int  mem_forbid_discard(struct vmm_vm *vm, const char *who);
 
-/* 还掉完整落在 [gpa, gpa+len) 里的页，两头不满一页的部分保留。范围不在一个 RAM slot 里
- * 时返回 VMM_ERR_GUEST：设备内存背后是用户的文件，不能清掉。调用过 mem_allow_discard
- * 才能用 */
+/* 还掉完整落在 [gpa, gpa+len) 里的页，两头不满一页的部分保留。范围不在一个 RAM slot 或者
+ * 插上的块里时返回 VMM_ERR_GUEST：别的设备内存背后是用户的文件，不能清掉。调用过
+ * mem_allow_discard 才能用 */
 int  mem_discard(struct vmm_vm *vm, uint64_t gpa, uint64_t len);
+
+/* 还掉 s 里的 [gpa, gpa+len)，按页对齐。调用方自己确认了没有人钉着它们 */
+int  mem_release(struct vmm_vm *vm, const struct vmm_mem_slot *s, uint64_t gpa, uint64_t len);
 
 /* gpa_to_hva 的结果。拒绝的原因分开报，是因为它们指向不同的 bug：
  * WRAP 几乎总是 guest 填了垃圾地址，CROSSES_SLOT 是调用方该拆分却没拆，
@@ -124,6 +132,7 @@ enum gpa_status {
     GPA_ERR_UNMAPPED,       /* gpa 不在任何 slot 里 */
     GPA_ERR_CROSSES_SLOT,   /* 从一个 slot 延伸进紧邻的另一个 slot */
     GPA_ERR_PAST_END,       /* 从 slot 延伸到没有 slot 的地址 */
+    GPA_ERR_UNPLUGGED,      /* 碰到可插拔的 slot 里没有插上的块 */
 };
 
 const char *gpa_status_str(enum gpa_status st);

@@ -41,4 +41,12 @@ int mem_backend_parse(const char *arg, struct mem_backend *b);
 int mem_backend_alloc(const struct mem_backend *b, uint64_t size,
                       void **hva, int *fd);
 
+/* 给以后一段段使用的内存占好地址，其余同上，但是不分配任何页，hugetlb 也不从大页池里预留。
+ * 每一段使用之前 mem_backend_commit，它按 b 分配页或锁住；hugetlb 的页在这里就分配，因为
+ * 池子空了时 guest 碰到一页就是 VMM 的 SIGBUS。失败时可能已经分配了一部分。
+ * mem_backend_uncommit 撤销锁定，页由调用方释放 */
+int  mem_backend_reserve(const struct mem_backend *b, uint64_t size, void **hva, int *fd);
+int  mem_backend_commit(const struct mem_backend *b, void *hva, uint64_t len);
+void mem_backend_uncommit(const struct mem_backend *b, void *hva, uint64_t len);
+
 #endif /* VMM_MEM_BACKEND_H */

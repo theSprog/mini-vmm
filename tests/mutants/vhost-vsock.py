@@ -16,21 +16,20 @@ def m(name, breaks, file, old, new):
 MUTANTS = [
     # ---- 打开 ----
     m("cid-not-set", "the kernel finds the instance by its CID", VS,
-      "    if (ioctl(v->fd, VHOST_VSOCK_SET_GUEST_CID, &cid) == 0)\n",
+      "    if (ioctl(v->in.fd, VHOST_VSOCK_SET_GUEST_CID, &cid) == 0)\n",
       "    (void)cid;\n    if (1)\n"),
     m("cid-in-use-unexplained", "a CID that another guest uses is named in the error", VS,
       "    if (errno == EADDRINUSE)\n", "    if (0)\n"),
     m("config-cid-missing", "the driver reads its CID from the configuration space", VS,
       "    v->cfg.guest_cid = htole64(guest_cid);\n", ""),
     m("features-not-checked", "a ring feature offered to the guest must be implemented by vhost",
-      VS, "v->vm, RING_FEATURES, &have)", "v->vm, 0, &have)"),
+      VS, "v->vm, RING_FEATURES,\n", "v->vm, 0,\n"),
     m("kernel-features-leak", "features between VMM and kernel are not for the guest", VS,
       "    v->vd.dev_features = have & DEV_FEATURES;\n", "    v->vd.dev_features = have;\n"),
     m("no-seqpacket", "SEQPACKET is offered when the kernel implements it", VS,
       "    v->vd.dev_features = have & DEV_FEATURES;\n", "    v->vd.dev_features = 0;\n"),
     m("open-leaks-fd", "a failed open leaves no instance behind", VS,
-      "        set_cid(v) != VMM_OK) {\n        instance_close(v);\n",
-      "        set_cid(v) != VMM_OK) {\n"),
+      " || set_cid(v) != VMM_OK) {\n        instance_close(v);\n", " || set_cid(v) != VMM_OK) {\n"),
     # ---- 启动 ----
     m("features-not-negotiated", "the kernel gets exactly what the driver accepted", VS,
       "v->vd.driver_features & (RING_FEATURES | DEV_FEATURES);",
@@ -60,21 +59,18 @@ MUTANTS = [
       "            vhost_vq_take_back(&v->vq[i]);\n        instance_close(v);\n",
       "            vhost_vq_take_back(&v->vq[i]);\n"),
     m("reset-always-replaces", "a device that never ran keeps its instance", VS,
-      "    if (v->started) {\n        v->started = false;\n", "    if (v->fd >= 0) {\n"),
+      "    if (v->started) {\n        v->started = false;\n", "    if (v->in.fd >= 0) {\n"),
     m("kicks-before-stop", "the kernel stops before the queues come back", VS,
       "        set_running(v, 0);\n        for (i = 0; i < VHOST_VSOCK_NR_VQS; i++)\n"
       "            vhost_vq_take_back(&v->vq[i]);\n",
       "        for (i = 0; i < VHOST_VSOCK_NR_VQS; i++)\n"
       "            vhost_vq_take_back(&v->vq[i]);\n        set_running(v, 0);\n"),
-    m("queues-keep-old-instance", "the queues follow the new instance", VS,
-      "        v->vq[i].vhost_fd = v->fd;\n",
-      "        v->vq[i].vhost_fd = v->vq[i].vhost_fd ? v->vq[i].vhost_fd : v->fd;\n"),
     m("lost-cid-crashes-on", "without an instance the device needs a reset", VS,
-      "    if (v->fd < 0) {\n        virtio_device_error(vd, \"the vhost-vsock instance is gone\");\n"
+      "    if (v->in.fd < 0) {\n        virtio_device_error(vd, \"the vhost-vsock instance is gone\");\n"
       "        return;\n    }\n",
-      "    if (v->fd < 0)\n        return;\n"),
+      "    if (v->in.fd < 0)\n        return;\n"),
     m("lost-cid-is-final", "every reset tries again to get the CID", VS,
-      "    if (v->fd < 0 && instance_open(v) != VMM_OK)\n",
+      "    if (v->in.fd < 0 && instance_open(v) != VMM_OK)\n",
       "    if (i == VHOST_VSOCK_NR_VQS && instance_open(v) != VMM_OK)\n"),
     # ---- 中断和错误 ----
     m("call-not-synced", "the call eventfds follow the transport's interrupt routing", VS,

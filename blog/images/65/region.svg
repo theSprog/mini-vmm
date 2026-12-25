@@ -1,0 +1,45 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="780" height="360" viewBox="0 0 780 360" role="img" aria-label="可插拔区域的三种单位和它背后的 Host 内存">
+<title>可插拔区域的三种单位和它背后的 Host 内存</title>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="14">
+<rect width="780" height="360" rx="12" fill="#fff"/>
+<g stroke="#6b7785" stroke-width="1.5"><rect x="110" y="40" width="120" height="46" fill="#e8f0fb"/><rect x="230" y="40" width="80" height="46" fill="#fff" stroke-dasharray="5 4"/><rect x="310" y="40" width="430" height="46" fill="#fff8e6" stroke="#b8860b"/></g>
+<g text-anchor="middle"><text x="170" y="68">启动时的内存</text><text x="270" y="68">空</text><text x="525" y="68">可插拔的区域</text></g>
+<g stroke="#9aa5b1" stroke-width="1.5" stroke-dasharray="3 4"><line x1="310" y1="86" x2="110" y2="140"/><line x1="740" y1="86" x2="740" y2="140"/></g>
+<g stroke="#6b7785" stroke-width="1.5">
+<rect x="110" y="140" width="210" height="46" fill="#e8f0fb"/>
+<rect x="320" y="140" width="210" height="46" fill="#e8f0fb"/>
+<rect x="530" y="140" width="210" height="46" fill="#fff" stroke-dasharray="5 4"/>
+</g><g text-anchor="middle">
+<text x="215" y="168">内存块（在用）</text>
+<text x="425" y="168">内存块（在用）</text>
+<text x="635" y="168">内存块（没有添加）</text>
+</g>
+<g stroke="#6b7785" stroke-width="1.5">
+<rect x="110" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="140" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="170" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="200" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="230" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="260" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="290" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="320" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="350" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="380" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="410" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="440" y="210" width="30" height="36" fill="#c9dcf5"/>
+<rect x="470" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="500" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="530" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="560" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="590" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="620" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="650" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="680" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+<rect x="710" y="210" width="30" height="36" fill="#fff" stroke-dasharray="4 3"/>
+</g>
+<g stroke="#38835b" stroke-width="1.5" fill="#e9f6ee">
+<rect x="110" y="290" width="300" height="36"/>
+<rect x="440" y="290" width="30" height="36"/>
+</g>
+<g text-anchor="end"><text x="98" y="68">GPA</text><text x="98" y="168">Linux</text><text x="98" y="233">设备</text><text x="98" y="313">Host 内存</text></g>
+</g></svg>

@@ -1,4 +1,5 @@
 /* src/opts.c — QEMU 风格参数值解析，语法和与 QEMU 的差异见 include/opts.h */
+#include <errno.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -199,6 +200,39 @@ int opts_get_uint(const struct opts *o, const char *key, unsigned min,
         return opts_fail(o, "property '%s' must be an integer in %u..%u, not '%s'",
                          key, min, max, v);
     *out = (unsigned)n;
+    return VMM_OK;
+}
+
+int opts_parse_size(const char *s, uint64_t *out)
+{
+    unsigned long long v;
+    unsigned shift = 0;
+    char *end;
+
+    /* strtoull 接受前导空白和正负号，"-1" 会变成很大的数 */
+    if (s[0] < '0' || s[0] > '9')
+        return VMM_ERR_INVAL;
+    errno = 0;
+    v = strtoull(s, &end, 0);
+    switch (*end) {
+    case 'g': case 'G': shift = 30; end++; break;
+    case 'm': case 'M': shift = 20; end++; break;
+    case 'k': case 'K': shift = 10; end++; break;
+    default: break;
+    }
+    if (*end || errno || v > UINT64_MAX >> shift)
+        return VMM_ERR_INVAL;
+    *out = v << shift;
+    return VMM_OK;
+}
+
+int opts_get_size(const struct opts *o, const char *key, uint64_t def, uint64_t *out)
+{
+    const char *v = opts_get(o, key);
+
+    *out = def;
+    if (v && opts_parse_size(v, out) != VMM_OK)
+        return opts_fail(o, "property '%s' must be a size such as 256M, not '%s'", key, v);
     return VMM_OK;
 }
 

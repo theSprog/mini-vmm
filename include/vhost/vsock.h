@@ -44,7 +44,7 @@ struct vhost_vsock {
     struct virtio_vsock_config cfg;     /* 小端 */
     struct vmm_vm             *vm;
     uint32_t                   guest_cid;
-    int                        fd;      /* 实例；-1 表示复位时没能重新打开 */
+    struct vhost_instance      in;      /* fd 是 -1 表示复位时没能重新打开 */
     bool                       started; /* 这个实例交出去过队列，复位时要换掉 */
     struct vhost_vq            vq[VHOST_VSOCK_NR_VQS];
 };

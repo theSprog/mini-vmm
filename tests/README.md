@@ -50,11 +50,13 @@ tests/
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
 ├── e2e/            需要 /dev/kvm，多数还需要 guest 内核；一个里程碑一个 suite，以里程碑 ID 命名
-│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  virtio-net-mq.sh  ioeventfd-irqfd.sh  mem-backend.sh  vhost-vdpa.sh  vhost-net.sh  vhost-vsock.sh  vhost-user-blk.sh  virtio-fs.sh  virtio-fs-server.sh  virtio-9p.sh  virtio-scsi.sh  virtio-pmem.sh  virtio-balloon.sh  virtio-vsock.sh  virtio-mmio.sh  virtqueue-packed.sh  virtio-console.sh  arch-distro.sh
+│   ├── kvm-basics.sh  linux-boot.sh  smp.sh  legacy-devices.sh  guest-memory.sh  event-loop.sh  exit-stats.sh  pci-bus.sh  emu-net.sh  emu-blk.sh  pci-msi.sh  gdbstub.sh  system-reset.sh  monitor.sh  split-irqchip.sh  acpi-events.sh  pvpanic.sh  edu-dev.sh  pci-msix.sh  virtio-pci.sh  virtio-blk.sh  virtio-net.sh  virtio-net-mq.sh  ioeventfd-irqfd.sh  mem-backend.sh  vhost-vdpa.sh  vhost-net.sh  vhost-vsock.sh  vhost-user-blk.sh  virtio-fs.sh  virtio-fs-server.sh  virtio-9p.sh  virtio-scsi.sh  virtio-pmem.sh  virtio-balloon.sh  virtio-mem.sh  virtio-vsock.sh  virtio-mmio.sh  virtqueue-packed.sh  virtio-console.sh  arch-distro.sh
 ├── unit/           C 单元测试源码
 │   ├── harness.h           最小断言框架
+│   ├── fake_mem.h          后端测试用的 guest 内存替身：用例直接给出有哪些 slot、哪些段可以访问，并扮演插拔时的通知
 │   ├── mutants.h           negative control 的接口定义
 │   ├── mem_test.c          内存 slot 与 GPA→HVA 边界契约、memfd 后端的文件偏移与关闭、把页还给 host（页真的没有了，部分覆盖的页和设备内存不动，和钉住内存的设备互斥）
+│   ├── mem_plug_test.c     按块插拔的内存（真的 mmap 和 memfd）：没插上的块不能访问，遍历只给出插上的部分，监听者收到通知时页还在不在，有监听者拒绝时全部退回，拔出后页真的没有了
 │   ├── mem_mutants.c       故意写错的 gpa_to_hva，共 9 份
 │   ├── mem_backend_test.c  --mem-backend 的属性与组合、memfd 与另一个映射双向可见且长度封死、hugetlb 的大小对齐和映射时预留、池不够时分配失败且不留残余、prealloc 后全部驻留
 │   ├── io_bus_test.c       PIO/MMIO 注册、查找、分发
@@ -64,8 +66,8 @@ tests/
 │   ├── pci_bus_test.c      配置空间 conf1 访问、BAR 探测与路由、COMMAND decode、INTx 线电平、Bus Master 与 DMA、MSI capability 与 INTx 互斥、非法 MSI 的诊断；MSI-X capability 与 table/PBA 的读写属性和访问宽度、单项屏蔽与 Function Mask 下的 pending 与补发、补发用最新表项、8 字节写先低后高、MSI-X 打开后 INTx 不拉、复位；irqfd 在解除屏蔽时设路由再挂上、屏蔽和关 Enable 时摘下、改地址数据时路由跟着改、挂不上时退回 KVM_SIGNAL_MSI
 │   ├── smp_test.c          vCPU 线程的停机（运行循环是桩）：停机时踢醒其余线程，不给已经被 join 的线程发信号
 │   ├── gsi_route_test.c    KVM GSI 路由表（ioctl 是桩）：每次提交都带上基础段和 MSI 段的整张表、消息没变不提交、提交失败时表退回 KVM 手上的那张、MSI 段的分配与上限、KVM_IRQFD 的挂摘
-│   ├── vdpa_test.c         vhost-vdpa 后端（ioctl 是桩、IOTLB 消息经管道收）：打开时的拒绝条件、IOTLB 里 iova 是 GPA、提供给 guest 的 feature、队列在 DRIVER_OK 之前交给设备、call eventfd 跟着 MSI-X 屏蔽和向量在 irqfd 与中转之间切换、复位转给设备并读掉 irqfd 里的旧计数、配置空间按设备长度截断、复位后重新协商
-│   ├── vhost_net_test.c    vhost-net 后端（vhost ioctl 和 TAP 是桩，动作记进同一份日志，次序就是判据）：内存表与环地址、没协商 MQ 时控制队列留在本进程、复位先停 vhost、减少队列对数先停接收再摘 TAP、关 offload 时排空、过滤转成 TAP 过滤器、VRING_ERR 使设备要求复位；最后一组用真的 `/dev/vhost-net` 和 net namespace 里的 TAP 收发，不可用时打印 SKIP
+│   ├── vdpa_test.c         vhost-vdpa 后端（ioctl 是桩、IOTLB 消息经管道收）：打开时的拒绝条件、IOTLB 里 iova 是 GPA、插拔内存时逐块映射和解除、提供给 guest 的 feature、队列在 DRIVER_OK 之前交给设备、call eventfd 跟着 MSI-X 屏蔽和向量在 irqfd 与中转之间切换、复位转给设备并读掉 irqfd 里的旧计数、配置空间按设备长度截断、复位后重新协商
+│   ├── vhost_net_test.c    vhost-net 后端（vhost ioctl 和 TAP 是桩，动作记进同一份日志，次序就是判据）：内存表与环地址、插拔内存时换内存表和项数超过上限时的合并、没协商 MQ 时控制队列留在本进程、复位先停 vhost、减少队列对数先停接收再摘 TAP、关 offload 时排空、过滤转成 TAP 过滤器、VRING_ERR 使设备要求复位；最后一组用真的 `/dev/vhost-net` 和 net namespace 里的 TAP 收发，不可用时打印 SKIP
 │   ├── vhost_vsock_test.c  vhost-vsock 后端（open、close、vhost ioctl 是桩，次序就是判据）：CID 冲突、只转给 guest 该看到的 feature、事件队列留在本进程、复位时先停再换实例、CID 被抢走之后每次复位再试、每个 ioctl 失败都使设备要求复位；最后一组用真的 `/dev/vhost-vsock` 和 AF_VSOCK socket，用例扮演驱动，不可用时打印 SKIP
 │   ├── hostdir_test.c   代替 guest 访问一个 host 目录（真实的临时目录，用普通系统调用核对）：带 `/`、`..`、符号链接的名字，别的挂载点，设备节点和 FIFO，属主映射，umask 不影响权限也不波及别的线程，改名和删除后节点仍指向原来的文件，fd 用到上限时报错
 │   ├── fuse_server_test.c   FUSE 服务端（用例扮演 guest 内核的客户端，操作码和结构体长度另写一份）：会话、引用计数、畸形请求、文件语义、读目录，以及随机请求碰不到目录外的哨兵、不留下 fd
@@ -76,12 +78,13 @@ tests/
 │   ├── virtio_scsi_test.c   virtio SCSI 控制器：chain 的任意切分、地址的几种写法、residual 与 overrun、改过的 cdb_size 和 sense_size、task management 完成前先完成在它之前的命令、复位
 │   ├── virtio_pmem_test.c   virtio 持久内存：配置空间，flush 完成的先后、失败和未知的请求、chain 的切分与截短，挂载时对大小和只读的检查
 │   ├── virtio_balloon_test.c  virtio 内存气球：页号的合并、不是 RAM 的页号、畸形的请求，上报和 poison_val，统计 buffer 的往返，monitor 命令在等统计时遇到超时、复位和停机
+│   ├── virtio_mem_test.c   virtio 内存设备：四种请求对每一种合法和非法范围的应答，超过目标、host 内存不够、后端收不下，chain 的切分与截短，设备复位与整机复位的区别，命令行和 monitor 命令
 │   ├── virtio_vsock_test.c   virtio vsock 设备（host 后端是替身，要读的内容、还能写多少、报什么错都由用例指定）：包头逐字段核对，额度用完、缩小、超出和回绕，两个方向各自关闭的次序，超时，不该来的包，没有接收 buffer 时发送队列照常前进，连接轮流发送，复位
 │   ├── vsock_uds_test.c   vsock 的 unix socket 后端（真的 socket 和 epoll，手动驱动）：CONNECT 的切分与错误，后面紧跟的数据，没有人监听，写满与恢复，对端半关闭、关闭、丢下没读的数据，从别的线程关闭，不留下 fd
 │   ├── vhost_user_test.c   vhost-user 的 front end（后端是 socketpair 另一头的线程，按 `vhost_user_wire.h` 里独立写下的编号和布局收发，收到的消息依次记成日志，次序就是判据）：打开时的协商与拒绝条件、内存表、环的启动次序、call eventfd 跟着中断路由切换、停环之前先等在途请求、后端断开与报错、错误和零碎的回复；virtio-fs 走同一份协议实现，核对专用队列的计数、tag 和自带的配置空间
 │   ├── vhost_user_backend_test.c  vhost-user 的 back end 带一块 virtio 磁盘（用例扮演 VMM，自己往共享内存摆环）：GPA、front end 地址、文件偏移三套地址的换算与越界、启动与启用两个独立的状态、停环时报告的下标、运行中换内存表、设备出错时每个环都报错、REPLY_ACK 协商前后的回复、畸形消息
 │   ├── cpuid_test.c        交给 guest 的 CPUID（KVM 封装是桩）：拓扑改写和 hypervisor 位，取不到或设不进 CPUID 时 vCPU 创建失败
-│   ├── opts_test.c         --device/--netdev/--drive 参数值的 QEMU 风格解析与报错、布尔值和 id 规则
+│   ├── opts_test.c         --device/--netdev/--drive 参数值的 QEMU 风格解析与报错、布尔值、字节数和 id 规则
 │   ├── netdev_test.c       --netdev 解析与引用规则；在自建的 user + net namespace 里经真实 TAP 收发帧、RX 流控
 │   ├── ahci_test.c         AHCI 控制器：HBA/端口复位、COMRESET 与签名、PxIS 到 IS 再到 INTx 的三级中断、MSI 模式下何时发消息、命令出错停端口与恢复、寄存器位与访问宽度；IDENTIFY 数据、DMA 读写与 PRDT 的逐段检查、FLUSH 与写缓存、SET FEATURES；NCQ 的接收与 SDB 完成、出错后经日志 10h 恢复，READ/WRITE LOG EXT
 │   ├── blockdev_test.c     --drive 解析与引用规则；镜像加锁、多段读写、越界与溢出、只读盘、部分传输与 EINTR
@@ -158,6 +161,7 @@ tests/
 | `virtio-scsi` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP） | 属性越界、没有或不明确的控制器、LUN 重复、镜像不满一块时启动报错；一个控制器带四块盘，guest 扫描出的地址与命令行一致，每个地址上的内容、只读属性、序列号都对应各自的镜像，写入只落到它的镜像；PCI 与 MMIO 各一个控制器，文件由 host 取出核对，日志提交用 FUA 写；后端读出错时 guest 看到 Medium Error 并继续可用；LOGICAL UNIT RESET 到达设备，下一条命令得到 unit attention；从 `/dev/sda` 启动并整机复位 |
 | `virtio-pmem` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；推迟和弄坏 fdatasync 的用例要 strace） | 只读盘、大小不对、排在 vhost-user 设备后面时启动报错；`-o dax` 挂载 host 建的 ext4，文件内容一致、不占 guest 页缓存，对映射的一次 store 之后 host 的镜像里已经是新内容，host 改镜像 guest 的映射立刻看到，同一个镜像接 virtio-blk 时要 fsync 才出现；host 的 `fdatasync` 推迟 0.5 秒时 guest 的 fsync 至少慢 0.5 秒，失败时 fsync 报错；磁盘以 O_DIRECT 读进和写出 DAX 映射，本进程和 vhost-user 后端各一次；从 `/dev/pmem0` 启动，没有 fsync 过的 store 经过 `reboot -f` 还在；第二个设备在 MMIO 上 |
 | `virtio-balloon` | 是 | 部分（第二个气球和拼错的属性以外需要 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP） | 512 MiB 的 guest 写满过 300 MiB 之后，`balloon 128` 使 guest 的 MemTotal 恰好少 384 MiB、VMM 进程的 RSS 降到目标附近（memfd 时文件占用的块也减少），`balloon 512` 之后 guest 能再写满 300 MiB，一直留着的文件哈希不变；一边读磁盘一边反复充气放气，读到的内容一直正确；整机复位后新的驱动重新充气；`info balloon` 的数字和 guest 的 `/proc/meminfo` 一致并随 guest 的分配变化，没有驱动时立刻回答；空闲页上报打开时 guest 删文件后 RSS 自己下降，关着时不变；guest 内存耗尽时，默认杀进程，`deflate-on-oom=on` 时进程活下来；`virtio-balloon-pci` 用匿名内存，`-mmio` 用 memfd |
+| `virtio-mem` | 是 | 部分（命令行约束以外需要 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；vDPA 用例需要 `tools/setup_vdpa.sh` 建的磁盘，vhost 用例需要能读写 `/dev/vhost-vsock`，没有时各自 SKIP） | 256 MiB 的 guest，目标 128 → 512 MiB 时 MemTotal 恰好多 384 MiB 并且写得满，→ 0 时恰好少 512 MiB、VMM 进程的 RSS 下降（memfd 时那段内存的文件一块不剩），一直留着的文件被迁走后哈希不变，→ 256 再插回来，整机复位后新的驱动重新插上；guest 用着的内存放不进启动时的 256 MiB 时只拔出一部分，没有进程被杀，删掉文件再要求一次就全部拔出；VMM 自己处理的磁盘、vhost-user 磁盘、vDPA 磁盘、vhost-vsock 在插上、拔出、再插上之后各传一遍新的随机数据，内容都完整；`virtio-mem-pci` 用匿名内存，`-mmio` 用 memfd 并带第二个设备 |
 | `virtio-vsock` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP） | CID 是保留的、缺属性、路径太长、路径是普通文件时启动报错；guest 和 host 各发起一次连接，双向同时传 4 MiB，哈希一致；没有人监听的端口和别的 CID 连接被拒绝；一个连接只发不收直到停住，别的连接照样能用，停住的数据最后完整；开关 500 个连接、两边各 50 个连接时杀掉 guest 的进程、开到 256 个的上限、连着时重启，每次之后 `info vsock` 的连接数为 0、VMM 的 fd 数和开始时相同；VMM 退出后 socket 文件不在；MMIO 加 `packed=on` 再跑一遍传输和流控 |
 | `virtio-mmio` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；vDPA 用例在 vDPA 模拟设备不在或当前用户打不开时 SKIP 并给出 `sudo tools/setup_vdpa.sh`） | `discovery=` 只认 acpi 和 cmdline，`irqfd=` 不属于 MMIO 设备，第 5 个 virtio-mmio 设备启动前报错；两种 irqchip 模式下 ACPI 和命令行发现的 virtio-blk-mmio、virtio-rng-mmio 与 virtio-blk-pci 并存，guest 在 `/proc/interrupts` 里看到 ACPI 设备是 GSI 20 起的电平中断、命令行设备是 ISA IRQ 上的边沿中断，磁盘按各自的总线路径（ACPI 设备、`virtio-mmio.N` 平台设备、PCI）出现，三块盘写随机数据后 direct I/O 读回一致，熵设备出数；`ioeventfd=on` 时 MMIO 写 exit 扣掉中断里的 ACK 之后远少于完成中断，`off` 时不少于；`reboot -f` 之后两种发现方式都重新探测、读回复位前写的数据；virtio-net-mmio 两种发现方式各自与 TAP 互相 ping 通、两个方向传随机数据一致；`vdpa=` 的磁盘挂在 MMIO 上读写一致 |
 | `virtqueue-packed` | 是 | 部分（命令行用例不需要 guest 内核；其余用 `tools/build_guest_kernel.sh` 的内核，缺内核或 initramfs 时 SKIP；网卡用例需要非特权 user namespace） | `packed=` 是布尔属性，`vdpa=` 的设备带 `packed=on` 在打开 vDPA 设备之前报错；两种 irqchip 模式下 PCI 与 MMIO 上 `packed=on` 的磁盘和熵设备协商到 VIRTIO_F_RING_PACKED、`packed=off` 的盘没有，三块盘写随机数据后 direct I/O 读回一致、host 上的镜像与 guest 写的相同，几千个单页请求让环绕过很多圈，`reboot -f` 之后重新协商、读回复位前写的数据；PCI 与 MMIO 上 `packed=on` 的网卡与 TAP 互相 ping 通、两个方向传随机数据一致 |

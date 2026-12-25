@@ -111,7 +111,7 @@ fail:
     return -1;
 }
 
-static void *map_ram(const struct mem_backend *b, uint64_t size, int fd)
+static void *map_ram(const struct mem_backend *b, uint64_t size, int fd, int flags)
 {
     void *p;
 
@@ -126,7 +126,7 @@ static void *map_ram(const struct mem_backend *b, uint64_t size, int fd)
          * 预留全部页，池子不够时这里返回 ENOMEM；带上它则推迟到 guest
          * 碰到某一页才分配，分配不到时 VMM 收到 SIGBUS。shmem 文件建立时
          * 已经不计入 overcommit，这个标志对它没有作用。 */
-        p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+        p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED | flags, fd, 0);
     if (p == MAP_FAILED) {
         vmm_err("mmap guest RAM (%llu MiB): %s%s",
                 (unsigned long long)(size >> 20), strerror(errno),
@@ -158,9 +158,9 @@ static void log_memlock_limit(void)
 
 /* MADV_POPULATE_WRITE 按写访问把每一页缺页进来，分配不到时返回错误码；
  * 换成自己逐页去写，分配失败就是一个 SIGBUS 或 OOM kill。 */
-static int populate(const struct mem_backend *b, void *p, uint64_t size)
+static int populate(const struct mem_backend *b, bool prealloc, void *p, uint64_t size)
 {
-    if (b->prealloc && madvise(p, size, MADV_POPULATE_WRITE) < 0) {
+    if (prealloc && madvise(p, size, MADV_POPULATE_WRITE) < 0) {
         vmm_err("preallocating guest RAM (%llu MiB): %s",
                 (unsigned long long)(size >> 20), strerror(errno));
         return VMM_ERR_NOMEM;
@@ -174,8 +174,7 @@ static int populate(const struct mem_backend *b, void *p, uint64_t size)
     return VMM_OK;
 }
 
-int mem_backend_alloc(const struct mem_backend *b, uint64_t size,
-                      void **hva, int *fd)
+static int open_and_map(const struct mem_backend *b, uint64_t size, int flags, void **hva, int *fd)
 {
     int f = -1;
     void *p;
@@ -185,22 +184,50 @@ int mem_backend_alloc(const struct mem_backend *b, uint64_t size,
         if (f < 0)
             return VMM_ERR_SYS;
     }
-    p = map_ram(b, size, f);
-    if (!p)
-        goto fail;
-    if (populate(b, p, size) != VMM_OK) {
-        munmap(p, size);
-        goto fail;
+    p = map_ram(b, size, f, flags);
+    if (!p) {
+        if (f >= 0)
+            close(f);
+        return VMM_ERR_NOMEM;
+    }
+    *hva = p;
+    *fd = f;
+    return VMM_OK;
+}
+
+int mem_backend_reserve(const struct mem_backend *b, uint64_t size, void **hva, int *fd)
+{
+    return open_and_map(b, size, MAP_NORESERVE, hva, fd);
+}
+
+int mem_backend_commit(const struct mem_backend *b, void *hva, uint64_t len)
+{
+    return populate(b, b->prealloc || b->hugetlb, hva, len);
+}
+
+void mem_backend_uncommit(const struct mem_backend *b, void *hva, uint64_t len)
+{
+    if (b->lock && munlock(hva, len) < 0)
+        vmm_warn("munlock guest RAM (%llu MiB): %s", (unsigned long long)(len >> 20),
+                 strerror(errno));
+}
+
+int mem_backend_alloc(const struct mem_backend *b, uint64_t size,
+                      void **hva, int *fd)
+{
+    int r = open_and_map(b, size, 0, hva, fd);
+
+    if (r != VMM_OK)
+        return r;
+    if (populate(b, b->prealloc, *hva, size) != VMM_OK) {
+        munmap(*hva, size);
+        if (*fd >= 0)
+            close(*fd);
+        return VMM_ERR_NOMEM;
     }
     vmm_info("guest RAM: %llu MiB, %s%s%s%s", (unsigned long long)(size >> 20),
              b->type == MEM_BACKEND_ANON ? "anon" : "memfd",
              b->hugetlb ? ", hugetlb" : "", b->prealloc ? ", prealloc" : "",
              b->lock ? ", locked" : "");
-    *hva = p;
-    *fd = f;
     return VMM_OK;
-fail:
-    if (f >= 0)
-        close(f);
-    return VMM_ERR_NOMEM;
 }

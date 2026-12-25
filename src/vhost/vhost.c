@@ -107,53 +107,92 @@ int vhost_call_sync(struct vhost_call *c)
 /* 实例                                                                */
 /* ------------------------------------------------------------------ */
 
-/* 每个内存 slot 一项的内存表，调用方 free */
-static struct vhost_memory *build_mem_table(struct vmm_vm *vm)
+/* 此刻可以访问的内存。merge 时每个 slot 至多一项。调用方 free */
+static struct vhost_memory *build_mem_table(struct vmm_vm *vm, bool merge)
 {
-    const struct vmm_mem_slot *s;
+    struct vhost_memory_region *last;
     struct vhost_memory *m;
+    struct mem_range r;
+    uint64_t gpa;
     unsigned n = 0;
 
-    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
+    for (gpa = 0; mem_next_range(vm, gpa, &r); gpa = r.gpa + r.len)
         n++;
     m = calloc(1, sizeof(*m) + n * sizeof(m->regions[0]));
     if (!m)
         return NULL;
-    for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size))
-        m->regions[m->nregions++] = (struct vhost_memory_region){
-            .guest_phys_addr = s->gpa,
-            .memory_size     = s->size,
-            .userspace_addr  = (uintptr_t)s->hva,
-        };
+    for (gpa = 0; mem_next_range(vm, gpa, &r); gpa = r.gpa + r.len) {
+        last = m->nregions ? &m->regions[m->nregions - 1] : NULL;
+        if (merge && last && mem_find_slot(vm, last->guest_phys_addr) == mem_find_slot(vm, r.gpa))
+            last->memory_size = r.gpa + r.len - last->guest_phys_addr;
+        else
+            m->regions[m->nregions++] = (struct vhost_memory_region){
+                .guest_phys_addr = r.gpa,
+                .memory_size     = r.len,
+                .userspace_addr  = (uintptr_t)r.hva,
+            };
+    }
     return m;
 }
 
-int vhost_instance_setup(int fd, const char *dev, struct vmm_vm *vm, uint64_t need,
-                         uint64_t *have)
+static int set_mem_table(struct vhost_instance *in)
 {
-    struct vhost_memory *mem;
-    uint64_t f;
-    int r;
+    struct vhost_memory *m;
+    int merge, r = -1;
 
-    if (vhost_ioctl(fd, VHOST_SET_OWNER, NULL, dev, "VHOST_SET_OWNER") ||
-        vhost_ioctl(fd, VHOST_GET_FEATURES, &f, dev, "VHOST_GET_FEATURES"))
+    for (merge = 0; merge < 2; merge++) {
+        m = build_mem_table(in->vm, merge);
+        if (!m) {
+            vmm_err("%s: no memory for the vhost memory table", in->name);
+            return VMM_ERR_SYS;
+        }
+        r = ioctl(in->fd, VHOST_SET_MEM_TABLE, m);
+        vmm_dbg("%s: memory table with %u regions: %s", in->name, m->nregions,
+                r < 0 ? strerror(errno) : "ok");
+        free(m);
+        if (r == 0 || errno != E2BIG)
+            break;
+    }
+    if (r < 0) {
+        vmm_err("%s: VHOST_SET_MEM_TABLE failed: %s", in->name, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
+static int mem_changed(void *opaque, uint64_t gpa, uint64_t len, uint64_t block, bool plugged)
+{
+    struct vhost_instance *in = opaque;
+
+    (void)gpa; (void)len; (void)block; (void)plugged;
+    /* 没有实例时没有内存表，再打开时会交出那时的 */
+    return in->fd < 0 ? VMM_OK : set_mem_table(in);
+}
+
+int vhost_instance_setup(struct vhost_instance *in, int fd, const char *name,
+                         struct vmm_vm *vm, uint64_t need, uint64_t *have)
+{
+    uint64_t f;
+
+    in->fd = fd;
+    in->name = name;
+    in->vm = vm;
+    if (vhost_ioctl(fd, VHOST_SET_OWNER, NULL, name, "VHOST_SET_OWNER") ||
+        vhost_ioctl(fd, VHOST_GET_FEATURES, &f, name, "VHOST_GET_FEATURES"))
         return VMM_ERR_SYS;
     if ((f & need) != need) {
-        vmm_err("%s: the vhost features 0x%llx of this kernel lack some of 0x%llx", dev,
+        vmm_err("%s: the vhost features 0x%llx of this kernel lack some of 0x%llx", name,
                 (unsigned long long)f, (unsigned long long)need);
         return VMM_ERR_SYS;
     }
     if (have)
         *have = f;
-    mem_share_layout(vm, dev);
-    mem = build_mem_table(vm);
-    if (!mem) {
-        vmm_err("%s: no memory for the vhost memory table", dev);
-        return VMM_ERR_SYS;
+    mem_share_layout(vm, name);
+    if (!in->mem.changed) {
+        in->mem = (struct mem_listener){ .changed = mem_changed, .opaque = in };
+        mem_add_listener(vm, &in->mem);
     }
-    r = vhost_ioctl(fd, VHOST_SET_MEM_TABLE, mem, dev, "VHOST_SET_MEM_TABLE");
-    free(mem);
-    return r;
+    return set_mem_table(in);
 }
 
 /* ------------------------------------------------------------------ */
@@ -162,7 +201,7 @@ int vhost_instance_setup(int fd, const char *dev, struct vmm_vm *vm, uint64_t ne
 
 static int vq_ioctl(const struct vhost_vq *q, unsigned long req, void *arg, const char *what)
 {
-    return vhost_ioctl(q->vhost_fd, req, arg, q->call.vd->name, what);
+    return vhost_ioctl(q->in->fd, req, arg, q->call.vd->name, what);
 }
 
 static int vq_set_call(struct vhost_call *c, int fd)
@@ -190,14 +229,14 @@ static void vq_err_fire(void *opaque, int fd, uint32_t events)
     pthread_mutex_unlock(&vm->io_lock);
 }
 
-int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi, int fd,
-                  unsigned index, void (*on_error)(struct vhost_vq *, unsigned),
-                  struct event_loop *loop)
+int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi,
+                  struct vhost_instance *in, unsigned index,
+                  void (*on_error)(struct vhost_vq *, unsigned), struct event_loop *loop)
 {
     int r;
 
     q->call = (struct vhost_call){ .vd = vd, .qi = qi, .set_call = vq_set_call };
-    q->vhost_fd = fd;
+    q->in = in;
     q->index = index;
     q->on_error = on_error;
     q->err_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
@@ -227,7 +266,7 @@ int vhost_vq_hand_over(struct vhost_vq *q)
     c.avail = (uintptr_t)hva[1];
     c.used  = (uintptr_t)hva[2];
     q->call.given = -1;
-    if (vhost_vring_setup(q->vhost_fd, vd->name, &c) != VMM_OK ||
+    if (vhost_vring_setup(q->in->fd, vd->name, &c) != VMM_OK ||
         vq_ioctl(q, VHOST_SET_VRING_ERR, &err, "VHOST_SET_VRING_ERR") != VMM_OK ||
         vhost_call_sync(&q->call) != VMM_OK)
         return VMM_ERR_SYS;

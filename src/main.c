@@ -24,6 +24,7 @@
 #include "chardev/chardev.h"
 #include "devices/hotplug.h"
 #include "virtio/balloon.h"
+#include "virtio/mem.h"
 #include "virtio/serial.h"
 #include "virtio/vsock.h"
 #include "smp.h"
@@ -93,6 +94,8 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
         r = virtio_vsock_monitor_register(mon);
     if (r == VMM_OK && m->pci.vm)
         r = virtio_balloon_monitor_register(mon);
+    if (r == VMM_OK && m->pci.vm)
+        r = virtio_mem_monitor_register(mon);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;

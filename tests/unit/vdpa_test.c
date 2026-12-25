@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 #include <linux/pci_regs.h>
 #include <linux/vhost.h>
@@ -38,6 +39,7 @@
 #include "virtio/pci_transport.h"
 #include "vhost/vdpa.h"
 #include "harness.h"
+#include "fake_mem.h"
 
 #define BIT(n) (1ULL << (n))
 
@@ -120,14 +122,6 @@ int kvm_ioeventfd(int vm_fd, uint64_t addr, uint32_t len, int fd, int assign)
 #define RAM_SIZE 0x40000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 
-/* mem_next_slot 交出的内存，用例可以改 */
-static struct vmm_mem_slot g_slots[2];
-static unsigned g_nr_slots;
-
-/* 内存布局交给过谁 */
-static const char *g_shared_with;
-void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
-
 static int g_forbid_result = VMM_OK;
 static const char *g_pinned_by;
 int mem_forbid_discard(struct vmm_vm *vm, const char *who)
@@ -135,17 +129,6 @@ int mem_forbid_discard(struct vmm_vm *vm, const char *who)
     (void)vm;
     g_pinned_by = who;
     return g_forbid_result;
-}
-
-const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
-{
-    unsigned i;
-
-    (void)vm;
-    for (i = 0; i < g_nr_slots; i++)
-        if (g_slots[i].gpa >= gpa)
-            return &g_slots[i];
-    return NULL;
 }
 
 enum gpa_status gpa_to_hva(struct vmm_vm *vm, uint64_t gpa, uint64_t len, void **hva)
@@ -346,6 +329,21 @@ static void dev_command(unsigned long req, void *arg)
     }
 }
 
+/* 这个 iova 的映射被内核拒绝，如同钉住的页超过了 RLIMIT_MEMLOCK。0 表示都接受 */
+static uint64_t g_refuse_iova;
+
+ssize_t write(int fd, const void *buf, size_t n)
+{
+    const struct vhost_msg_v2 *m = buf;
+
+    if (g_refuse_iova && fd == g_dev.fd && n == sizeof(*m) &&
+        m->iotlb.type == VHOST_IOTLB_UPDATE && m->iotlb.iova == g_refuse_iova) {
+        errno = ENOMEM;
+        return -1;
+    }
+    return syscall(SYS_write, fd, buf, n);
+}
+
 int ioctl(int fd, unsigned long req, ...)
 {
     va_list ap;
@@ -405,6 +403,8 @@ static void dev_fresh(void)
     memcpy(g_dev.cfg, "\x52\x54\x00\x12\x34\x56\x01\x00\x01\x00", CFG_SIZE);
     g_nr_slots = 1;
     g_slots[0] = (struct vmm_mem_slot){ .gpa = 0, .size = RAM_SIZE, .hva = g_ram };
+    g_nr_ranges = 0;
+    g_listeners = NULL;
     g_nr_evl = 0;
 }
 
@@ -656,8 +656,7 @@ static void case_open_refusals(void)
     dev_fresh();
     g_dev.range.first = 0x1000;
     CHECK_U64(init_dev(), VMM_ERR_INVAL, "RAM below the IOVA range");
-    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch opened");
-    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "and closed without updates");
+    CHECK_U64(iotlb_next().type, 0, "nothing was mapped");
 }
 
 static void check_update(uint64_t gpa, uint64_t size, const void *hva)
@@ -711,6 +710,78 @@ static void case_open(void)
     check_update(0, RAM_SIZE, g_ram);
     CHECK_U64(iotlb_next().type, 0, "no batch markers");
     CHECK_U64(g_v.vd.queue_size, 128, "rounded down to a power of 2");
+}
+
+static void check_invalidate(uint64_t gpa, uint64_t size)
+{
+    struct vhost_msg_v2 m = iotlb_next();
+
+    CHECK_U64(m.iotlb.type, VHOST_IOTLB_INVALIDATE, "INVALIDATE");
+    CHECK_U64(m.iotlb.iova, gpa, "iova");
+    CHECK_U64(m.iotlb.size, size, "size");
+}
+
+#define BLK 0x1000u
+#define REGION (1ULL << 32)
+
+/* 第 i 块插着，hva 从 g_ram + 0x10000 开始 */
+static struct mem_range blocks(unsigned i, unsigned n)
+{
+    return (struct mem_range){ .gpa = REGION + i * BLK, .len = n * BLK, .block = BLK,
+                               .hva = g_ram + 0x10000 + i * BLK };
+}
+
+static void case_hotplug(void)
+{
+    T_CASE("pluggable memory: what is plugged at the start is mapped block by block");
+    dev_fresh();
+    g_nr_slots = 2;
+    g_slots[1] = (struct vmm_mem_slot){ .gpa = REGION, .size = 8 * BLK, .hva = g_ram + 0x10000 };
+    g_ranges[0] = (struct mem_range){ .gpa = 0, .len = RAM_SIZE, .hva = g_ram };
+    g_ranges[1] = blocks(1, 2);
+    g_nr_ranges = 2;
+    CHECK_U64(init_dev(), VMM_OK, "init");
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch begins");
+    check_update(0, RAM_SIZE, g_ram);
+    check_update(REGION + BLK, BLK, g_ram + 0x11000);
+    check_update(REGION + 2 * BLK, BLK, g_ram + 0x12000);
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
+
+    T_CASE("blocks plugged later are mapped, one map per block");
+    g_ranges[1] = blocks(1, 4);
+    CHECK_U64(fake_mem_changed(REGION + 3 * BLK, 2 * BLK, BLK, true), VMM_OK, "plugged");
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch begins");
+    check_update(REGION + 3 * BLK, BLK, g_ram + 0x13000);
+    check_update(REGION + 4 * BLK, BLK, g_ram + 0x14000);
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
+    CHECK_U64(iotlb_next().type, 0, "nothing more");
+
+    T_CASE("unplugged blocks are unmapped");
+    g_ranges[1] = blocks(1, 1);
+    CHECK_U64(fake_mem_changed(REGION + 2 * BLK, 3 * BLK, BLK, false), VMM_OK, "unplugged");
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch begins");
+    check_invalidate(REGION + 2 * BLK, 3 * BLK);
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
+    CHECK_U64(iotlb_next().type, 0, "nothing more");
+
+    T_CASE("a map that the kernel refuses: the blocks before it are unmapped again");
+    g_ranges[1] = blocks(1, 4);
+    g_refuse_iova = REGION + 3 * BLK;
+    CHECK(fake_mem_changed(REGION + 2 * BLK, 3 * BLK, BLK, true) != VMM_OK, "refused");
+    g_refuse_iova = 0;
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch begins");
+    check_update(REGION + 2 * BLK, BLK, g_ram + 0x12000);
+    check_invalidate(REGION + 2 * BLK, 3 * BLK);
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
+    CHECK_U64(iotlb_next().type, 0, "nothing more");
+
+    T_CASE("a region beyond the IOVA range is refused at the start, not at the first plug");
+    dev_fresh();
+    g_nr_slots = 2;
+    g_ranges[0] = (struct mem_range){ .gpa = 0, .len = RAM_SIZE, .hva = g_ram };
+    g_nr_ranges = 1;
+    g_dev.range.last = REGION + 7 * BLK;
+    CHECK_U64(init_dev(), VMM_ERR_INVAL, "the last block does not fit");
 }
 
 /* ------------------------------------------------------------------ */
@@ -924,6 +995,7 @@ int main(int argc, char **argv)
 
     case_open_refusals();
     case_open();
+    case_hotplug();
     T_CASE("attach");
     world_init();
     case_features();

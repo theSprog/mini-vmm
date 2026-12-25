@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
@@ -667,9 +667,9 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 依赖: virtio-pci, guest-memory, monitor · 参考: OASIS VirtIO Spec（Memory Device）、Linux `drivers/virtio/virtio_mem.c`
 
-- [ ] monitor 命令调整设备的请求大小，guest 按块 plug 或 unplug 内存，`free` 显示的总内存随之变化
-- [ ] unplug 的块在 host 侧被释放
-- [ ] 内存插入和拔出时，已经交给内核后端的 guest RAM 映射（vhost 的内存表、vDPA 设备的 IOTLB 这类按 GPA 建的映射）跟着更新：插入的内存后端设备能访问，拔出的内存先撤销映射再释放，否则后端会读写已经还给 host 的页
+- [x] monitor 命令调整设备的请求大小，guest 按块 plug 或 unplug 内存，`free` 显示的总内存随之变化
+- [x] unplug 的块在 host 侧被释放
+- [x] 内存插入和拔出时，已经交给内核后端的 guest RAM 映射（vhost 的内存表、vDPA 设备的 IOTLB 这类按 GPA 建的映射）跟着更新：插入的内存后端设备能访问，拔出的内存先撤销映射再释放，否则后端会读写已经还给 host 的页
 
 ### virtio-pmem — 持久内存与 DAX
 

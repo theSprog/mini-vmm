@@ -230,6 +230,38 @@ static void case_uint(void)
     }
 }
 
+static void case_size(void)
+{
+    static const struct { const char *text; uint64_t v; } good[] = {
+        { "0", 0 }, { "4096", 4096 }, { "0x1000", 4096 }, { "3K", 3072 }, { "3k", 3072 },
+        { "256M", 256ull << 20 }, { "2g", 2ull << 30 }, { "17179869183G", 17179869183ull << 30 },
+        { "18446744073709551615", UINT64_MAX },
+    };
+    static const char *const bad[] = { "", "M", "-1", "+4M", " 4M", "4MB", "4T", "4 M", "1.5G",
+                                       "17179869184G", "18446744073709551616" };
+    char arg[64];
+    struct opts o;
+    uint64_t v;
+    size_t i;
+
+    T_CASE("字节数属性：后缀 K、M、G，溢出和多余的字符报错，缺省时取默认值");
+    for (i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        CHECK_U64(opts_parse_size(good[i].text, &v), VMM_OK, "\"%s\"", good[i].text);
+        CHECK_U64(v, good[i].v, "\"%s\"", good[i].text);
+    }
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(arg, sizeof(arg), "size=%s", bad[i]);
+        CHECK_U64(opts_parse(&o, "--device", arg, NULL), VMM_OK, "parse %s", arg);
+        g_last_log[0] = '\0';
+        CHECK_U64(opts_get_size(&o, "size", 1, &v), VMM_ERR_INVAL, "\"%s\" rejected", bad[i]);
+        CHECK(strstr(g_last_log, "property 'size' must be a size") != NULL, "message: \"%s\"",
+              g_last_log);
+        CHECK_U64(opts_get_size(&o, "absent", 7, &v), VMM_OK, "absent");
+        CHECK_U64(v, 7, "default");
+        opts_free(&o);
+    }
+}
+
 static void case_mac(void)
 {
     static const char *const bad[] = { "", "52:54:00:12:34", "52:54:00:12:34:56:78",
@@ -318,6 +350,7 @@ int main(int argc, char **argv)
     case_check_keys();
     case_bool();
     case_uint();
+    case_size();
     case_mac();
     case_bus();
     case_id();

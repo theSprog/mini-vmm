@@ -30,8 +30,8 @@ MUTANTS = [
         name="iova-is-hva",
         breaks="vdpa.h: the device sees guest RAM at iova = GPA",
         file=VDPA,
-        old="iotlb_send(v, VHOST_IOTLB_UPDATE, s->gpa, s->size,",
-        new="iotlb_send(v, VHOST_IOTLB_UPDATE, (uint64_t)(uintptr_t)s->hva, s->size,",
+        old="iotlb_send(v, VHOST_IOTLB_UPDATE, gpa + off, step,",
+        new="iotlb_send(v, VHOST_IOTLB_UPDATE, (uint64_t)(uintptr_t)hva + off, step,",
         tests=T,
     ),
     dict(

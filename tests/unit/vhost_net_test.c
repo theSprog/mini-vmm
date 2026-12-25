@@ -54,6 +54,7 @@
 #include "virtio/bind.h"
 #include "virtio/net.h"
 #include "harness.h"
+#include "fake_mem.h"
 
 #define F(b)     (1ULL << (b))
 #define PAIRS    2
@@ -98,25 +99,11 @@ static void __attribute__((format(printf, 1, 2))) act(const char *fmt, ...)
 
 #define RAM_SIZE 0x100000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
-static struct vmm_mem_slot g_slots[2] = {
+static struct vmm_mem_slot g_slots[9] = {
     { .gpa = 0, .size = RAM_SIZE / 2, .hva = g_ram },
     { .gpa = RAM_SIZE / 2, .size = RAM_SIZE / 2, .hva = g_ram + RAM_SIZE / 2 },
 };
-
-/* 内存布局交给过谁 */
-static const char *g_shared_with;
-void mem_share_layout(struct vmm_vm *vm, const char *who) { (void)vm; g_shared_with = who; }
-
-const struct vmm_mem_slot *mem_next_slot(struct vmm_vm *vm, uint64_t gpa)
-{
-    unsigned i;
-
-    (void)vm;
-    for (i = 0; i < 2; i++)
-        if (g_slots[i].gpa >= gpa)
-            return &g_slots[i];
-    return NULL;
-}
+static unsigned g_nr_slots = 2;
 
 static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 {
@@ -268,9 +255,10 @@ static struct inst {
     unsigned num[2], nr_call;
     struct vhost_vring_addr addr[2];
     uint32_t nregions;
-    struct vhost_memory_region region[4];
+    struct vhost_memory_region region[8];
 } g_in[PAIRS];
 static uint64_t g_vhost_features = VHOST_FEATURES;
+static uint32_t g_max_regions = 8;  /* 内核的 max_mem_regions */
 static unsigned long g_fail_req;    /* 这个请求在实例 g_fail_inst 上返回 EFAULT */
 static unsigned g_fail_inst;
 
@@ -334,6 +322,10 @@ static int fake_vhost(unsigned p, unsigned long req, void *arg)
     case VHOST_SET_MEM_TABLE: {
         const struct vhost_memory *m = arg;
 
+        if (m->nregions > g_max_regions) {
+            errno = E2BIG;
+            return -1;
+        }
         in->nregions = m->nregions;
         memcpy(in->region, m->regions, m->nregions * sizeof(in->region[0]));
         return 0;
@@ -395,6 +387,7 @@ static int device_on(unsigned pairs, const int *fds)
     for (i = 0; i < g_nr_evl; i++)
         close(g_evl[i].fd);
     g_nr_evl = 0;
+    g_listeners = NULL;
     memset(&g_n, 0, sizeof(g_n));
     memset(&g_vn, 0, sizeof(g_vn));
     g_nd->nr_queues = pairs;
@@ -523,6 +516,66 @@ static void case_open(void)
     CHECK_U64(device(1), VMM_ERR_SYS, "init");
     CHECK(strstr(g_last_log, "lack"), "log: %s", g_last_log);
     g_vhost_features = VHOST_FEATURES;
+}
+
+/* 每个实例的内存表都是 "起点+长度 "，以 64 KiB 为单位 */
+static void check_tables(const char *want, const char *what)
+{
+    char got[256];
+    unsigned p, i, n;
+
+    for (p = 0; p < 2; p++) {
+        for (i = n = 0, got[0] = 0; i < g_in[p].nregions; i++) {
+            const struct vhost_memory_region *r = &g_in[p].region[i];
+
+            n += (unsigned)snprintf(got + n, sizeof(got) - n, "%llu+%llu ",
+                                    r->guest_phys_addr >> 16, r->memory_size >> 16);
+            CHECK_U64(r->userspace_addr, (uintptr_t)g_ram + r->guest_phys_addr, "HVA");
+        }
+        CHECK(!strcmp(got, want), "%s: instance %u has '%s', not '%s'", what, p, got, want);
+    }
+}
+
+/* 前一半是 RAM，后一半是可以插拔的区域，块是 64 KiB */
+static void case_hotplug(void)
+{
+    static const struct { unsigned gpa, len; } step[] = { { 0, 8 }, { 9, 1 }, { 11, 1 }, { 13, 2 } };
+    unsigned i;
+
+    T_CASE("memory that is plugged or unplugged later: every instance gets a new table");
+    CHECK_U64(device(2), VMM_OK, "init");
+    start(F_MQ);
+    g_log[0] = 0;
+    for (i = 0; i < 4; i++)
+        g_ranges[i] = (struct mem_range){ .gpa = step[i].gpa << 16, .len = step[i].len << 16,
+                                          .hva = g_ram + (step[i].gpa << 16) };
+    g_nr_ranges = 4;
+    CHECK_U64(fake_mem_changed(13 << 16, 2 << 16, 1 << 16, true), VMM_OK, "plugged");
+    check_tables("0+8 9+1 11+1 13+2 ", "one region per range");
+    g_nr_ranges = 2;
+    CHECK_U64(fake_mem_changed(11 << 16, 4 << 16, 1 << 16, false), VMM_OK, "unplugged");
+    check_tables("0+8 9+1 ", "what is gone is not in the table");
+    CHECK_LOG("", "the queues keep running");
+
+    T_CASE("more ranges than the kernel takes: one region for all of a slot, up to the last block");
+    g_max_regions = 3;
+    g_nr_ranges = 4;
+    CHECK_U64(fake_mem_changed(13 << 16, 2 << 16, 1 << 16, true), VMM_OK, "plugged");
+    check_tables("0+8 9+6 ", "the gaps are in it, the ends are not");
+    g_nr_ranges = 3;
+    CHECK_U64(fake_mem_changed(13 << 16, 2 << 16, 1 << 16, false), VMM_OK, "unplugged");
+    check_tables("0+8 9+1 11+1 ", "exact again when it fits");
+
+    T_CASE("a table that the kernel refuses refuses the memory");
+    g_max_regions = 1;
+    CHECK(fake_mem_changed(13 << 16, 2 << 16, 1 << 16, true) != VMM_OK, "still too many");
+    CHECK(strstr(g_last_log, "VHOST_SET_MEM_TABLE"), "log: %s", g_last_log);
+    g_max_regions = 8;
+    g_fail_req = VHOST_SET_MEM_TABLE;
+    g_fail_inst = 1;
+    CHECK(fake_mem_changed(13 << 16, 2 << 16, 1 << 16, true) != VMM_OK, "the second instance fails");
+    g_fail_req = 0;
+    g_nr_ranges = 0;
 }
 
 static void check_queue(unsigned qi)
@@ -848,6 +901,7 @@ int main(int argc, char **argv)
         return 2;
 
     case_open();
+    case_hotplug();
     case_start_mq();
     case_start_no_mq();
     case_pairs();

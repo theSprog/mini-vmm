@@ -12,6 +12,7 @@
 #include "vmm.h"
 #include "memory.h"
 #include "mem_backend.h"
+#include "mem_plug.h"
 #include "kvm_wrappers.h"
 
 #define PAGE_SIZE 4096ULL
@@ -81,6 +82,8 @@ int mem_add_region(struct vmm_vm *vm, uint64_t gpa, uint64_t size,
     s->mmap_owned = mmap_owned;
     s->fd         = -1;
     s->fd_offset  = 0;
+    s->fd_owned   = false;
+    s->blocks     = NULL;
     s->ram        = false;
     s->used       = true;
 
@@ -169,32 +172,40 @@ int mem_forbid_discard(struct vmm_vm *vm, const char *who)
     return VMM_OK;
 }
 
+int mem_release(struct vmm_vm *vm, const struct vmm_mem_slot *s, uint64_t gpa, uint64_t len)
+{
+    int r;
+
+    /* 文件里的页属于文件，madvise(MADV_DONTNEED) 只撤掉本进程的映射，页还在 */
+    if (s->fd >= 0)
+        r = fallocate(s->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
+                      (off_t)(s->fd_offset + (gpa - s->gpa)), (off_t)len);
+    else
+        r = madvise((uint8_t *)s->hva + (gpa - s->gpa), len,
+                    vm->cfg.mem_backend.lock ? MADV_DONTNEED_LOCKED : MADV_DONTNEED);
+    if (r < 0) {
+        vmm_guest_warn("cannot give GPA [0x%llx, 0x%llx) back to the host: %s",
+                       (unsigned long long)gpa, (unsigned long long)(gpa + len),
+                       strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
 int mem_discard(struct vmm_vm *vm, uint64_t gpa, uint64_t len)
 {
     const struct vmm_mem_slot *s;
     uint64_t start, end;
     void *hva;
-    int r;
 
-    if (gpa_to_hva(vm, gpa, len, &hva) != GPA_OK || !(s = mem_find_slot(vm, gpa))->ram)
+    if (gpa_to_hva(vm, gpa, len, &hva) != GPA_OK)
+        return VMM_ERR_GUEST;
+    s = mem_find_slot(vm, gpa);
+    if (!s->ram && !s->blocks)
         return VMM_ERR_GUEST;
     start = ALIGN_UP(gpa, PAGE_SIZE);
     end   = (gpa + len) & ~(PAGE_SIZE - 1);
-    if (start >= end)
-        return VMM_OK;
-    /* 文件里的页属于文件，madvise(MADV_DONTNEED) 只撤掉本进程的映射，页还在 */
-    if (s->fd >= 0)
-        r = fallocate(s->fd, FALLOC_FL_PUNCH_HOLE | FALLOC_FL_KEEP_SIZE,
-                      (off_t)(s->fd_offset + (start - s->gpa)), (off_t)(end - start));
-    else
-        r = madvise((uint8_t *)hva + (start - gpa), end - start,
-                    vm->cfg.mem_backend.lock ? MADV_DONTNEED_LOCKED : MADV_DONTNEED);
-    if (r < 0) {
-        vmm_guest_warn("cannot give GPA [0x%llx, 0x%llx) back to the host: %s",
-                       (unsigned long long)start, (unsigned long long)end, strerror(errno));
-        return VMM_ERR_SYS;
-    }
-    return VMM_OK;
+    return start < end ? mem_release(vm, s, start, end - start) : VMM_OK;
 }
 
 int mem_init(struct vmm_vm *vm, uint64_t ram_size)
@@ -253,6 +264,9 @@ void mem_destroy(struct vmm_vm *vm)
                                        s->gpa, 0, 0);
         if (s->mmap_owned && s->hva)
             munmap(s->hva, s->size);
+        if (s->fd_owned)
+            close(s->fd);
+        free(s->blocks);
         s->used = false;
     }
     m->nr_slots = 0;
@@ -262,6 +276,7 @@ void mem_destroy(struct vmm_vm *vm)
     m->shared_with = NULL;
     m->discarder = NULL;
     m->pinned_by = NULL;
+    m->listeners = NULL;
 }
 
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)
@@ -310,6 +325,7 @@ const char *gpa_status_str(enum gpa_status st)
     case GPA_ERR_UNMAPPED:     return "start is not in any memslot";
     case GPA_ERR_CROSSES_SLOT: return "range crosses into the next memslot";
     case GPA_ERR_PAST_END:     return "range runs past the end of its memslot";
+    case GPA_ERR_UNPLUGGED:    return "range touches a memory block that is not plugged";
     }
     return "unknown";
 }
@@ -319,6 +335,7 @@ enum gpa_status gpa_to_hva(struct vmm_vm *vm, uint64_t gpa, uint64_t len,
 {
     struct vmm_mem_slot *s;
     uint64_t slot_end;
+    bool plugged;
 
     if (len == 0)
         return GPA_ERR_ZERO_LEN;
@@ -335,6 +352,8 @@ enum gpa_status gpa_to_hva(struct vmm_vm *vm, uint64_t gpa, uint64_t len,
     if (gpa + len > slot_end)
         return mem_find_slot(vm, slot_end) ? GPA_ERR_CROSSES_SLOT
                                            : GPA_ERR_PAST_END;
+    if (s->blocks && (mem_plug_run(s, gpa, len, &plugged) < len || !plugged))
+        return GPA_ERR_UNPLUGGED;
 
     *hva = (uint8_t *)s->hva + (gpa - s->gpa);
     return GPA_OK;

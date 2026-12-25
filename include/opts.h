@@ -68,6 +68,12 @@ int  opts_get_mac(const struct opts *o, const char *key, const char *def, uint8_
 int  opts_get_uint(const struct opts *o, const char *key, unsigned min,
                    unsigned max, unsigned def, unsigned *out);
 
+/* 字节数，可以带 K、M、G 后缀（1024 进制），也可以是 0x 开头的十六进制 */
+int  opts_parse_size(const char *s, uint64_t *out);
+
+/* 字节数属性，写法同上。键不存在时 *out = def */
+int  opts_get_size(const struct opts *o, const char *key, uint64_t def, uint64_t *out);
+
 /* 控制器上的设备用 bus= 指定挂在哪个控制器上，写法沿用 QEMU：控制器的 id 加 ".0"（它的
  * 第一条总线）。*id 是去掉 ".0" 之后的 id，调用者释放；没写 bus= 时是 NULL */
 int  opts_get_bus(const struct opts *o, char **id);

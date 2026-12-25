@@ -230,40 +230,86 @@ static int iotlb_send(struct vdpa_dev *v, uint8_t type, uint64_t iova, uint64_t 
     return VMM_ERR_SYS;
 }
 
-/* 每个内存 slot 映射成 iova=GPA。设备支持批量时包成一批，硬件设备每批只
- * 更新一次页表 */
-static int map_ram(struct vdpa_dev *v, struct vmm_vm *vm, uint64_t backend)
+/* 映射 [gpa, gpa+len)，iova=GPA。block 非 0 时每块一条消息：解除映射时内核把和给出的范围有
+ * 重叠的映射整条去掉，所以将来可能分开拔出的块必须是分开的映射。失败时前面的留着 */
+static int map_range(struct vdpa_dev *v, uint64_t gpa, uint64_t len, uint64_t block, void *hva)
+{
+    uint64_t off, step = block ? block : len;
+
+    for (off = 0; off < len; off += step)
+        if (iotlb_send(v, VHOST_IOTLB_UPDATE, gpa + off, step,
+                       (uint64_t)(uintptr_t)hva + off) != VMM_OK)
+            return VMM_ERR_SYS;
+    return VMM_OK;
+}
+
+/* 设备支持批量时，两次调用之间的消息只让硬件更新一次页表 */
+static int iotlb_batch(struct vdpa_dev *v, bool begin)
+{
+    return v->iotlb_batch ? iotlb_send(v, begin ? VHOST_IOTLB_BATCH_BEGIN : VHOST_IOTLB_BATCH_END,
+                                       0, 0, 0) : VMM_OK;
+}
+
+static int mem_changed(void *opaque, uint64_t gpa, uint64_t len, uint64_t block, bool plugged)
+{
+    struct vdpa_dev *v = opaque;
+    struct mem_range range = { 0 };
+    int r = iotlb_batch(v, true);
+
+    if (r == VMM_OK && plugged) {
+        mem_next_range(v->vm, gpa, &range);
+        r = map_range(v, gpa, len, block, range.hva);
+    }
+    /* 映射到一半失败时撤掉前面的，没映射过的部分内核不当作错误 */
+    if (r != VMM_OK || !plugged)
+        iotlb_send(v, VHOST_IOTLB_INVALIDATE, gpa, len, 0);
+    return iotlb_batch(v, false) != VMM_OK ? VMM_ERR_SYS : r;
+}
+
+/* 可插拔的区域一开始就整个查，免得运行到一半才发现有些块插不上 */
+static int check_iova_range(struct vdpa_dev *v)
 {
     struct vhost_vdpa_iova_range range;
     const struct vmm_mem_slot *s;
-    bool batch = backend & BIT(VHOST_BACKEND_F_IOTLB_BATCH);
-    int r = VMM_OK;
 
-    /* vhost-vdpa 映射一段内存时就把页钉住 */
-    if (mem_forbid_discard(vm, v->vd.name) != VMM_OK)
-        return VMM_ERR_INVAL;
     if (vdpa_ioctl(v, VHOST_VDPA_GET_IOVA_RANGE, &range, "VHOST_VDPA_GET_IOVA_RANGE"))
         return VMM_ERR_SYS;
-    if (batch && iotlb_send(v, VHOST_IOTLB_BATCH_BEGIN, 0, 0, 0))
-        return VMM_ERR_SYS;
-    mem_share_layout(vm, v->vd.name);
-    for (s = mem_next_slot(vm, 0); s && r == VMM_OK; s = mem_next_slot(vm, s->gpa + s->size)) {
+    for (s = mem_next_slot(v->vm, 0); s; s = mem_next_slot(v->vm, s->gpa + s->size))
         if (s->gpa < range.first || s->gpa + s->size - 1 > range.last) {
             vmm_err("%s: guest memory 0x%llx-0x%llx is outside the IOVA range 0x%llx-0x%llx "
                     "the vDPA device can address", v->vd.name, (unsigned long long)s->gpa,
                     (unsigned long long)(s->gpa + s->size - 1),
                     (unsigned long long)range.first, (unsigned long long)range.last);
-            r = VMM_ERR_INVAL;
-            break;
+            return VMM_ERR_INVAL;
         }
-        r = iotlb_send(v, VHOST_IOTLB_UPDATE, s->gpa, s->size, (uint64_t)(uintptr_t)s->hva);
-    }
-    if (batch && iotlb_send(v, VHOST_IOTLB_BATCH_END, 0, 0, 0) && r == VMM_OK)
+    return VMM_OK;
+}
+
+static int map_ram(struct vdpa_dev *v)
+{
+    struct mem_range m;
+    uint64_t gpa;
+    int r;
+
+    /* vhost-vdpa 映射一段内存时就把页钉住 */
+    if (mem_forbid_discard(v->vm, v->vd.name) != VMM_OK)
+        return VMM_ERR_INVAL;
+    r = check_iova_range(v);
+    if (r == VMM_OK)
+        r = iotlb_batch(v, true);
+    if (r != VMM_OK)
+        return r;
+    mem_share_layout(v->vm, v->vd.name);
+    for (gpa = 0; r == VMM_OK && mem_next_range(v->vm, gpa, &m); gpa = m.gpa + m.len)
+        r = map_range(v, m.gpa, m.len, m.block, m.hva);
+    if (iotlb_batch(v, false) != VMM_OK && r == VMM_OK)
         r = VMM_ERR_SYS;
+    v->mem = (struct mem_listener){ .changed = mem_changed, .opaque = v };
+    mem_add_listener(v->vm, &v->mem);
     return r;
 }
 
-static int negotiate_backend(struct vdpa_dev *v, uint64_t *out)
+static int negotiate_backend(struct vdpa_dev *v)
 {
     uint64_t have, want;
 
@@ -278,7 +324,7 @@ static int negotiate_backend(struct vdpa_dev *v, uint64_t *out)
     want = BACKEND_REQUIRED | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));
     if (vdpa_ioctl(v, VHOST_SET_BACKEND_FEATURES, &want, "VHOST_SET_BACKEND_FEATURES"))
         return VMM_ERR_SYS;
-    *out = want;
+    v->iotlb_batch = want & BIT(VHOST_BACKEND_F_IOTLB_BATCH);
     return VMM_OK;
 }
 
@@ -339,11 +385,11 @@ static int config_relay_init(struct vdpa_dev *v, struct event_loop *loop)
 int vdpa_dev_init(struct vdpa_dev *v, int fd, uint32_t device_id, const char *name,
                   struct vmm_vm *vm, struct event_loop *loop)
 {
-    uint64_t backend;
     unsigned qi;
     int r;
 
     v->fd           = fd;
+    v->vm           = vm;
     v->vd.name      = name;
     v->vd.ops       = &vdpa_ops;
     v->vd.offloaded = true;
@@ -351,9 +397,9 @@ int vdpa_dev_init(struct vdpa_dev *v, int fd, uint32_t device_id, const char *na
     if (r == VMM_OK)
         r = probe(v, device_id);
     if (r == VMM_OK)
-        r = negotiate_backend(v, &backend);
+        r = negotiate_backend(v);
     if (r == VMM_OK)
-        r = map_ram(v, vm, backend);
+        r = map_ram(v);
     if (r != VMM_OK)
         return r;
     for (qi = 0; qi < v->vd.nr_queues; qi++) {

@@ -21,7 +21,7 @@ MUTANTS = [
         name="no-owner",
         breaks="vhost refuses every request before VHOST_SET_OWNER",
         file=VHOST,
-        old="    if (vhost_ioctl(fd, VHOST_SET_OWNER, NULL, dev, \"VHOST_SET_OWNER\") ||\n        vhost_ioctl(",
+        old="    if (vhost_ioctl(fd, VHOST_SET_OWNER, NULL, name, \"VHOST_SET_OWNER\") ||\n        vhost_ioctl(",
         new="    if (vhost_ioctl(",
         tests=TV,
     ),
