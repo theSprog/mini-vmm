@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="430" viewBox="0 0 900 430" role="img" aria-label="一块四队列磁盘的锁和线程">
+<title>一块四队列磁盘的锁和线程</title>
+<defs>
+<marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker>
+</defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a">
+<rect width="900" height="430" rx="12" fill="#fff"/>
+<!-- 控制面 -->
+<rect x="30" y="24" width="840" height="190" rx="10" fill="#f5f8fc" stroke="#4677b8" stroke-width="1.5"/>
+<text x="50" y="54" font-size="15" font-weight="600">io_lock</text>
+<text x="118" y="54" font-size="14" fill="#556474">改设备状态的人先拿它，再从左到右拿齐四把组锁</text>
+<rect x="50" y="80" width="125" height="112" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="112.5" y="104" text-anchor="middle" font-size="14">组 0 的锁</text>
+<rect x="65" y="118" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="112.5" y="137" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">queue 0</text>
+<rect x="65" y="153" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="112.5" y="172" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">scratch 0</text>
+<rect x="195" y="80" width="125" height="112" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="257.5" y="104" text-anchor="middle" font-size="14">组 1 的锁</text>
+<rect x="210" y="118" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="257.5" y="137" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">queue 1</text>
+<rect x="210" y="153" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="257.5" y="172" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">scratch 1</text>
+<rect x="340" y="80" width="125" height="112" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="402.5" y="104" text-anchor="middle" font-size="14">组 2 的锁</text>
+<rect x="355" y="118" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="402.5" y="137" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">queue 2</text>
+<rect x="355" y="153" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="402.5" y="172" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">scratch 2</text>
+<rect x="485" y="80" width="125" height="112" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="547.5" y="104" text-anchor="middle" font-size="14">组 3 的锁</text>
+<rect x="500" y="118" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="547.5" y="137" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">queue 3</text>
+<rect x="500" y="153" width="95" height="28" rx="5" fill="#fff" stroke="#38835b"/>
+<text x="547.5" y="172" text-anchor="middle" font-size="13" font-family="DejaVu Sans Mono, Consolas, monospace">scratch 3</text>
+<rect x="655" y="80" width="195" height="112" rx="8" fill="#fff" stroke="#6b7785" stroke-width="1.5" stroke-dasharray="5 4"/>
+<text x="752.5" y="125" text-anchor="middle" font-size="14">没有分组的队列</text>
+<text x="752.5" y="150" text-anchor="middle" font-size="14">寄存器、monitor</text>
+<rect x="90" y="320" width="160" height="66" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="170" y="348" text-anchor="middle" font-size="15" font-family="DejaVu Sans Mono, Consolas, monospace">io-io0</text>
+<text x="170" y="371" text-anchor="middle" font-size="13" fill="#556474">--iothread id=io0</text>
+<rect x="385" y="320" width="160" height="66" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="465" y="348" text-anchor="middle" font-size="15" font-family="DejaVu Sans Mono, Consolas, monospace">io-io1</text>
+<text x="465" y="371" text-anchor="middle" font-size="13" fill="#556474">--iothread id=io1</text>
+<rect x="672.5" y="320" width="160" height="66" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="752.5" y="348" text-anchor="middle" font-size="15" font-family="DejaVu Sans Mono, Consolas, monospace">io</text>
+<text x="752.5" y="371" text-anchor="middle" font-size="13" fill="#556474">主循环</text>
+<line x1="150" y1="314" x2="115" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="190" y1="314" x2="400" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="445" y1="314" x2="262" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="485" y1="314" x2="545" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="752.5" y1="314" x2="752.5" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+</g>
+</svg>

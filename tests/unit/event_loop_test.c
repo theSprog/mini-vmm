@@ -92,7 +92,7 @@ static void case_runs_on_io_thread(void)
     make_pipe(fds);
     CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
     CHECK_U64(evl_add(&l, fds[0], EPOLLIN, on_probe, &p), VMM_OK, "evl_add");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
 
     put_byte(fds[1]);
     sem_wait(&p.done);
@@ -118,7 +118,7 @@ static void case_stop_wakes_idle_loop(void)
 
     T_CASE("evl_stop wakes an io thread blocked in epoll_wait");
     CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
     /* 没有任何 fd，I/O 线程只可能阻塞在 epoll_wait 里；evl_stop 返回本身
      * 就是判据，唤不醒时 alarm 终止进程 */
     evl_stop(&l);
@@ -193,7 +193,7 @@ static void run_batch_case(bool readd)
     /* 启动前两边都可读，第一次 epoll_wait 就在同一批里拿到两个事件 */
     put_byte(a[1]);
     put_byte(b[1]);
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
 
     sem_wait(&x.done);
     /* 再走一轮：往 a/b 里没被删的那一个写字节并等它的回调。这次回调发生
@@ -246,7 +246,7 @@ static void case_foreign_thread_rejected(void)
     CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
     CHECK_U64(evl_add(&l, fds[0], EPOLLIN, on_never, NULL), VMM_OK,
               "evl_add before start");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
     CHECK_U64(evl_add(&l, fds[1], EPOLLOUT, on_never, NULL),
               (uint64_t)VMM_ERR_INVAL, "evl_add from main while running");
     CHECK_U64(evl_del(&l, fds[0]), (uint64_t)VMM_ERR_INVAL,
@@ -276,7 +276,7 @@ static void case_mod(void)
     CHECK_U64(evl_mod(&l, fds[0], EPOLLIN), VMM_OK, "evl_mod -> EPOLLIN");
     CHECK_U64(evl_mod(&l, fds[1], EPOLLIN), (uint64_t)VMM_ERR_INVAL,
               "evl_mod of an unregistered fd");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
     sem_wait(&p.done);
     CHECK_U64(p.calls, 1, "callback after evl_mod");
     evl_destroy(&l);
@@ -301,7 +301,7 @@ static void case_mod_other_thread(void)
     CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
     CHECK_U64(evl_add(&l, fds[0], 0, on_probe, &p), VMM_OK, "evl_add events=0");
     CHECK_U64(evl_add(&l, t[0], EPOLLIN, on_probe, &tick), VMM_OK, "evl_add the other fd");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
     put_byte(fds[1]);
     put_byte(t[1]);
     sem_wait(&tick.done);
@@ -371,7 +371,7 @@ static void case_eof_self_delete(void)
     x.l = &l;
     CHECK_U64(evl_init(&l), VMM_OK, "evl_init");
     CHECK_U64(evl_add(&l, fds[0], EPOLLIN, on_eof, &x), VMM_OK, "evl_add");
-    CHECK_U64(evl_start(&l), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
     close(fds[1]);
     sem_wait(&x.done);
     evl_stop(&l);

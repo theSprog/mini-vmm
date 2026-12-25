@@ -26,6 +26,15 @@ struct blk_glue {
     };
 };
 
+/* vdpa= 和 vhost-user= 的队列由设备或别的进程处理，本进程的线程帮不上忙 */
+static int check_iothreads(const struct opts *o, const char *name)
+{
+    if (!opts_get(o, "iothreads") || (!opts_get(o, "vdpa") && !opts_get(o, "vhost-user")))
+        return VMM_OK;
+    vmm_err("%s: iothreads= does not apply, the queues are processed outside this process", name);
+    return VMM_ERR_INVAL;
+}
+
 /* 磁盘的来源只能写一个 */
 static int check_source(const struct opts *o, const char *name)
 {
@@ -63,6 +72,8 @@ static int blk_create(const struct opts *o, void **dev, enum virtio_bind_kind ki
     int r;
 
     r = check_source(o, name);
+    if (r == VMM_OK)
+        r = check_iothreads(o, name);
     if (r != VMM_OK)
         return r;
     d = calloc(1, sizeof(*d));
@@ -112,6 +123,7 @@ static int blk_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
         vd = &d->blk.vd;
         virtio_blk_init(&d->blk, d->bind.name, dev->blk,
                         d->nr_queues ? d->nr_queues : (unsigned)ctx->vm->nr_vcpus);
+        r = virtio_spread_groups(vd, dev->iothreads, dev->nr_iothreads);
     }
     return r != VMM_OK ? r : virtio_bind_attach(&d->bind, vd, ctx);
 }
@@ -123,7 +135,7 @@ static void blk_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-#define BLK_PROPS "driver", "drive", "num-queues", "vdpa", "vhost-user"
+#define BLK_PROPS "driver", "drive", "num-queues", "vdpa", "vhost-user", "iothreads"
 
 static const char *const blk_pci_props[] = {
     BLK_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
@@ -134,7 +146,8 @@ static const char *const blk_mmio_props[] = {
 };
 
 #define BLK_SOURCES "on drive=, vdpa=/dev/vhost-vdpa-N or vhost-user=SOCKET "         \
-                    "(num-queues= defaults to the vCPU count)"
+                    "(num-queues= defaults to the vCPU count), "             \
+                    "iothreads=ID1[:ID2...] spreads the queues over --iothread threads"
 
 const struct vmm_device_type virtio_blk_pci_device_type = {
     .name   = "virtio-blk-pci",

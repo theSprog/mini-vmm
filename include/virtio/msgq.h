@@ -7,8 +7,9 @@
  * 连消息头或错误回复都放不下的 chain 没有地方报告错误，队列进入 broken，设备要求复
  * 位；其余的错误都写在回复里，队列照常工作。
  *
- * 限制：请求在 I/O 线程上持 io_lock 同步执行，一次慢的操作期间，别的 vCPU 的设备访问
- * 和别的后端都要等。分批（VIRTIO_MSGQ_BATCH）只保证批与批之间别人能拿到锁。
+ * 限制：请求在 I/O 线程上持队列的锁（virtio/virtio.h 的“线程模型”）同步执行。一次慢的操
+ * 作期间，和它共用线程的后端要等；要停下这个设备的 vCPU 也要等，它这时持着 io_lock，别的
+ * vCPU 的设备访问就跟着等。分批（VIRTIO_MSGQ_BATCH）只保证批与批之间别人能拿到锁。
  */
 #ifndef VMM_VIRTIO_MSGQ_H
 #define VMM_VIRTIO_MSGQ_H
@@ -31,7 +32,7 @@ struct virtio_msgq {
                    int n_out, bool *slow);
     void         *server;
     const char   *min_shape;    /* 返回 -1 时写进诊断的英文短语：chain 至少要有什么 */
-    /* 同一个设备的队列在 I/O 线程上依次处理，共用一份 */
+    /* 共用一个 struct virtio_msgq 的队列要在同一个组里，依次处理 */
     struct vq_seg seg[VIRTIO_MSGQ_SEGS];
     struct iovec  iov[VIRTIO_MSGQ_SEGS];
 };

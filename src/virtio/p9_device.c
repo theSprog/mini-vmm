@@ -59,6 +59,8 @@ static int p9_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *
     struct p9_glue *d = dev->dev;
     int r = virtio_p9_init(&d->p9, d->bind.name, d->dir, d->owner, d->tag);
 
+    if (r == VMM_OK)
+        r = virtio_spread_groups(&d->p9.vd, dev->iothreads, dev->nr_iothreads);
     return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->p9.vd, ctx);
 }
 
@@ -69,7 +71,7 @@ static void p9_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-#define P9_PROPS "driver", "shared-dir", "owner", "tag"
+#define P9_PROPS "driver", "shared-dir", "owner", "tag", "iothreads"
 
 static const char *const p9_pci_props[] = {
     P9_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
@@ -80,7 +82,8 @@ static const char *const p9_mmio_props[] = {
 };
 
 #define P9_SOURCE "sharing shared-dir=PATH, mounted in the guest by tag=NAME; files of the user "  \
-                  "running vmm belong to owner=UID in the guest, default 0"
+                  "running vmm belong to owner=UID in the guest, default 0. "     \
+                  "iothreads=ID serves it on an --iothread thread"
 
 const struct vmm_device_type virtio_9p_pci_device_type = {
     .name   = "virtio-9p-pci",

@@ -23,7 +23,8 @@
  * LUN 是按 target 编号的，回答不了“是谁的清单”。对任何 target 的任何 LUN 发 REPORT LUNS
  * 都能得到那个 target 的清单。
  *
- * 限制：所有队列在 I/O 线程上持 io_lock 同步处理，见 virtio/msgq.h。
+ * 全部队列在一个组里依次处理：处理控制队列时要把请求队列也处理一遍，而磁盘的 unit
+ * attention 和 sense 是所有队列共用的状态。
  *
  * 参考：OASIS VirtIO 1.4 第 5.6 节（SCSI Host Device）；linux/virtio_scsi.h。
  */
@@ -50,7 +51,7 @@ struct virtio_scsi {
     struct virtio_scsi_config cfg;      /* 小端 */
     struct scsi_target       *targets[VIRTIO_SCSI_TARGETS];
     struct virtio_msgq        ctrl, req;
-    /* 一条命令的数据区，所有请求队列依次处理，共用一份 */
+    /* 一条命令的数据区，所有请求队列共用一份 */
     struct iovec              data[VIRTIO_MSGQ_SEGS];
 };
 

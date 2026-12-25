@@ -246,6 +246,7 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E60 | vhost-vsock 后端（`vhost_vsock_test` 和 `vhost-vsock` suite，判据是 Linux `drivers/vhost/vsock.c`、`drivers/vhost/vhost.c`：先 SET_OWNER，运行着的 vring 不能改大小和起点，SET_RUNNING(0) 返回后不再访问环但连接还在，关闭实例才重置连接、丢掉排着的包，CID 在 host 上唯一）：桩能检查次序、能让任意一步失败，但只会按作者的理解回答，所以同一个测试的后半用真的内核：用例直接写环扮演驱动，另一头是真的 AF_VSOCK socket，能精确停在“host 的数据已发出、guest 没有接收 buffer”的时刻再复位，要求 host 得到 ECONNRESET、新驱动收到的第一个包是新连接的请求。复位的 e2e 判据站在 host 的程序一侧，因为不换实例时 guest 重启和新连接都正常，只有旧连接永远挂着。VMM 不在数据路径上由 I/O 线程的唤醒次数和 VMM 发出的中断数判断，数据正确分不出是谁在处理 |
 | E61 | virtio-balloon（`virtio_balloon_test`、`mem_test` 和 `virtio-balloon` suite，判据是 OASIS VirtIO 1.4 第 5.5 节和 `include/memory.h` 的约定）：设备说自己还了多少内存不能当证据，所以还页用 host 的账目判断：单测问 `mincore` 和文件的块数，e2e 看 VMM 进程的 RSS。RSS 下降也可能是别的原因，所以用同样的 guest 命令再跑一次不开上报的 VM，要求 RSS 不降。还错页的后果是 guest 的数据变成 0，由一直留在 guest 里的随机文件的哈希检验，并且充气放气时有磁盘 I/O 同时在进行。统计要求是请求之后取的：两次查询之间 guest 用掉已知数量的内存，第二次的数字必须反映它。超时、复位、停机时还挂着的请求由单测构造，真的驱动总是马上回答 | **PASS** — `virtio_balloon_test`，`mem_test`；`virtio-balloon`。对照：mutant 全部变红（`tests/mutate.py virtio-balloon`） | `make test unit virtio-balloon`；`tests/mutate.py virtio-balloon` |
 | E62 | virtio-mem（`virtio_mem_test`、`mem_plug_test`、各个内核后端自己的单测和 `virtio-mem` suite，判据是 OASIS VirtIO 1.4 第 5.15 节和 `include/mem_plug.h` 的约定）：guest 得到多少内存看 `MemTotal` 之差，因为内核自己保留的部分随版本变化，差则必须恰好等于目标的变化；还要写满，光看总数不能证明地址后面有内存。还给 host 与否看 RSS 和文件的块数。最难发现的错误是后端手里的映射没有跟着变，它要到同一块拔出又插回来之后才表现为数据不一致，所以每种后端都做三轮。前提是测试的数据真的落在插上的内存里：用 `online_kernel`，并由对照证明——不登记监听者时，内核后端的用例全部失败。通知和还页的先后在 e2e 里没有稳定的现象，由单测在通知到来的那一刻用 `mincore` 检查 | **PASS** — `virtio_mem_test`，`mem_plug_test`，`vhost_net_test`，`vhost_vsock_test`，`vdpa_test`；`virtio-mem`。对照：mutant 全部变红（`tests/mutate.py virtio-mem`） | `make test unit virtio-mem`；`tests/mutate.py virtio-mem` |
+| E63 | iothread-mq（`lock_test`、`virtio_threads_test`、`iothread_test`、各设备的单测和 `iothread-mq` suite，判据是 `include/lock.h` 的层级、`include/virtio/virtio.h` 的线程模型，以及 OASIS VirtIO 1.3 第 2.4.1 节：设备用 status 读回 0 表示复位完成，此后不再访问队列）：并发错误在 e2e 里多半看不出来，数据碰巧正确不说明没有竞争，所以核心在 ThreadSanitizer 下由一个会停在请求中间的设备来测：先让处理线程停住，再从另一个线程复位、禁用、收回 DMA，要求它们等到请求结束才返回；锁的次序则每次拿锁都检查，任何一个测试走到违反层级的路径都会失败。e2e 回答单测回答不了的问题：队列真的在指定的线程上处理。吞吐会随机器变化，不能作判据，用内核按线程记的读写字节数，它与 guest 写下的字节数恰好相等，而主循环是 0。复位和插拔内存的用例先确认磁盘正忙，否则通过不说明什么 | **PASS** — `lock_test`，`virtio_threads_test`，`iothread_test`，`virtio_blk_test`，`virtio_net_test`，`virtio_scsi_test`，`netdev_test`；`iothread-mq`。对照：mutant 全部变红（`tests/mutate.py iothread-mq`） | `make test unit iothread-mq`；`tests/mutate.py iothread-mq` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
 ### 复现命令
@@ -313,6 +314,8 @@ make test virtio-balloon           # E61
 tests/mutate.py virtio-balloon     # E61 对照
 make test virtio-mem               # E62
 tests/mutate.py virtio-mem         # E62 对照（含 e2e mutant）
+make test iothread-mq              # E63
+tests/mutate.py iothread-mq        # E63 对照
 make test virtio-mmio              # E47（vDPA 用例的模拟设备由 sudo tools/setup_vdpa.sh 创建）
 tests/mutate.py virtio-mmio        # E47 对照（含 e2e mutant，基线要求 vDPA 用例不 SKIP）
 make test virtqueue-packed         # E48

@@ -45,14 +45,14 @@ suite_script() {
     gshell) echo "offline/guest_shell.sh" ;;
     milestones) echo "offline/milestones.sh" ;;
     kbump)  echo "offline/kernel_bump.sh" ;;
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-balloon|virtio-mem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) echo "e2e/$1.sh" ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-balloon|virtio-mem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console|iothread-mq) echo "e2e/$1.sh" ;;
     *)      echo "" ;;
     esac
 }
 
 suite_needs_kvm() {
     case "$1" in
-    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-balloon|virtio-mem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console) return 0 ;;
+    kvm-basics|linux-boot|smp|legacy-devices|guest-memory|event-loop|exit-stats|pci-bus|emu-net|emu-blk|pci-msi|gdbstub|system-reset|arch-distro|monitor|split-irqchip|acpi-events|pvpanic|edu-dev|pci-msix|virtio-pci|virtio-blk|virtio-net|virtio-net-mq|ioeventfd-irqfd|mem-backend|vhost-vdpa|vhost-net|vhost-vsock|vhost-user-blk|virtio-fs|virtio-fs-server|virtio-9p|virtio-scsi|virtio-pmem|virtio-balloon|virtio-mem|virtio-vsock|virtio-mmio|virtqueue-packed|virtio-console|iothread-mq) return 0 ;;
     *) return 1 ;;
     esac
 }
@@ -106,12 +106,13 @@ suite_desc() {
     virtio-mmio)    echo "virtio-blk/net/rng 挂到 MMIO transport：经 DSDT 或内核命令行发现、读写校验、电平与边沿中断、ioeventfd、split irqchip、重启" ;;
     virtqueue-packed) echo "packed=on 的 virtio-blk/net/rng 在 PCI 和 MMIO 上协商 packed ring：读写校验、环绕、split irqchip、重启后重新协商、网卡双向传输" ;;
     virtio-console) echo "virtio-serial 上的 virtconsole 和命名端口：hvc0 控制台与终端尺寸、unix socket 双向传输和断开、monitor 热插拔、Arch 的 getty 与 udev 链接" ;;
+    iothread-mq) echo "多个 I/O 线程：每个队列的读写出自分给它的线程（按线程统计的字节数），多个 CPU 同时写两块盘，共享目录、SCSI、持久内存整个搬到别的线程；都忙时整机复位、插拔内存、改变网卡队列对数" ;;
     arch-distro)    echo "Arch Linux：systemd running、本地仓库 pacman、reboot/poweroff 后文件系统干净（无镜像时 SKIP）" ;;
     esac
 }
 
 # e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-vsock vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-pmem virtio-balloon virtio-mem virtio-vsock virtio-mmio virtqueue-packed virtio-console arch-distro"
+E2E_SUITES="kvm-basics linux-boot smp legacy-devices guest-memory event-loop exit-stats pci-bus emu-net emu-blk pci-msi gdbstub system-reset monitor split-irqchip acpi-events pvpanic edu-dev pci-msix virtio-pci virtio-blk virtio-net virtio-net-mq ioeventfd-irqfd mem-backend vhost-vdpa vhost-net vhost-vsock vhost-user-blk virtio-fs virtio-fs-server virtio-9p virtio-scsi virtio-pmem virtio-balloon virtio-mem virtio-vsock virtio-mmio virtqueue-packed virtio-console iothread-mq arch-distro"
 ALL_SUITES="unit negctl tables gshell milestones kbump fuzz $E2E_SUITES"
 DEFAULT_SUITES="unit negctl tables gshell milestones kbump $E2E_SUITES"
 

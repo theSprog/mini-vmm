@@ -65,12 +65,13 @@ static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
     return 0;
 }
 
-static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[64];
+static struct { struct event_loop *loop; int fd; evl_handler_fn fn; void *opaque; } g_evl[64];
 static unsigned g_nr_evl;
 
 int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
 {
-    (void)loop; (void)events;
+    (void)events;
+    g_evl[g_nr_evl].loop = loop;
     g_evl[g_nr_evl].fd = fd;
     g_evl[g_nr_evl].fn = fn;
     g_evl[g_nr_evl++].opaque = opaque;
@@ -213,6 +214,11 @@ static void image_read(uint64_t off, void *buf, size_t len)
     close(fd);
 }
 
+/* device() 把队列分给这些循环，内容不用，只比较地址 */
+static struct event_loop g_main_loop, g_threads[3];
+static struct event_loop *const g_loops[3] = { &g_threads[0], &g_threads[1], &g_threads[2] };
+static unsigned g_nr_loops;
+
 /* 重新建一个设备，镜像 1 MiB（尾部多 100 字节凑不满扇区） */
 #define SECTORS 2048u
 static void device(bool ro, unsigned queues)
@@ -234,9 +240,10 @@ static void device(bool ro, unsigned queues)
     if (blockdev_open(&g_bd) != VMM_OK)
         exit(1);
     virtio_blk_init(&g_b, "blk", &g_bd, queues);
+    virtio_spread_groups(&g_b.vd, g_loops, g_nr_loops);
     g_b.vd.transport = &t_ops;
     g_b.vd.mem.map = map;
-    if (virtio_init(&g_b.vd, &g_vm, NULL) != VMM_OK)
+    if (virtio_init(&g_b.vd, &g_vm, &g_main_loop) != VMM_OK)
         exit(1);
 }
 
@@ -800,6 +807,45 @@ static void case_queues(void)
     CHECK(in_at(&c, 0) == pattern(7 * 512), "data");
 }
 
+static void case_threads(void)
+{
+    struct chain c;
+    unsigned i, bad;
+
+    T_CASE("queues are spread over the threads in turn, or all stay on the main loop");
+    device(false, 5);
+    for (i = 0; i < 5; i++)
+        CHECK(g_evl[i].loop == &g_main_loop, "queue %u without threads", i);
+    g_nr_loops = 3;
+    device(false, 5);
+    for (i = 0; i < 5; i++)
+        CHECK(g_evl[i].loop == &g_threads[i % 3], "queue %u with three threads", i);
+    g_nr_loops = 0;
+    device(false, 2);
+    CHECK(virtio_spread_groups(&g_b.vd, g_loops, 3) != VMM_OK, "three threads for two queues");
+    device(false, 5);
+
+    T_CASE("a queue is processed while other queues and the registers are in use");
+    /* 本线程持着别的队列的锁时处理队列 1：用的要是同一把锁或者 io_lock，lock.c 会 abort */
+    start(F_MOST);
+    while (io_run())            /* DRIVER_OK 时每个队列都看一遍 */
+        ;
+    memset(&g_b.scratch[0], 0x5A, sizeof(g_b.scratch[0]));
+    memset(&g_b.scratch[2], 0x5A, sizeof(g_b.scratch[2]));
+    c = chain("o16 i512 i1");
+    header(&c, VIRTIO_BLK_T_IN, 9);
+    post(1, &c);
+    virtio_kick(&g_b.vd, 1);
+    virtio_queue_lock(&g_b.vd, 0);
+    io_run();
+    virtio_queue_unlock(&g_b.vd, 0);
+    CHECK_U64(used(1)[1], 1, "done");
+    CHECK(in_at(&c, 0) == pattern(9 * 512), "data");
+    for (i = bad = 0; i < sizeof(g_b.scratch[0]); i++)
+        bad += ((uint8_t *)&g_b.scratch[0])[i] != 0x5A || ((uint8_t *)&g_b.scratch[2])[i] != 0x5A;
+    CHECK_U64(bad, 0, "bytes of the scratch arrays of other queues changed");
+}
+
 static void *g_kept;     /* 让 LeakSanitizer 看得到它还被引用 */
 
 static void case_device_opts(void)
@@ -807,7 +853,8 @@ static void case_device_opts(void)
     static const char *const bad[] = { "drive=d0,num-queues=0", "drive=d0,num-queues=33",
                                        "num-queues=1", "drive=d0,vhost-user=s",
                                        "drive=d0,vdpa=d", "vdpa=d,vhost-user=s",
-                                       "vdpa=d,num-queues=1" };
+                                       "vdpa=d,num-queues=1", "vdpa=d,iothreads=a",
+                                       "vhost-user=s,iothreads=a" };
     struct opts o;
     void *dev = NULL;
     unsigned i;
@@ -859,6 +906,7 @@ int main(int argc, char **argv)
     case_broken();
     case_batch();
     case_queues();
+    case_threads();
     case_device_opts();
 
     r = T_SUMMARY();

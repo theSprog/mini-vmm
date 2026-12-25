@@ -218,8 +218,8 @@ MUTANTS = [
         name="vhost-tap-still-polled",
         breaks="with vhost=on only vhost-net reads the TAP",
         file=NETDEV,
-        old="    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {\n        r = register_queue(",
-        new="    for (i = 0; i < nd->nr_queues; i++) {\n        r = register_queue(",
+        old="    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {\n        if (!nd->q[i].loop)\n            nd->q[i].loop = loop;\n        r = register_queue(",
+        new="    for (i = 0; i < nd->nr_queues; i++) {\n        if (!nd->q[i].loop)\n            nd->q[i].loop = loop;\n        r = register_queue(",
         tests=TD,
     ),
     dict(

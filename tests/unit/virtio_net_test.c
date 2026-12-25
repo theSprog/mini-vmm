@@ -65,12 +65,13 @@ static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
     return 0;
 }
 
-static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[16];
+static struct { struct event_loop *loop; int fd; evl_handler_fn fn; void *opaque; } g_evl[16];
 static unsigned g_nr_evl;
 
 int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
 {
-    (void)loop; (void)events;
+    (void)events;
+    g_evl[g_nr_evl].loop = loop;
     g_evl[g_nr_evl].fd = fd;
     g_evl[g_nr_evl].fn = fn;
     g_evl[g_nr_evl++].opaque = opaque;
@@ -200,9 +201,14 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     return VMM_OK;
 }
 
+/* 改设备状态的命令执行时，各对收发队列都不能在收发：本线程要拿着全部的锁 */
+static unsigned g_unlocked;
+static void check_paused(void);
+
 int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
 {
     (void)nd;
+    check_paused();
     g_offload_calls++;
     if (g_offload_fail)
         return VMM_ERR_SYS;
@@ -220,6 +226,7 @@ void netdev_rx_resume(struct netdev *nd, unsigned qi)
 int netdev_set_queues(struct netdev *nd, unsigned n)
 {
     (void)nd;
+    check_paused();
     g_setq_calls++;
     if (g_setq_fail)
         return VMM_ERR_SYS;
@@ -227,6 +234,14 @@ int netdev_set_queues(struct netdev *nd, unsigned n)
     return VMM_OK;
 }
 
+static struct event_loop *const *g_tap_loops;
+static unsigned g_nr_tap_loops;
+void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsigned nr)
+{
+    (void)nd;
+    g_tap_loops = loops;
+    g_nr_tap_loops = nr;
+}
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
 {
     (void)nd; (void)fe; (void)opaque;
@@ -269,6 +284,19 @@ static uint32_t          g_buf;                 /* 下一个 buffer 的 GPA */
 static unsigned          g_desc[VIRTIO_MAX_QUEUES];     /* 每个队列下一个空闲描述符 */
 static unsigned          g_qsz[VIRTIO_MAX_QUEUES];      /* 每个队列的 Queue Size */
 static bool              g_have_spare;          /* rx_one 留下的 buffer 还在环里 */
+
+static bool g_check_paused;
+
+static void check_paused(void)
+{
+    unsigned i;
+
+    if (!g_check_paused)
+        return;
+    g_unlocked += !lock_held(&g_vm.io_lock);
+    for (i = 0; i < g_n.vd.nr_groups; i++)
+        g_unlocked += !lock_held(&g_n.vd.groups[i].lock);
+}
 
 static uint16_t *avail(unsigned qi) { return (uint16_t *)(g_ram + RING(qi, 1)); }
 static uint16_t *used(unsigned qi)  { return (uint16_t *)(g_ram + RING(qi, 2)); }
@@ -622,7 +650,7 @@ static void case_tx_refused(void)
                       F(VIRTIO_NET_F_HOST_TSO6)));
     frame(OTHER, 3000);
     CHECK_U64(tx_send("o112", &csum, 100), 0, "NEEDS_CSUM without CSUM");
-    CHECK_U64(g_n.stats.tx_dropped, 1, "counted");
+    CHECK_U64(g_n.pair[0].tx_dropped, 1, "counted");
 
     start(F_ALL & ~F(VIRTIO_NET_F_HOST_TSO6));
     g.gso_type = VIRTIO_NET_HDR_GSO_TCPV6;
@@ -970,7 +998,7 @@ static void case_rx_offloads(void)
     /* 加回伪首部的和，整个范围的反码和应当是全 1 */
     CHECK_U64(ones_add(ones_sum(got + 34, 200 - 34), 0x1234), 0xFFFF, "checksum completed");
     CHECK(!memcmp(got, g_frame, 34), "bytes before csum_start untouched");
-    CHECK_U64(g_n.stats.rx_csum_fixed, 1, "counted");
+    CHECK_U64(g_n.pair[0].rx_csum_fixed, 1, "counted");
     h.flags = DATA_VALID;
     CHECK_U64(rx_one(&h, 200, &out, got), NETDEV_RX_DONE, "validated checksum");
     CHECK_U64(out.flags, 0, "DATA_VALID cleared without GUEST_CSUM");
@@ -1301,6 +1329,73 @@ static void case_mq_ctrl(void)
     g_pairs = 1;
 }
 
+static void case_mq_threads(void)
+{
+    static struct event_loop loop[3];
+    struct event_loop *const loops[2] = { &loop[1], &loop[2] };
+    const uint64_t none = 0;
+    uint8_t *raw;
+    unsigned i, bad;
+
+    T_CASE("multiqueue: both queues of a pair on one thread, the pairs in turn");
+    g_pairs = 4;
+    memset(&g_n, 0, sizeof(g_n));
+    g_nd.nr_queues = 4;
+    virtio_net_init(&g_n, "net", &g_nd, MAC);
+    CHECK_U64(g_n.vd.nr_groups, 4, "one group per pair");
+    virtio_spread_groups(&g_n.vd, loops, 2);
+    for (i = 0; i < 8; i++)
+        CHECK(g_n.vd.queues[i].group == &g_n.vd.groups[i / 2] &&
+              g_n.vd.queues[i].group->loop == loops[i / 2 % 2], "queue %u", i);
+    CHECK(!g_n.vd.queues[8].group, "the control queue has no group");
+
+    T_CASE("multiqueue: commands that change the device run while every pair is stopped");
+    device();
+    start(F_MQ);
+    g_check_paused = true;
+    CHECK_U64(pairs_set(4), VIRTIO_NET_OK, "VQ_PAIRS_SET");
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET,
+                   &none, 8), VIRTIO_NET_OK, "offloads with MQ");
+    g_check_paused = false;
+    /* 没协商 MQ 时控制队列是 2 号，而它平时属于第二对 */
+    start(F_ALL);
+    g_check_paused = true;
+    i = g_offload_calls;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET,
+                   &none, 8), VIRTIO_NET_OK, "offloads without MQ");
+    g_check_paused = false;
+    CHECK_U64(g_offload_calls - i, 1, "the check ran");
+    CHECK_U64(g_unlocked, 0, "locks that were not held");
+
+    T_CASE("multiqueue: a pair sends and receives while another one is in use");
+    start(F_MQ);
+    CHECK_U64(pairs_set(2), VIRTIO_NET_OK, "2 pairs");
+    io_drain();
+    memset(&g_n.pair[0], 0x5A, sizeof(g_n.pair[0]));
+    virtio_queue_lock(&g_n.vd, 0);
+    {
+        struct virtio_net_hdr_v1 h = { 0 };
+        struct chain t = chain(3, "o12 o60");
+
+        rx_post_q(1, "i1600");
+        frame(MAC, 60);
+        put(&t, 0, &h, HDR);
+        put(&t, HDR, g_frame, 60);
+        post(3, &t);
+        kick(3);
+        CHECK_U64(used(3)[1], 1, "sent");
+        CHECK_U64(rx_q(1, NULL, 60), NETDEV_RX_DONE, "received");
+        virtio_net_rx_batch_end(&g_n, 1);
+        CHECK_U64(used(2)[1], 1, "published");
+    }
+    virtio_queue_unlock(&g_n.vd, 0);
+    raw = (uint8_t *)&g_n.pair[0];
+    for (i = bad = 0; i < sizeof(g_n.pair[0]); i++)
+        bad += raw[i] != 0x5A;
+    CHECK_U64(bad, 0, "bytes of the other pair's memory changed");
+    g_pairs = 1;
+}
+
 static void case_mq_datapath(void)
 {
     struct chain c[4];
@@ -1394,6 +1489,29 @@ static void case_device_opts(void)
     }
     free(dev);
 
+    T_CASE("iothreads=: the TAP queues move with the pairs; refused with vhost=on and vdpa=");
+    {
+        static struct event_loop loop;
+        struct event_loop *loops[1] = { &loop };
+        static struct netdev nd = { .nr_queues = 2 };
+        struct vmm_attach_ctx ctx = { .vm = &g_vm };
+        struct vmm_device d = { .net = &nd, .iothreads = loops, .nr_iothreads = 1 };
+
+        CHECK_U64(opts_parse(&o, "--device", "vdpa=d,iothreads=a", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_ERR_INVAL, "vdpa=");
+        opts_free(&o);
+        CHECK_U64(opts_parse(&o, "--device", "netdev=n0", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "create");
+        opts_free(&o);
+        d.dev = dev;
+        virtio_net_pci_device_type.attach(&d, &ctx);
+        CHECK(g_tap_loops == loops && g_nr_tap_loops == 1, "the TAP queues stay behind");
+        nd.vhost = true;
+        CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "vhost=on");
+        CHECK(strstr(g_last_log, "the kernel processes"), "log: %s", g_last_log);
+        free(dev);
+    }
+
     T_CASE("--device virtio-net-pci,packed=on: a vhost=on netdev is refused");
     {
         static struct netdev vh = { .nr_queues = 1, .vhost = true };
@@ -1440,6 +1558,7 @@ int main(int argc, char **argv)
     case_mq_config();
     case_mq_ctrl();
     case_mq_datapath();
+    case_mq_threads();
     case_device_opts();
     return T_SUMMARY();
 }

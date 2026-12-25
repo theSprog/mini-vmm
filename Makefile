@@ -72,6 +72,7 @@ SRCS := \
 	src/devices/rtc.c \
 	src/devices/pvpanic.c \
 	src/io/event_loop.c \
+	src/io/iothread.c \
 	src/kvm_stats.c \
 	src/exit_stats.c \
 	src/smp.c \
@@ -318,6 +319,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/io_bus_test \
              $(BUILD)/tests/serial8250_test \
              $(BUILD)/tests/event_loop_test \
+             $(BUILD)/tests/iothread_test \
              $(BUILD)/tests/kvm_stats_test \
              $(BUILD)/tests/kvm_msr_test \
              $(BUILD)/tests/cpuid_test \
@@ -434,6 +436,7 @@ $(eval $(call unit_test,io_bus_test,tests/unit/io_bus_mutants.c src/io_bus.c src
         src/vcpu.c))
 $(eval $(call unit_test,serial8250_test,src/lock.c src/devices/serial8250.c))
 $(eval $(call unit_test,event_loop_test,src/io/event_loop.c))
+$(eval $(call unit_test,iothread_test,src/io/iothread.c src/io/event_loop.c src/backend.c src/opts.c))
 $(eval $(call unit_test,pci_bus_test,src/lock.c src/pci/pci.c src/pci/msi.c src/devices/pci_test.c \
         src/io_bus.c))
 $(eval $(call unit_test,opts_test,src/opts.c))

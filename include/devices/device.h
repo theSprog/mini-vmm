@@ -79,6 +79,11 @@ struct vmm_device {
      * 解析成 chr（见 chardev/chardev.h） */
     char *chardev_id;
     struct chardev *chr;
+    /* iothreads= 属性，由 iothread_link 解析成事件循环的列表，没有时为空，设备在主循环上
+     * 工作（见 io/iothread.h） */
+    char *iothread_ids;
+    struct event_loop **iothreads;
+    unsigned nr_iothreads;
 };
 
 /* 解析阶段。hotplug 表示来自 device_add，只接受可热插拔的类型，别的类型

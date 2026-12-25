@@ -5,6 +5,11 @@ LOCK = "src/lock.c"
 CORE = "src/virtio/virtio.c"
 TRANSPORT = "src/virtio/pci_transport.c"
 PCI = "src/pci/pci.c"
+IOTHREAD = "src/io/iothread.c"
+BLK = "src/virtio/blk.c"
+NET = "src/virtio/net.c"
+NETDEV = "src/net/netdev.c"
+SCSI = "src/virtio/scsi.c"
 THREADS = "virtio_threads_test"
 
 
@@ -37,7 +42,8 @@ MUTANTS = [
       "    return q->group && q->group->loop ? q->group->loop : q->vd->loop;",
       "    return q->vd->loop;", THREADS),
     m("yield-skipped-with-a-group", "a thread waiting for a group gets in between batches", CORE,
-      "    if (queue_run(q))\n", "    if (queue_run(q) && !q->group)\n", THREADS),
+      "    if (!exclusive && queue_run(q))\n",
+      "    if (!exclusive && queue_run(q) && !q->group)\n", THREADS),
 
     # ---- 停下数据面 ----
     m("reset-without-pause", "a reset returns after the requests in flight are done", CORE,
@@ -78,7 +84,9 @@ MUTANTS = [
 
     # ---- 数据面的错误 ----
     m("data-error-not-reported", "the driver sees NEEDS_RESET", CORE,
-      "    if (atomic_load(&vd->failure))\n        report_failure(vd);\n", "", THREADS),
+      "    lock_release(queue_lock(&vd->queues[qi]));\n    if (atomic_load(&vd->failure))\n"
+      "        report_failure(vd);\n",
+      "    lock_release(queue_lock(&vd->queues[qi]));\n", THREADS),
     m("error-survives-reset", "an error from before a reset does not break the device after it",
       CORE, "    atomic_store(&vd->failure, NULL);\n", "", THREADS),
     m("work-goes-on-after-an-error", "no queue is processed once an error is known", CORE,
@@ -88,4 +96,53 @@ MUTANTS = [
     m("vector-read-unlocked", "an interrupt uses a consistent view of the vector", TRANSPORT,
       "    lock_take(&vp->pci.irq_lock);\n    *vector = v;\n    lock_release(&vp->pci.irq_lock);\n",
       "    *vector = v;\n", THREADS),
+
+    # ---- --iothread 与 iothreads= ----
+    m("id-prefix-matches", "a reference names the whole id", IOTHREAD,
+      "strlen(its[i]->id) == len && ", "", "iothread_test"),
+    m("duplicate-id", "two threads with one id are refused", IOTHREAD,
+      "        if (find(its, i, its[i]->id, strlen(its[i]->id))) {", "        if (0) {",
+      "iothread_test"),
+    m("thread-listed-twice", "a device lists a thread at most once", IOTHREAD,
+      "        if (listed(d, &t->loop)) {", "        if (0) {", "iothread_test"),
+    m("first-mistake-only", "every device with a wrong list is reported", IOTHREAD,
+      "    for (i = 0; i < nr_devs; i++)\n        if (devs[i]",
+      "    for (i = 0; i < nr_devs && r == VMM_OK; i++)\n        if (devs[i]", "iothread_test"),
+    m("threads-unnamed", "a thread carries the id in its name", IOTHREAD,
+      "        r = evl_start(&its[i]->loop, name);", "        r = evl_start(&its[i]->loop, \"io\");",
+      "iothread_test"),
+    m("all-groups-on-the-first-thread", "groups take the listed threads in turn", CORE,
+      "        vd->groups[i].loop = loops[i % nr];", "        vd->groups[i].loop = loops[0];",
+      "virtio_blk_test"),
+
+    # ---- 设备 ----
+    m("blk-one-group", "every queue of a disk has a lock of its own", BLK,
+      "        vd->queues[i].group = &vd->groups[i];", "        vd->queues[i].group = &vd->groups[0];",
+      "virtio_blk_test"),
+    m("blk-shared-scratch", "queues do not share the arrays of a request", BLK,
+      ".iov = b->scratch[qi].iov,", ".iov = b->scratch[0].iov,", "virtio_blk_test"),
+    m("net-one-group", "every queue pair has a lock of its own", NET,
+      "        vd->queues[i].group = &vd->groups[i / 2];", "        vd->queues[i].group = &vd->groups[0];",
+      "virtio_net_test"),
+    m("net-shared-scratch", "pairs do not share the arrays of a frame", NET,
+      "    struct vq_elem e = { .seg = n->pair[k].seg,", "    struct vq_elem e = { .seg = n->pair[0].seg,",
+      "virtio_net_test"),
+    m("ctrl-not-exclusive", "a control command does not run next to the data queues", NET,
+      "    return qi == ctrl_index((struct virtio_net *)vd);", "    return (void)vd, (void)qi, false;",
+      "virtio_net_test"),
+    m("exclusive-without-pause", "an exclusive queue runs while the device is stopped", CORE,
+      "    virtio_pause(vd);\n    more = queue_run(q);\n    virtio_resume(vd);\n",
+      "    more = queue_run(q);\n", "virtio_net_test"),
+    m("vhost-with-iothreads", "iothreads= is refused when the kernel processes the queues", NET,
+      "    if (dev->net->vhost && dev->nr_iothreads) {", "    if (0) {", "virtio_net_test"),
+    m("more-threads-than-groups", "a thread without work is refused", CORE,
+      "    if (nr > vd->nr_groups) {", "    if (0) {", "virtio_blk_test"),
+    m("one-group-misses-queues", "queues that share state are all in the group", CORE,
+      "    vd->nr_groups = 1;\n    for (i = 0; i < vd->nr_queues; i++)",
+      "    vd->nr_groups = 1;\n    for (i = 1; i < vd->nr_queues; i++)", "virtio_scsi_test"),
+    m("scsi-sizes-change-while-busy", "cdb_size does not change under a command", SCSI,
+      "    virtio_pause(vd);\n    memcpy((uint8_t *)&s->cfg + off, buf, len);\n    virtio_resume(vd);\n",
+      "    memcpy((uint8_t *)&s->cfg + off, buf, len);\n", "virtio_scsi_test"),
+    m("tap-on-one-loop", "TAP queue k is read on the thread of pair k", NETDEV,
+      "        nd->q[i].loop = loops[i % nr];", "        nd->q[i].loop = loops[0];", "netdev_test"),
 ]

@@ -71,7 +71,7 @@ MUTANTS = [
         name="header-from-first-segment",
         breaks="2.7.4: the header may be split across descriptors",
         file=BLK,
-        old="    vq_iov_copy_out(&hdr, b->iov, vq_seg_slice(b->iov, e->seg, e->n_out, 0, sizeof(hdr)));\n",
+        old="    vq_iov_copy_out(&hdr, r.iov, vq_seg_slice(r.iov, e->seg, e->n_out, 0, sizeof(hdr)));\n",
         new="    memset(&hdr, 0, sizeof(hdr));\n"
             "    memcpy(&hdr, e->seg[0].hva, e->seg[0].len < sizeof(hdr) ? e->seg[0].len : sizeof(hdr));\n",
         tests=T,

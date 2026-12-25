@@ -38,6 +38,11 @@ static int fs_create(const struct opts *o, void **dev, enum virtio_bind_kind kin
         vmm_err("%s: owner= goes with shared-dir=, a vhost-user back end maps users itself", name);
         return VMM_ERR_INVAL;
     }
+    if (user && opts_get(o, "iothreads")) {
+        vmm_err("%s: iothreads= does not apply, the queues are processed outside this process",
+                name);
+        return VMM_ERR_INVAL;
+    }
     if (!tag)
         return VMM_ERR_INVAL;
     d = calloc(1, sizeof(*d));
@@ -80,6 +85,8 @@ static int fs_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *
     else
         r = virtio_fs_init(&d->fs, d->bind.name, d->path, d->owner,
                            (unsigned)ctx->vm->nr_vcpus);
+    if (r == VMM_OK && !d->vhost_user)
+        r = virtio_spread_groups(vd, dev->iothreads, dev->nr_iothreads);
     return r != VMM_OK ? r : virtio_bind_attach(&d->bind, vd, ctx);
 }
 
@@ -90,7 +97,7 @@ static void fs_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-#define FS_PROPS "driver", "shared-dir", "owner", "vhost-user", "tag"
+#define FS_PROPS "driver", "shared-dir", "owner", "vhost-user", "tag", "iothreads"
 
 static const char *const fs_pci_props[] = {
     FS_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
@@ -102,7 +109,8 @@ static const char *const fs_mmio_props[] = {
 
 #define FS_SOURCE "sharing shared-dir=PATH, or the directory of a virtiofsd at "      \
                   "vhost-user=SOCKET; mounted in the guest by tag=NAME. With shared-dir= files of " \
-                  "the user running vmm belong to owner=UID in the guest, default 0"
+                  "the user running vmm belong to owner=UID in the guest, default 0, " \
+                  "and iothreads=ID serves them on an --iothread thread"
 
 const struct vmm_device_type virtio_fs_pci_device_type = {
     .name   = "virtio-fs-pci",

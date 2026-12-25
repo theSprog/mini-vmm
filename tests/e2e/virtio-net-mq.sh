@@ -336,7 +336,7 @@ manual_guide() {
 guide "单队列与多队列的吞吐对比（Arch guest，iperf3 -P）" \
 "python3 tests/net_iperf.py --help" \
 "同一镜像分别用 queues=1 和 queues=N（--smp N），跑 iperf3 -P N 两个方向；
-用户态后端只有一个 I/O 线程，多队列在这里不会带来明显的吞吐提升"
+网卡没有写 iothreads= 时，各对队列都在同一个 I/O 线程上处理，多队列不会带来明显的吞吐提升"
 }
 
 main() {

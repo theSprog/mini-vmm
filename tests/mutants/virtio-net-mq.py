@@ -88,8 +88,8 @@ MUTANTS = [
         name="tx-tap-queue-0",
         breaks="frames of pair k leave on TAP queue k, so the kernel steers the replies back to k",
         file=NET,
-        old="        netdev_send(n->net, pair, n->iov, k + 1);\n",
-        new="        netdev_send(n->net, 0, n->iov, k + 1);\n",
+        old="        netdev_send(n->net, k, p->iov, cnt + 1);\n",
+        new="        netdev_send(n->net, 0, p->iov, cnt + 1);\n",
         tests=TN,
     ),
     dict(

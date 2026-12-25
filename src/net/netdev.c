@@ -133,7 +133,6 @@ static bool hdr_is_gso(uint8_t gso_type)
     return (gso_type & ~VIRTIO_NET_HDR_GSO_ECN) != VIRTIO_NET_HDR_GSO_NONE;
 }
 
-
 /* 把 q->rxbuf 里挂着的那一帧交给前端。前端没空间时返回 false，帧继续挂着 */
 static bool rx_deliver(struct netdev_queue *q)
 {
@@ -145,15 +144,14 @@ static bool rx_deliver(struct netdev_queue *q)
         return false;
     q->pending_len = 0;
     if (r == NETDEV_RX_DROPPED) {
-        nd->stats.rx_dropped++;
+        q->stats.rx_dropped++;
         return true;
     }
-    q->rx_frames++;
-    nd->stats.rx_frames++;
-    nd->stats.rx_bytes += len;
+    q->stats.rx_frames++;
+    q->stats.rx_bytes += len;
     if (nd->fe.vnet_hdr &&
         hdr_is_gso(((const struct virtio_net_hdr_v1 *)q->rxbuf)->gso_type))
-        nd->stats.rx_gso++;
+        q->stats.rx_gso++;
     q->rx_unflushed = true;
     return true;
 }
@@ -172,7 +170,7 @@ static void rx_batch_end(struct netdev_queue *q)
 static void rx_set_polling(struct netdev_queue *q, bool on)
 {
     /* 失败只可能是 fd 已经不在 epoll 里（读出错后已删除），没有别的补救 */
-    evl_mod(q->nd->loop, q->fd, on ? EPOLLIN : 0);
+    evl_mod(q->loop, q->fd, on ? EPOLLIN : 0);
 }
 
 /* 前端缓冲用尽：停止读这个 TAP 队列，等 netdev_rx_resume 唤醒。
@@ -195,7 +193,7 @@ static void rx_pause(struct netdev_queue *q)
         rx_set_polling(q, true);
         return;
     }
-    q->nd->stats.rx_pauses++;
+    q->stats.rx_pauses++;
     vmm_dbg("netdev %s: frontend has no RX buffer for queue %u, pausing",
             q->nd->id, q->index);
 }
@@ -208,7 +206,7 @@ static bool rx_frame_ok(struct netdev_queue *q, ssize_t n)
     if ((size_t)n > sizeof(q->rxbuf)) {
         vmm_warn("netdev %s: dropped a %zd-byte frame, longer than the "
                  "%zu-byte receive buffer", nd->id, n, sizeof(q->rxbuf));
-        nd->stats.rx_errors++;
+        q->stats.rx_errors++;
         return false;
     }
     /* 内核总是先写网络头（tun_put_user），短于网络头只可能是 TAP
@@ -216,7 +214,7 @@ static bool rx_frame_ok(struct netdev_queue *q, ssize_t n)
     if (nd->fe.vnet_hdr && n < NETDEV_VNET_HDR_LEN) {
         vmm_warn("netdev %s: dropped a %zd-byte read, shorter than the "
                  "virtio net header", nd->id, n);
-        nd->stats.rx_errors++;
+        q->stats.rx_errors++;
         return false;
     }
     return true;
@@ -240,8 +238,8 @@ static void rx_read_batch(struct netdev_queue *q)
                 vmm_err("netdev %s: read from TAP %s queue %u failed: %s, "
                         "receive path stopped", nd->id, nd->ifname, q->index,
                         strerror(errno));
-                nd->stats.rx_errors++;
-                evl_del(nd->loop, q->fd);
+                q->stats.rx_errors++;
+                evl_del(q->loop, q->fd);
                 return;
             }
             if (n == 0)
@@ -304,7 +302,7 @@ static void close_queues(struct netdev *nd)
     }
 }
 
-static int register_queue(struct netdev_queue *q, struct event_loop *loop)
+static int register_queue(struct netdev_queue *q)
 {
     int r;
 
@@ -313,13 +311,32 @@ static int register_queue(struct netdev_queue *q, struct event_loop *loop)
         vmm_err("netdev %s: eventfd: %s", q->nd->id, strerror(errno));
         return VMM_ERR_SYS;
     }
-    r = evl_add(loop, q->fd, EPOLLIN, netdev_on_rx, q);
+    r = evl_add(q->loop, q->fd, EPOLLIN, netdev_on_rx, q);
     if (r != VMM_OK)
         return r;
-    r = evl_add(loop, q->wake_fd, EPOLLIN, netdev_on_wake, q);
+    r = evl_add(q->loop, q->wake_fd, EPOLLIN, netdev_on_wake, q);
     if (r != VMM_OK)
-        evl_del(loop, q->fd);
+        evl_del(q->loop, q->fd);
     return r;
+}
+
+/* 前 n 个队列不再由事件循环照看 */
+static void unregister_queues(struct netdev *nd, unsigned n)
+{
+    unsigned i;
+
+    for (i = 0; i < n; i++) {
+        evl_del(nd->q[i].loop, nd->q[i].fd);
+        evl_del(nd->q[i].loop, nd->q[i].wake_fd);
+    }
+}
+
+void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsigned nr)
+{
+    unsigned i;
+
+    for (i = 0; nr && i < nd->nr_queues; i++)
+        nd->q[i].loop = loops[i % nr];
 }
 
 int netdev_open(struct netdev *nd, struct event_loop *loop)
@@ -342,14 +359,12 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
         return r;
     for (i = 0; i < nd->nr_queues; i++)
         nd->q[i].fd = fds[i];
-    nd->loop = loop;
     for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
-        r = register_queue(&nd->q[i], loop);
+        if (!nd->q[i].loop)
+            nd->q[i].loop = loop;
+        r = register_queue(&nd->q[i]);
         if (r != VMM_OK) {
-            while (i--) {
-                evl_del(loop, nd->q[i].fd);
-                evl_del(loop, nd->q[i].wake_fd);
-            }
+            unregister_queues(nd, i);
             goto fail;
         }
     }
@@ -358,10 +373,8 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
     r = netdev_set_queues(nd, want);
     if (r == VMM_OK)
         return VMM_OK;
-    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
-        evl_del(loop, nd->q[i].fd);
-        evl_del(loop, nd->q[i].wake_fd);
-    }
+    if (!nd->vhost)
+        unregister_queues(nd, nd->nr_queues);
 fail:
     close_queues(nd);
     return r;
@@ -419,17 +432,16 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     /* TAP 的一次 write 就是一帧（tun_get_user），不存在“写了一半再补” */
     n = writev(q->fd, iov, iovcnt);
     if (n >= 0 && (size_t)n == want) {
-        q->tx_frames++;
-        nd->stats.tx_frames++;
-        nd->stats.tx_bytes += want;
+        q->stats.tx_frames++;
+        q->stats.tx_bytes += want;
         if (nd->fe.vnet_hdr &&
             hdr_is_gso(iov_byte(iov, iovcnt, offsetof(struct virtio_net_hdr_v1, gso_type))))
-            nd->stats.tx_gso++;
+            q->stats.tx_gso++;
         return VMM_OK;
     }
     /* 第一次失败给出原因（最常见的是接口没 up：EIO），之后只计数，否则
      * guest 每发一帧就打一行 */
-    if (nd->stats.tx_errors++ == 0) {
+    if (q->stats.tx_errors++ == 0) {
         if (n < 0)
             vmm_warn("netdev %s: write to TAP %s failed: %s (further failures "
                      "are only counted)", nd->id, nd->ifname, strerror(errno));
@@ -521,8 +533,31 @@ void netdev_rx_resume(struct netdev *nd, unsigned qi)
                 "stays paused", nd->id, strerror(errno), qi);
 }
 
+struct netdev_stats netdev_total(const struct netdev *nd)
+{
+    struct netdev_stats t = { 0 };
+    unsigned i;
+
+    for (i = 0; i < nd->nr_queues; i++) {
+        const struct netdev_stats *s = &nd->q[i].stats;
+
+        t.rx_frames  += s->rx_frames;
+        t.rx_bytes   += s->rx_bytes;
+        t.rx_dropped += s->rx_dropped;
+        t.rx_errors  += s->rx_errors;
+        t.rx_pauses  += s->rx_pauses;
+        t.tx_frames  += s->tx_frames;
+        t.tx_bytes   += s->tx_bytes;
+        t.tx_errors  += s->tx_errors;
+        t.rx_gso     += s->rx_gso;
+        t.tx_gso     += s->tx_gso;
+    }
+    return t;
+}
+
 void netdev_close(struct netdev *nd)
 {
+    struct netdev_stats t = netdev_total(nd);
     unsigned i;
 
     if (nd->fe.close)
@@ -538,20 +573,20 @@ void netdev_close(struct netdev *nd)
      * 用到只有这里看得到：帧在 TAP 队列里等着，guest 侧没有对应的计数 */
     vmm_info("netdev %s: rx %llu frames, %llu dropped by the NIC, %llu pauses, %llu errors; "
              "tx %llu frames, %llu errors",
-             nd->id, (unsigned long long)nd->stats.rx_frames,
-             (unsigned long long)nd->stats.rx_dropped,
-             (unsigned long long)nd->stats.rx_pauses,
-             (unsigned long long)nd->stats.rx_errors,
-             (unsigned long long)nd->stats.tx_frames,
-             (unsigned long long)nd->stats.tx_errors);
+             nd->id, (unsigned long long)t.rx_frames,
+             (unsigned long long)t.rx_dropped,
+             (unsigned long long)t.rx_pauses,
+             (unsigned long long)t.rx_errors,
+             (unsigned long long)t.tx_frames,
+             (unsigned long long)t.tx_errors);
     if (nd->fe.vnet_hdr)
         vmm_info("netdev %s: gso frames rx %llu, tx %llu", nd->id,
-                 (unsigned long long)nd->stats.rx_gso,
-                 (unsigned long long)nd->stats.tx_gso);
+                 (unsigned long long)t.rx_gso,
+                 (unsigned long long)t.tx_gso);
     /* 每个队列各收发了多少，看得出内核把流分到了哪些队列 */
     for (i = 0; nd->nr_queues > 1 && i < nd->nr_queues; i++)
         vmm_info("netdev %s: queue %u rx %llu frames, tx %llu frames", nd->id, i,
-                 (unsigned long long)nd->q[i].rx_frames,
-                 (unsigned long long)nd->q[i].tx_frames);
+                 (unsigned long long)nd->q[i].stats.rx_frames,
+                 (unsigned long long)nd->q[i].stats.tx_frames);
     close_queues(nd);
 }

@@ -29,6 +29,7 @@
 #include "virtio/vsock.h"
 #include "smp.h"
 #include "io/event_loop.h"
+#include "io/iothread.h"
 #include "exit_stats.h"
 #include "monitor.h"
 #include "monitor_cmds.h"
@@ -101,6 +102,13 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
     return r;
 }
 
+/* 返回后不再有回调在运行，设备状态和后端可以直接访问。没启动过或已经停下时是空操作 */
+static void stop_io_threads(const struct vmm_config *cfg, struct event_loop *loop)
+{
+    iothread_stop_all(cfg->iothreads, cfg->nr_iothreads);
+    evl_stop(loop);
+}
+
 static double seconds_between(const struct timespec *t0,
                               const struct timespec *t1)
 {
@@ -121,7 +129,7 @@ static int run_and_report(struct vmm_vm *vm, struct machine *m,
     r = run_guest(vm, m);
     clock_gettime(CLOCK_MONOTONIC, &t1);
     /* vCPU 线程都已 join，停掉 I/O 线程之后再没有谁会碰设备状态 */
-    evl_stop(loop);
+    stop_io_threads(cfg, loop);
     machine_stop(m);
     vmm_info("--- left guest (%s) ---", r == VMM_OK ? "ok" : "error");
 
@@ -173,6 +181,8 @@ int main(int argc, char **argv)
      * vm_run 之前，这样注册阶段处理器表只有主线程在写 */
     r = evl_init(&loop);
     if (r == VMM_OK)
+        r = iothread_init_all(cfg.iothreads, cfg.nr_iothreads);
+    if (r == VMM_OK)
         r = machine_init(&machine, &vm, &loop);
     if (r == VMM_OK)
         r = machine_boot(&machine);
@@ -186,7 +196,9 @@ int main(int argc, char **argv)
         goto out;
 
     clock_gettime(CLOCK_MONOTONIC, &vm.started);
-    r = evl_start(&loop);
+    r = evl_start(&loop, "io");
+    if (r == VMM_OK)
+        r = iothread_start_all(cfg.iothreads, cfg.nr_iothreads);
     if (r == VMM_OK && cfg.gdb_port >= 0)
         r = gdbstub_init(&vm, (uint16_t)cfg.gdb_port);
     if (r == VMM_OK)
@@ -194,8 +206,8 @@ int main(int argc, char **argv)
 
 out:
     /* monitor 的回调在 I/O 线程上运行，先停 I/O 线程再关 monitor。
-     * 正常路径上 I/O 线程已经停了，evl_stop 在未启动或已停止时直接返回 */
-    evl_stop(&loop);
+     * 正常路径上 I/O 线程已经停了 */
+    stop_io_threads(&cfg, &loop);
     virtio_balloon_stop();
     if (mon_inited)
         monitor_close(&mon);
@@ -204,6 +216,7 @@ out:
     /* 启动失败时 machine_stop 没有机会运行，socket 文件和终端在这里收拾 */
     chardev_close_all();
     virtio_vsock_close_all();
+    iothread_destroy_all(cfg.iothreads, cfg.nr_iothreads);
     evl_destroy(&loop);
     for (i = 0; i < cfg.nr_netdevs; i++)
         netdev_close(cfg.netdevs[i]);

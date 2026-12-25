@@ -1,8 +1,8 @@
 /* include/io/event_loop.h — 独立于 vCPU 的 I/O 线程
  *
- * 一个 epoll 线程（线程名 "io"）负责所有后端 fd：host 终端输入，以后的
- * TAP、磁盘、socket。fd 可读/可写时它调用注册时给的回调，回调在这个线程
- * 里更新设备状态、注入中断。vCPU 线程只处理 guest 的 exit，不阻塞在后端
+ * 一个事件循环是一个 epoll 线程。主循环（线程名 "io"）照看所有后端 fd：终端、
+ * TAP、socket；用户可以再创建几个，让设备把队列分过去（io/iothread.h）。fd 可读/可写时
+ * 线程调用注册时给的回调，回调在这个线程里更新设备状态、注入中断。vCPU 线程只处理 guest 的 exit，不阻塞在后端
  * I/O 上：guest 访问设备寄存器时，数据要么已经在设备模型里，要么由回调
  * 稍后送进来，KVM_RUN 不会因为 host 侧没有数据而停住。
  *
@@ -54,6 +54,7 @@ struct event_loop {
     int             epfd;
     int             stop_fd;    /* eventfd，evl_stop 写它把 I/O 线程从 epoll_wait 唤醒 */
     pthread_t       thread;
+    char            name[16];
     bool            started;
     bool            dispatching;    /* I/O 线程正在派发一批事件 */
     bool            any_retired;    /* 有槽位 retired，派发完要扫一遍表 */
@@ -74,7 +75,8 @@ int  evl_del(struct event_loop *l, int fd);
  * 的陈旧事件指向别的 fd。任意线程，见文件头“线程模型” */
 int  evl_mod(struct event_loop *l, int fd, uint32_t events);
 
-int  evl_start(struct event_loop *l);
+/* name 是线程名，用 ps -L 和 /proc 能看到。内核只存 15 个字符，更长的截断 */
+int  evl_start(struct event_loop *l, const char *name);
 /* 唤醒并 join I/O 线程；返回后不会再有回调在运行。未启动时直接返回 */
 void evl_stop(struct event_loop *l);
 void evl_destroy(struct event_loop *l);

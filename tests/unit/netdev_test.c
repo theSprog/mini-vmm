@@ -496,11 +496,11 @@ static void case_tap(void)
           WAIT_SEC, strerror(errno));
     CHECK_U64(n, sizeof(f), "frame length on the interface");
     CHECK(n == (ssize_t)sizeof(f) && !memcmp(got, f, sizeof(f)), "frame bytes differ");
-    CHECK_U64(nd->stats.tx_frames, 1, "tx_frames");
-    CHECK_U64(nd->stats.tx_bytes, sizeof(f), "tx_bytes");
+    CHECK_U64(nd->q[0].stats.tx_frames, 1, "tx_frames");
+    CHECK_U64(nd->q[0].stats.tx_bytes, sizeof(f), "tx_bytes");
 
     T_CASE("frames sent to the interface reach the frontend on the io thread");
-    CHECK_U64(evl_start(&loop), VMM_OK, "evl_start");
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
     peer_send(peer, ifindex, "RX-one");
     wait_for(&nic.got, "RX-one at the frontend");
     CHECK(!strcmp(nic.tags[0], "RX-one"), "got %s", nic.tags[0]);
@@ -550,16 +550,16 @@ static void case_tap(void)
     CHECK(log_has("exists but is not a single-queue TAP"), "%s", g_log);
 
     evl_stop(&loop);
-    CHECK_U64(nd->stats.rx_pauses, 1, "rx_pauses");
-    CHECK(nd->stats.rx_frames >= 5, "rx_frames %llu",
-          (unsigned long long)nd->stats.rx_frames);
+    CHECK_U64(nd->q[0].stats.rx_pauses, 1, "rx_pauses");
+    CHECK(nd->q[0].stats.rx_frames >= 5, "rx_frames %llu",
+          (unsigned long long)nd->q[0].stats.rx_frames);
 
     T_CASE("sending while the interface is down fails with EIO, warned once");
     set_up(TAP_NAME, false);
     log_clear();
     CHECK_U64(netdev_send(nd, 0, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
     CHECK_U64(netdev_send(nd, 0, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
-    CHECK_U64(nd->stats.tx_errors, 2, "tx_errors");
+    CHECK_U64(nd->q[0].stats.tx_errors, 2, "tx_errors");
     CHECK(log_has("Input/output error"), "%s", g_log);
     CHECK_U64(log_count("write to TAP"), 1, "failure warnings: %s", g_log);
 
@@ -583,6 +583,7 @@ struct mq_nic {
     pthread_mutex_t lock;
     int   queue_of[MQ_FLOWS];   /* 端口 1000+i 的帧来自哪个队列，-1 表示没到 */
     int   n;
+    int   strays;               /* 不在线程 io-<队列号> 上交来的帧 */
     sem_t got;
 };
 
@@ -590,12 +591,15 @@ static enum netdev_rx_result mq_receive(void *opaque, unsigned qi, const uint8_t
 {
     struct mq_nic *nic = opaque;
     unsigned port;
+    char name[16];
 
     /* 以太网头 14 + IPv4 头 20 + UDP 头 8；只认测试自己的帧（目的端口 9） */
     if (len < 42 || f[12] != 0x08 || f[13] != 0x00 || f[23] != 17 || f[36] != 0 || f[37] != 9)
         return NETDEV_RX_DONE;
     port = (unsigned)f[34] << 8 | f[35];
+    pthread_getname_np(pthread_self(), name, sizeof(name));
     pthread_mutex_lock(&nic->lock);
+    nic->strays += strncmp(name, "io-", 3) || (unsigned)(name[3] - '0') != qi;
     if (port >= 1000 && port < 1000 + MQ_FLOWS && nic->queue_of[port - 1000] < 0) {
         nic->queue_of[port - 1000] = (int)qi;
         nic->n++;
@@ -671,8 +675,10 @@ static void mq_round(struct mq_nic *nic, int s, int ifindex, unsigned first, uns
 static void case_tap_mq(void)
 {
     struct mq_nic nic;
-    struct event_loop loop;
+    static struct event_loop loops[2];
+    struct event_loop *const lp[2] = { &loops[0], &loops[1] };
     struct netdev *nd;
+    struct netdev_stats sum;
     unsigned i, on[2] = { 0, 0 }, right = 0;
     int peer, ifindex;
 
@@ -685,15 +691,18 @@ static void case_tap_mq(void)
     netdev_set_frontend(nd, &mq_fe, &nic);
     CHECK_U64(netdev_set_queues(nd, 1), VMM_OK, "before open: only recorded");
     CHECK(nd->q[0].fd == -1, "set_queues opened something");
-    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    for (i = 0; i < 2; i++)
+        CHECK_U64(evl_init(&loops[i]), VMM_OK, "evl_init");
+    netdev_set_loops(nd, lp, 2);
     log_clear();
-    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    CHECK_U64(netdev_open(nd, NULL), VMM_OK, "netdev_open");
     CHECK(log_has("attached with 2 queues"), "%s", g_log);
     CHECK_U64(nd->nr_attached, 1, "attached after open");
     write_file("/proc/sys/net/ipv6/conf/" TAP_MQ_NAME "/disable_ipv6", "1");
     set_up(TAP_MQ_NAME, true);
     peer = open_peer(TAP_MQ_NAME, &ifindex);
-    CHECK_U64(evl_start(&loop), VMM_OK, "evl_start");
+    for (i = 0; i < 2; i++)
+        CHECK_U64(evl_start(&loops[i], i ? "io-1" : "io-0"), VMM_OK, "evl_start");
     mq_round(&nic, peer, ifindex, 0, MQ_FLOWS);
     for (i = 0; i < MQ_FLOWS; i++)
         on[nic.queue_of[i] == 1]++;
@@ -721,7 +730,7 @@ static void case_tap_mq(void)
     for (i = 0; i < 8; i++)
         right += nic.queue_of[i] == (int)(i % 2);
     CHECK_U64(right, 8, "replies on the queue their flow was sent from");
-    CHECK_U64(nd->q[1].tx_frames, 4, "tx frames counted on queue 1");
+    CHECK_U64(nd->q[1].stats.tx_frames, 4, "tx frames counted on queue 1");
 
     T_CASE("netdev_set_queues: a detached queue stops receiving");
     CHECK_U64(netdev_set_queues(nd, 1), VMM_OK, "detach queue 1");
@@ -736,16 +745,24 @@ static void case_tap_mq(void)
 
         netdev_set_frontend(single, &mq_fe, &nic);
         log_clear();
-        CHECK_U64(netdev_open(single, &loop), (uint64_t)VMM_ERR_SYS, "open");
+        CHECK_U64(netdev_open(single, &loops[0]), (uint64_t)VMM_ERR_SYS, "open");
         CHECK(log_has("is not a single-queue TAP"), "%s", g_log);
         free(single);
     }
 
-    evl_stop(&loop);
+    T_CASE("each queue is read on its own loop, the total adds the queues up");
+    for (i = 0; i < 2; i++)
+        evl_stop(&loops[i]);
+    CHECK_U64(nic.strays, 0, "frames delivered on the other queue's thread");
+    sum = netdev_total(nd);
+    CHECK(nd->q[1].stats.rx_frames > 0, "nothing on queue 1");
+    CHECK_U64(sum.rx_frames, nd->q[0].stats.rx_frames + nd->q[1].stats.rx_frames, "rx total");
+    CHECK_U64(sum.tx_frames, 8, "tx total");
     log_clear();
     netdev_close(nd);
     CHECK(log_has("queue 1 rx"), "per-queue counts at close: %s", g_log);
-    evl_destroy(&loop);
+    for (i = 0; i < 2; i++)
+        evl_destroy(&loops[i]);
     close(peer);
     free(nd);
     sem_destroy(&nic.got);

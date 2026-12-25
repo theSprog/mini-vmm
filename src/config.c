@@ -19,6 +19,7 @@
 #include "net/netdev.h"
 #include "block/blockdev.h"
 #include "chardev/chardev.h"
+#include "io/iothread.h"
 #include "devices/hotplug.h"
 
 /* 长模式 payload 的默认载入地址。
@@ -132,6 +133,9 @@ void vmm_usage(const char *prog)
 "                           whose drive= names ID; each drive serves exactly\n"
 "                           one controller. The image is locked while the VM\n"
 "                           runs\n"
+"  --iothread id=ID       linux: add an I/O thread; a device property\n"
+"                           iothreads=ID1[:ID2...] spreads the device's\n"
+"                           queues over the named threads\n"
 "  --walk GVA             Print the 4-level page walk for GVA before starting\n"
 "  -v                     Raise log level by one: the default is INFO, one -v\n"
 "                           reaches DEBUG (the highest). -vv equals -v -v\n"
@@ -381,7 +385,7 @@ static int opt_exit_stats(struct parse_state *st, char *arg)
     return VMM_OK;
 }
 
-/* --device、--netdev、--drive 都可以重复，各自最多 VMM_MAX_DEVICES 个 */
+/* --device、--netdev、--drive、--iothread 都可以重复，各自最多 VMM_MAX_DEVICES 个 */
 static int check_room(int count, const char *opt)
 {
     if (count == VMM_MAX_DEVICES) {
@@ -441,6 +445,17 @@ static int opt_drive(struct parse_state *st, char *arg)
         blockdev_parse(arg, &cfg->drives[cfg->nr_drives]) != VMM_OK)
         return VMM_ERR_INVAL;
     cfg->nr_drives++;
+    return VMM_OK;
+}
+
+static int opt_iothread(struct parse_state *st, char *arg)
+{
+    struct vmm_config *cfg = st->cfg;
+
+    if (check_room(cfg->nr_iothreads, "--iothread") != VMM_OK ||
+        iothread_parse(arg, &cfg->iothreads[cfg->nr_iothreads]) != VMM_OK)
+        return VMM_ERR_INVAL;
+    cfg->nr_iothreads++;
     return VMM_OK;
 }
 
@@ -512,6 +527,7 @@ static const struct cli_option options[] = {
     { "--netdev",         true,  opt_netdev },
     { "--drive",          true,  opt_drive },
     { "--chardev",        true,  opt_chardev },
+    { "--iothread",       true,  opt_iothread },
     { "--walk",           true,  opt_walk },
     { "--dump",           true,  opt_dump },
 };
@@ -584,6 +600,7 @@ static int check_payload_mode(const struct parse_state *st)
         { cfg->nr_netdevs,   "--netdev requires --mode linux" },
         { cfg->nr_drives,    "--drive requires --mode linux" },
         { st->chardev_given, "--chardev requires --mode linux" },
+        { cfg->nr_iothreads, "--iothread requires --mode linux" },
         { cfg->no_reboot,    "--no-reboot requires --mode linux" },
         /* 裸 payload 模式不创建任何中断控制器 */
         { st->irqchip_given,  "--kernel-irqchip requires --mode linux" },
@@ -661,7 +678,7 @@ int vmm_config_parse_args(struct vmm_config *cfg, int argc, char **argv)
     if (r != VMM_OK)
         return r;
 
-    /* --netdev、--drive、--chardev 可以写在引用它们的 --device 之后，所以
+    /* --netdev、--drive 这类对象可以写在引用它们的 --device 之后，所以
      * 引用要等全部解析完。全部检查完再返回，一次报出所有引用错误 */
     r = netdev_link(cfg->devices, cfg->nr_devices,
                     cfg->netdevs, cfg->nr_netdevs);
@@ -669,6 +686,9 @@ int vmm_config_parse_args(struct vmm_config *cfg, int argc, char **argv)
                       cfg->drives, cfg->nr_drives) != VMM_OK)
         r = VMM_ERR_INVAL;
     if (chardev_link(cfg->devices, cfg->nr_devices) != VMM_OK)
+        r = VMM_ERR_INVAL;
+    if (iothread_link(cfg->devices, cfg->nr_devices,
+                      cfg->iothreads, cfg->nr_iothreads) != VMM_OK)
         r = VMM_ERR_INVAL;
     if (vmm_device_check_ids(cfg->devices, cfg->nr_devices) != VMM_OK || r != VMM_OK)
         return VMM_ERR_INVAL;

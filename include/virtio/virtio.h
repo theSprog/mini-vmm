@@ -88,10 +88,14 @@ struct vmm_vm;
 /* handle_queue 是数据面，其余是控制面，持 io_lock。accept_features、reset 和 driver_ok
  * 调用时整个设备处于 virtio_pause 之中，可以直接改数据面要看的状态 */
 struct virtio_dev_ops {
-    /* 在队列所在组的事件循环上、持队列的锁调用，设备处于 DRIVER_OK，队列已启用且没坏。
+    /* 在队列所在组的事件循环上、持队列的锁（exclusive 的队列见下）调用，设备处于 DRIVER_OK，队列已启用且没坏。
      * 按 virtqueue.h 的标准循环处理队列 qi。返回 true 表示因为处理够了一批而停下、队列里
      * 可能还有请求。offloaded 的设备为 NULL */
     bool (*handle_queue)(struct virtio_dev *vd, unsigned qi);
+    /* 可选，持队列 qi 的锁调用。返回 true 表示这个队列的请求会改别的队列要看的状态（例如
+     * 网卡的控制队列），本层处理它时持 io_lock 并停下整个设备。哪个队列是这样的可以取决
+     * 于协商结果 */
+    bool (*exclusive)(struct virtio_dev *vd, unsigned qi);
     /* 可选。驱动置 FEATURES_OK 时、本层的检查通过之后调用。设备检查自己的 feature 之间的依赖（spec 2.2.1 的 “requires”），返回
      * false 拒绝；返回 true 时这组 feature 就是协商结果，设备据此设置自己的
      * 状态 */
@@ -192,6 +196,14 @@ struct virtio_dev {
     _Atomic(const char *) failure;
     struct virtio_queue queues[VIRTIO_MAX_QUEUES];
 };
+
+/* 全部队列放进同一个组：设备的队列共用一份状态时，它们只能依次处理，但仍然可以整个离开主
+ * 循环。nr_queues 填好之后、virtio_init 之前调用 */
+void virtio_group_all(struct virtio_dev *vd);
+
+/* 把各组依次分给 loops 里的 nr 个事件循环，第 i 组归第 i % nr 个，在 virtio_init 之前调用。
+ * nr 为 0 时都留在主循环；nr 比组数多时有的线程分不到事做，返回 VMM_ERR_INVAL */
+int  virtio_spread_groups(struct virtio_dev *vd, struct event_loop *const *loops, unsigned nr);
 
 /* 初始化队列并把每个队列的 eventfd 登记到事件循环，必须在 evl_start 之前。设备回到
  * 复位后的状态，但 transport 的状态由 transport 自己初始化：它要先有 kick eventfd

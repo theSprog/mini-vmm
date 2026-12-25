@@ -178,7 +178,7 @@ static int serve(struct blockdev *blk, const struct config *c, int sock)
         return r;
     r = vhost_user_backend_init(&be, &disk.vd, sock, &loop);
     if (r == VMM_OK)
-        r = evl_start(&loop);
+        r = evl_start(&loop, "io");
     if (r == VMM_OK)
         r = vhost_user_backend_wait(&be);
     evl_stop(&loop);

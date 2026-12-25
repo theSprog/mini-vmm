@@ -86,6 +86,10 @@ struct vmm_config {
     struct blockdev *drives[VMM_MAX_DEVICES];
     int         nr_drives;
 
+    /* --iothread 创建的 I/O 线程，设备用 iothreads= 引用，见 io/iothread.h */
+    struct iothread *iothreads[VMM_MAX_DEVICES];
+    int         nr_iothreads;
+
     /* --gdb 的 TCP 端口，0 表示由内核分配，-1 表示不启用 gdbstub */
     int         gdb_port;
 

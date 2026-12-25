@@ -16,8 +16,11 @@
  * 仍要发出去，之后驱动不再往那里放。
  *
  * 收发队列有两种处理方，guest 看到的设备完全一样：
- *   本进程（默认）  所有队列都在同一个 I/O 线程上依次处理，多队列带不来并行，
- *                  guest 侧的多队列语义（每对各自的中断、按流分队列）照样成立。
+ *   本进程（默认）  每对收发队列是一组（virtio/virtio.h 的“线程模型”），和同号的
+ *                  TAP 队列在同一个事件循环上，持自己的锁收发。用户给了 iothreads=
+ *                  时各对分到几个线程上，没有给时都在主循环上。控制队列的命令改的是
+ *                  所有收发队列要看的状态，执行时整个设备停下，所以命令归还之后，
+ *                  没有哪一对还按旧的设置收发。
  *   vhost-net      netdev 的 vhost=on。每对队列一个内核线程，在 DRIVER_OK 时交
  *                  出去、复位时收回（vhost/net.h）。控制队列始终留在本进程，
  *                  因为 vhost-net 只搬运帧，不认识命令。
@@ -106,10 +109,22 @@ struct virtio_net_filter {
     uint8_t multi[VIRTIO_NET_MAC_TABLE][6];
 };
 
-/* 设备自己的计数，netdev 的计数之外只有后端看不到的那些 */
-struct virtio_net_stats {
-    uint64_t rx_csum_fixed;     /* guest 不接受部分校验和，设备补算 */
-    uint64_t tx_dropped;        /* 网络头要求了没有协商的 offload */
+/* 处理一对收发队列用的内存。不同的对可以同时在几个线程上收发，所以每对一份。数组的容量是
+ * Queue Size，合法的 chain 不会因为段数被拒绝 */
+struct virtio_net_pair {
+    /* 接收队列有 push 了还没发布的 buffer，复位清零 */
+    bool          rx_pushed;
+    uint64_t      rx_csum_fixed;    /* guest 不接受部分校验和、由设备补算的帧数 */
+    uint64_t      tx_dropped;       /* 网络头要求了没有协商的 offload、丢掉的帧数 */
+    struct vq_seg seg[VIRTIO_NET_QUEUE_SIZE];
+    struct iovec  iov[VIRTIO_NET_QUEUE_SIZE + 1];
+    /* 接收一帧用到的各个 buffer，push 之前先记下来；num_buffers 在第一个
+     * buffer 里的两个字节，帧放完才知道它的值 */
+    struct vq_ref rx_ref[VIRTIO_NET_QUEUE_SIZE];
+    uint32_t      rx_len[VIRTIO_NET_QUEUE_SIZE];
+    uint8_t      *rx_nbuf[2];
+    /* guest 不接受部分校验和时，帧拷到这里补算 */
+    uint8_t       fixbuf[NETDEV_RX_BUF - NETDEV_VNET_HDR_LEN];
 };
 
 struct virtio_net {
@@ -121,28 +136,17 @@ struct virtio_net {
 
     unsigned                 max_pairs;     /* netdev 的队列数 */
 
-    /* 协商结果和控制队列设置的状态，复位清零 */
+    /* 协商结果和控制队列设置的状态，复位清零。收发时都要看，所以只在设备停下时改 */
     bool                     mrg_rxbuf;
     bool                     mq;                /* 协商了 MQ */
     unsigned                 pairs;             /* virtqueue_pairs，复位后 1 */
     uint64_t                 guest_offloads;    /* VIRTIO_NET_GUEST_OFFLOADS 的子集 */
     struct virtio_net_filter filter;
 
-    /* 第 k 对的接收队列有 push 了还没发布的 buffer */
-    bool                     rx_pushed[VIRTIO_NET_MAX_PAIRS];
-    struct virtio_net_stats  stats;
-
-    /* 收发都在 I/O 线程上持 io_lock 进行，共用一份。容量是 Queue Size，合法的
-     * chain 不会因为段数被拒绝 */
-    struct vq_seg            seg[VIRTIO_NET_QUEUE_SIZE];
-    struct iovec             iov[VIRTIO_NET_QUEUE_SIZE + 1];
-    /* 接收一帧用到的各个 buffer，push 之前先记下来；num_buffers 在第一个
-     * buffer 里的两个字节，帧放完才知道它的值 */
-    struct vq_ref            rx_ref[VIRTIO_NET_QUEUE_SIZE];
-    uint32_t                 rx_len[VIRTIO_NET_QUEUE_SIZE];
-    uint8_t                 *rx_nbuf[2];
-    /* guest 不接受部分校验和时，帧拷到这里补算 */
-    uint8_t                  fixbuf[NETDEV_RX_BUF - NETDEV_VNET_HDR_LEN];
+    struct virtio_net_pair   pair[VIRTIO_NET_MAX_PAIRS];
+    /* 控制队列的 chain */
+    struct vq_seg            ctrl_seg[VIRTIO_NET_QUEUE_SIZE];
+    struct iovec             ctrl_iov[VIRTIO_NET_QUEUE_SIZE];
 };
 
 /* 填好 n->vd，之后交给某个 transport 挂载。n 已清零，收发对数取 net 的队列数，
@@ -150,7 +154,7 @@ struct virtio_net {
 void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
                      const uint8_t mac[6]);
 
-/* netdev 的前端回调，I/O 线程上调用，自己拿 io_lock。qi 是 TAP 队列号，也就是
+/* netdev 的前端回调，在第 qi 对的 I/O 线程上调用，自己拿这一对的锁。qi 是 TAP 队列号，也就是
  * 收发对的编号。放在这里给单元测试直接调 */
 enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
                                          const uint8_t *frame, size_t len);

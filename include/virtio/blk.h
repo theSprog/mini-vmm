@@ -19,10 +19,13 @@
  * FLUSH 会拖住它前面已经完成的请求。中断次数不会因此等于请求数，协商了 EVENT_IDX
  * 时驱动还没处理上一次中断，后面的完成就不会再通知。
  *
- * 限制：后端是同步的，请求在 I/O 线程上持 io_lock 完成。一次慢 I/O 期间，别的
- * vCPU 的设备访问、别的后端都要等；多个队列让 guest 的每个 CPU 有自己的队列和中断
- * 向量，但请求仍然一个接一个执行，没有并行。分批（VIRTIO_BLK_BATCH）只保证批与批
- * 之间别人能拿到锁，不缩短单个请求。
+ * 每个队列自成一组（virtio/virtio.h 的“线程模型”），持自己的锁处理，不持 io_lock。
+ * 用户给了 iothreads= 时各组分到几个线程上，几个 CPU 的请求真正同时执行；没有给时都
+ * 在主循环上，一个接一个执行，但一次慢 I/O 不挡别的 vCPU 访问设备。分批
+ * （VIRTIO_BLK_BATCH）让同一个线程上的别的队列和后端轮得到。
+ *
+ * 限制：后端是同步的，一个线程同时只有一个请求。复位设备要等正在执行的那些请求做完，
+ * 这期间写寄存器的 vCPU 持着 io_lock。
  *
  * 参考：OASIS VirtIO 1.3 第 5.2 节（Block Device）；linux/virtio_blk.h。
  */
@@ -56,15 +59,20 @@ struct blockdev;
  * 因为它随编译机的头文件版本增长，guest 看到的布局不能跟着变 */
 #define VIRTIO_BLK_CONFIG_LEN  (offsetof(struct virtio_blk_config, unused1) + 3)
 
+/* 处理一条 chain 用的数组。请求可以把请求头切成任意多段，所以容量是 Queue Size 而不是
+ * SEG_MAX 加 2，合法的请求不会因为段数被拒绝 */
+struct virtio_blk_scratch {
+    struct vq_seg seg[VIRTIO_BLK_QUEUE_SIZE];
+    struct iovec  iov[VIRTIO_BLK_QUEUE_SIZE];
+};
+
 struct virtio_blk {
     struct virtio_dev        vd;
     struct blockdev         *blk;
     uint64_t                 sectors;
     struct virtio_blk_config cfg;
-    /* 所有队列都在 I/O 线程上依次处理，共用一份。请求可以把请求头切成任意多段，
-     * 所以容量是 Queue Size 而不是 SEG_MAX 加 2，合法的请求不会因为段数被拒绝 */
-    struct vq_seg            seg[VIRTIO_BLK_QUEUE_SIZE];
-    struct iovec             iov[VIRTIO_BLK_QUEUE_SIZE];
+    /* 每个队列一份：不同的队列可以同时在几个线程上处理 */
+    struct virtio_blk_scratch scratch[VIRTIO_MAX_QUEUES];
 };
 
 /* 填好 b->vd，之后交给某个 transport 挂载。b 已清零，blk 已打开，nr_queues 在

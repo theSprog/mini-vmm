@@ -482,11 +482,30 @@ static bool queue_run(struct virtio_queue *q)
     return more;
 }
 
+/* 和 queue_run 相同，但处理期间整个设备停下。在拿锁的空当里驱动可能重新协商过，这个队列
+ * 不再需要独占，多持几把锁没有坏处，所以不必重新判断 */
+static void queue_run_exclusive(struct virtio_queue *q)
+{
+    struct virtio_dev *vd = q->vd;
+    bool more;
+
+    lock_take(&vd->vm->io_lock);
+    virtio_pause(vd);
+    more = queue_run(q);
+    virtio_resume(vd);
+    if (more)
+        lock_yield(&vd->vm->io_lock);
+    lock_release(&vd->vm->io_lock);
+    if (atomic_load(&vd->failure))
+        report_failure(vd);
+}
+
 static void queue_on_kick(void *opaque, int fd, uint32_t events)
 {
     struct virtio_queue *q = opaque;
     struct virtio_dev *vd = q->vd;
     unsigned qi = (unsigned)(q - vd->queues);
+    bool exclusive;
     uint64_t n;
 
     (void)events;
@@ -496,9 +515,12 @@ static void queue_on_kick(void *opaque, int fd, uint32_t events)
         return;
     }
     virtio_queue_lock(vd, qi);
-    if (queue_run(q))
+    exclusive = vd->ops->exclusive && vd->ops->exclusive(vd, qi);
+    if (!exclusive && queue_run(q))
         lock_yield(queue_lock(q));
     virtio_queue_unlock(vd, qi);
+    if (exclusive)
+        queue_run_exclusive(q);
 }
 
 void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
@@ -511,6 +533,29 @@ void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
     q->offloaded = on;
     virtio_resume(vd);
     evl_mod(queue_loop(q), q->kick_fd, on ? 0 : EPOLLIN);
+}
+
+void virtio_group_all(struct virtio_dev *vd)
+{
+    unsigned i;
+
+    vd->nr_groups = 1;
+    for (i = 0; i < vd->nr_queues; i++)
+        vd->queues[i].group = &vd->groups[0];
+}
+
+int virtio_spread_groups(struct virtio_dev *vd, struct event_loop *const *loops, unsigned nr)
+{
+    unsigned i;
+
+    if (nr > vd->nr_groups) {
+        vmm_err("%s: iothreads= lists %u threads, this device has work for at most %u",
+                vd->name, nr, vd->nr_groups);
+        return VMM_ERR_INVAL;
+    }
+    for (i = 0; nr && i < vd->nr_groups; i++)
+        vd->groups[i].loop = loops[i % nr];
+    return VMM_OK;
 }
 
 int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loop)

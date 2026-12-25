@@ -2,6 +2,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/epoll.h>
@@ -162,8 +163,8 @@ static void *io_thread(void *arg)
     bool stop = false;
     int n, i;
 
-    pthread_setname_np(pthread_self(), "io");
-    vmm_dbg("io thread: started");
+    pthread_setname_np(pthread_self(), l->name);
+    vmm_dbg("%s thread: started", l->name);
 
     while (!stop) {
         n = epoll_wait(l->epfd, evs, EVL_BATCH, -1);
@@ -193,14 +194,15 @@ static void *io_thread(void *arg)
             l->slots[i].retired = false;
         l->any_retired = false;
     }
-    vmm_dbg("io thread: stopped");
+    vmm_dbg("%s thread: stopped", l->name);
     return NULL;
 }
 
-int evl_start(struct event_loop *l)
+int evl_start(struct event_loop *l, const char *name)
 {
     int r;
 
+    snprintf(l->name, sizeof(l->name), "%s", name);
     r = pthread_create(&l->thread, NULL, io_thread, l);
     if (r != 0) {
         vmm_err("pthread_create io thread failed: %s", strerror(r));

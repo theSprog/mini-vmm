@@ -62,6 +62,7 @@ void virtio_pmem_init(struct virtio_pmem *p, const char *name, struct blockdev *
     p->vd.queue_size = VIRTIO_PMEM_QUEUE_SIZE;
     p->vd.config     = &p->cfg;
     p->vd.config_len = sizeof(p->cfg);
+    virtio_group_all(&p->vd);
 }
 
 /* ------------------------------------------------------------------ */
@@ -141,7 +142,8 @@ static int pmem_attach(const struct vmm_device *dev, const struct vmm_attach_ctx
     vmm_info("%s: drive %s at GPA 0x%llx, %llu MiB", d->bind.name, blk->id,
              (unsigned long long)gpa, (unsigned long long)blk->size >> 20);
     virtio_pmem_init(&d->pmem, d->bind.name, blk, gpa);
-    return virtio_bind_attach(&d->bind, &d->pmem.vd, ctx);
+    r = virtio_spread_groups(&d->pmem.vd, dev->iothreads, dev->nr_iothreads);
+    return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->pmem.vd, ctx);
 }
 
 static void pmem_reset(void *dev)
@@ -152,14 +154,15 @@ static void pmem_reset(void *dev)
 }
 
 static const char *const pmem_pci_props[] = {
-    "driver", "drive", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "drive", "iothreads", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const pmem_mmio_props[] = {
-    "driver", "drive", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "drive", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
-#define PMEM_DESC "persistent memory: maps the whole drive= into guest memory, /dev/pmemN"
+#define PMEM_DESC "persistent memory: maps the whole drive= into guest memory, /dev/pmemN. " \
+                  "iothreads=ID flushes it on an --iothread thread"
 
 const struct vmm_device_type virtio_pmem_pci_device_type = {
     .name   = "virtio-pmem-pci",

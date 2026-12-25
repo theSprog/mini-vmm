@@ -145,6 +145,8 @@ int vmm_device_parse(const char *arg, struct vmm_device *out, bool hotplug)
     if (r == VMM_OK)
         r = copy_prop(&o, "chardev", &out->chardev_id);
     if (r == VMM_OK)
+        r = copy_prop(&o, "iothreads", &out->iothread_ids);
+    if (r == VMM_OK)
         r = t->create(&o, &out->dev);
     if (r != VMM_OK)
         vmm_device_free_props(out);
@@ -159,7 +161,11 @@ void vmm_device_free_props(struct vmm_device *d)
     free(d->netdev_id);
     free(d->drive_id);
     free(d->chardev_id);
-    d->id = d->netdev_id = d->drive_id = d->chardev_id = NULL;
+    free(d->iothread_ids);
+    free(d->iothreads);
+    d->iothreads = NULL;
+    d->nr_iothreads = 0;
+    d->id = d->netdev_id = d->drive_id = d->chardev_id = d->iothread_ids = NULL;
 }
 
 int vmm_device_attach(const struct vmm_device *d,

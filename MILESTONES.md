@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
 | 16 | vf-migration · guest-runner |
@@ -45,12 +45,11 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. iothread-mq：先拆开大锁，后面的设备直接按新的规则写
-2. guest-runner → virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
-3. custom-virtio → viommu → virtio-net-rss → vduse
-4. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-5. pcie-ecam → sriov-emu → virtio-admin-vq
-6. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+1. guest-runner → virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
+2. custom-virtio → viommu → virtio-net-rss → vduse
+3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+4. pcie-ecam → sriov-emu → virtio-admin-vq
+5. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
 
 guest-runner 完成之后，`workloads/` 里的项目就可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -803,9 +802,9 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 guest 开了多少个队列，用户态后端都只有一个 I/O 线程在处理，而且所有设备都在同一把 `io_lock` 下工作，即使多开线程也会被这把锁串成一条。要让多个队列真正并行，先要把大锁拆开，再把队列分给不同的线程。
 
-- [ ] `io_lock` 拆成按设备的锁（需要时细到队列），锁的层次写在代码里，测试能检查加锁顺序
-- [ ] 可以开多个 I/O 线程，virtio-blk、virtio-net 的队列按参数分配到线程上，同一设备的不同队列能在不同线程上同时处理
-- [ ] 同一负载下对比单 I/O 线程和多 I/O 线程的吞吐与 host CPU 占用，结论写进笔记
+- [x] `io_lock` 拆成按设备的锁（需要时细到队列），锁的层次写在代码里，测试能检查加锁顺序
+- [x] 可以开多个 I/O 线程，virtio-blk、virtio-net 的队列按参数分配到线程上，同一设备的不同队列能在不同线程上同时处理
+- [x] 同一负载下对比单 I/O 线程和多 I/O 线程的吞吐与 host CPU 占用，结论写进笔记
 
 ### io-uring — 完成模型的 I/O 提交
 

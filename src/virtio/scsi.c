@@ -233,7 +233,10 @@ static void scsi_config_write(struct virtio_dev *vd, unsigned off, unsigned len,
         virtio_guest_warn(vd, "write of %u bytes to read-only configuration at %u", len, off);
         return;
     }
+    /* 命令按这两个长度切分 chain，执行到一半时不能变 */
+    virtio_pause(vd);
     memcpy((uint8_t *)&s->cfg + off, buf, len);
+    virtio_resume(vd);
 }
 
 /* 控制器复位等于总线复位，每个 logical unit 都受影响 */
@@ -274,6 +277,7 @@ void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queue
     vd->queue_size = VIRTIO_SCSI_QUEUE_SIZE;
     vd->config     = c;
     vd->config_len = sizeof(*c);
+    virtio_group_all(vd);
 
     c->num_queues      = htole32(nr_queues);
     c->seg_max         = htole32(VIRTIO_SCSI_SEG_MAX);

@@ -31,6 +31,8 @@ from enum import IntEnum
 from pathlib import Path
 from typing import NoReturn
 
+import vmm_counters
+
 
 class Exit(IntEnum):
     OK = 0
@@ -78,6 +80,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
   $ tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 \\
         --netdev-props vhost=off --netdev-props vhost=on \\
         --netdev-props queues=4,vhost=off --netdev-props queues=4,vhost=on
+  # four queue pairs on the main loop, on one and on two threads of their own
+  $ tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 --netdev-props queues=4 \\
+        --iothreads 2 --dev-props '' --dev-props iothreads=io0 --dev-props iothreads=io0:io1
   # align the columns
   $ tests/net_iperf.py | column -t -s $'\\t'
 
@@ -87,9 +92,8 @@ NOTE
     arch-image/ (or $ARCH_IMAGE); the image is copied, never written.
   * Output is one tab-separated header line and one line per measurement.
     units is MiB of payload for tcp-*, datagrams received for udp64-*.
-    dev_exits is user-space exits on the NIC's registers, user_exits all
-    user-space exits, kvm_exits every exit, irqs the interrupts KVM injected;
-    all four are per unit. Mbit/s is iperf3's receiver rate, lost% the UDP
+""" + vmm_counters.HELP + """
+    The first four are per unit. Mbit/s is iperf3's receiver rate, lost% the UDP
     datagrams the receiver missed.
   * Numbers depend on the host and its load; compare rows of one run only.
   * The device column is the NIC followed by its --dev-props and
@@ -116,6 +120,9 @@ NOTE
                         "queues=4,vhost=on); repeat to compare several backends in one run")
     p.add_argument("--parallel", type=int, default=1, metavar="N",
                    help="iperf3 streams per load (default: 1)")
+    p.add_argument("--iothreads", type=int, default=0, metavar="N",
+                   help="create N I/O threads io0, io1, ... that --dev-props can name with "
+                        "iothreads=io0:io1 (default: none)")
     p.add_argument("--keep", metavar="DIR", type=Path, help="save the guest output to DIR")
     a = p.parse_args(argv)
     for d in a.devices.split(","):
@@ -124,13 +131,13 @@ NOTE
     for ld in a.loads.split(","):
         if ld not in LOADS:
             p.error(f"unknown load '{ld}' (known: {', '.join(LOADS)})")
-    if a.seconds < 1 or a.smp < 1 or a.parallel < 1:
-        p.error("--seconds, --smp and --parallel must be positive")
+    if a.seconds < 1 or a.smp < 1 or a.parallel < 1 or a.iothreads < 0:
+        p.error("--seconds, --smp and --parallel must be positive, --iothreads not negative")
     return a
 
 
 def guest_steps(a: argparse.Namespace, sock: Path) -> list[str]:
-    snap = f"python3 {ROOT}/tests/monitor_client.py --timeout 10 {sock} 'info exit-stats'"
+    snap = vmm_counters.command(sock)
     # 只有一块网卡；udev 加载驱动（virtio_net 是模块）之后它才出现。链路 up 由
     # e1000 驱动的 watchdog 异步上报，按 carrier 本身等，上限 10 秒
     steps = ["--cmd", "systemctl stop systemd-networkd.socket systemd-networkd; udevadm settle",
@@ -158,6 +165,7 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, net_props: st
     cmd = [sys.executable, str(ROOT / "tests" / "guest_shell.py"), "--timeout", "900",
            "--login", "root", *guest_steps(a, sock), "--stop", "exec systemctl poweroff", "--",
            str(a.vmm), "--mode", "linux", "--smp", str(a.smp), "--mem", "2G",
+           *(x for i in range(a.iothreads) for x in ("--iothread", f"id=io{i}")),
            "--drive", f"id=d0,file={root}", "--device", "ahci,drive=d0",
            "--netdev", device_opt("tap,id=n0,ifname=tap0", net_props),
            "--device", device_opt(dev, "netdev=n0", props),
@@ -187,24 +195,6 @@ def label(dev: str, props: str, net_props: str) -> str:
     return device_opt(dev, props, net_props)
 
 
-def snapshots(out: str, prefix: str) -> list[dict[str, int]]:
-    """Counters of every `info exit-stats` reply, in order."""
-    res = []
-    for body in re.findall(r"^mon> info exit-stats\n(.*?)^OK$", out, re.M | re.S):
-        # 设备行是 "名字 空间 读 写"，KVM 行第一列是合计
-        dev = sum(int(r) + int(w) for n, r, w in
-                  re.findall(r"^\s+(\S+)\s+(?:PIO|MMIO)\s+(\d+)\s+(\d+)\s*$", body, re.M)
-                  if n.startswith(prefix))
-        c = {"dev_exits": dev}
-        for key, name in (("user_exits", "total"), ("kvm_exits", "exits"), ("irqs", "irq_injections")):
-            m = re.search(rf"^\s+{name}\s+(\d+)", body, re.M)
-            if not m:
-                die(f"no '{name}' line in the exit statistics")
-            c[key] = int(m.group(1))
-        res.append(c)
-    return res
-
-
 def iperf_result(dev: str, name: str, line: str) -> tuple[float, float, str]:
     """(units, Mbit/s, lost%) from iperf3's receiver summary line."""
     # -f m 只固定速率的单位（Mbits/sec）；传输量仍按大小自动选 KBytes/MBytes/GBytes，
@@ -227,7 +217,7 @@ def iperf_result(dev: str, name: str, line: str) -> tuple[float, float, str]:
 
 def report(a: argparse.Namespace, dev: str, props: str, net_props: str, out: str) -> None:
     names = a.loads.split(",")
-    snaps = snapshots(out, DEVICE_PREFIX[dev])
+    snaps = vmm_counters.parse(out, DEVICE_PREFIX[dev])
     dev = label(dev, props, net_props)
     lines = dict(re.findall(r"^IPERF;([^;\n]+);(.*)$", out, re.M))
     if len(snaps) != 2 * len(names) or set(lines) != set(names):
@@ -235,7 +225,7 @@ def report(a: argparse.Namespace, dev: str, props: str, net_props: str, out: str
             f"for {len(names)} loads (see --keep)")
     for i, name in enumerate(names):
         units, mbits, lost = iperf_result(dev, name, lines[name])
-        d = [f"{(snaps[2 * i + 1][k] - snaps[2 * i][k]) / units:.2f}" for k in snaps[0]]
+        d = vmm_counters.delta(snaps[2 * i], snaps[2 * i + 1], units)
         print("\t".join([dev, name, LOADS[name][1], f"{units:.0f}", *d, f"{mbits:.1f}", lost]),
               flush=True)
 
@@ -273,7 +263,7 @@ def run_in_netns(a: argparse.Namespace, image: Path) -> int:
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait_listening(5201, server)
-        print("device\tload\tunit\tunits\tdev_exits\tuser_exits\tkvm_exits\tirqs\tMbit/s\tlost%",
+        print("\t".join(["device", "load", "unit", "units", *vmm_counters.COLUMNS, "Mbit/s", "lost%"]),
               flush=True)
         for dev in a.devices.split(","):
             # 根盘副本放在 build/ 下：/tmp 常是 tmpfs，放不下整个镜像

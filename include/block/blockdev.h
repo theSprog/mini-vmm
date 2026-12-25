@@ -18,8 +18,9 @@
  * 逻辑扇区，NVMe 的 LBA 格式可以是 4096。容量也只给字节数，前端自己换算，
  * 并决定镜像尾部不满一个扇区的字节怎么处理。
  *
- * I/O 是同步的，在调用者的线程上完成，调用者持着设备锁：AHCI 在写寄存器的
- * vCPU 线程上，virtio-blk 在 I/O 线程上。
+ * I/O 是同步的，在调用者的线程上完成。读、写、刷盘、丢弃、清零可以在几个线程上同时
+ * 调用：后端没有文件位置这类共享状态（preadv/pwritev 自带偏移），重叠的请求谁先谁后由
+ * 发请求的 guest 自己负责，和真实磁盘一样。
  * 这是先慢路径后快路径里的“慢路径”：一次 guest 命令对应一次阻塞的
  * preadv/pwritev，执行流一眼能看完；异步提交留给 io-uring 里程碑，
  * 到时这里的同步实现就是对照组。
@@ -53,15 +54,14 @@ struct vmm_device;
  * 最多 65535 项），前端按这个上限分批提交。 */
 #define BLK_MAX_IOV       1024
 
-/* 计数在 blk_* 里更新。调用者在设备锁下调用，同一个后端只接一个前端，
- * 所以不会被并发写；读者只在 VM 停下后读，不需要原子 */
+/* 计数在 blk_* 里更新，几个线程可以同时更新 */
 struct blockdev_stats {
-    uint64_t rd_ops, rd_bytes;
-    uint64_t wr_ops, wr_bytes;
-    uint64_t flush_ops;
-    uint64_t discard_ops, discard_bytes;
-    uint64_t zero_ops, zero_bytes;
-    uint64_t errors;              /* 越界、只读盘上的写、系统调用失败 */
+    _Atomic uint64_t rd_ops, rd_bytes;
+    _Atomic uint64_t wr_ops, wr_bytes;
+    _Atomic uint64_t flush_ops;
+    _Atomic uint64_t discard_ops, discard_bytes;
+    _Atomic uint64_t zero_ops, zero_bytes;
+    _Atomic uint64_t errors;              /* 越界、只读盘上的写、系统调用失败 */
 };
 
 struct blockdev {

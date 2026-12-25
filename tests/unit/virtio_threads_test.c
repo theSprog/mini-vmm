@@ -500,6 +500,7 @@ static void check_yield(unsigned qi, struct ranked_lock *l)
     unsigned i, before;
 
     driver_start();
+    settle();       /* DRIVER_OK 也会唤醒每个队列，那一次不能碰到下面的请求 */
     for (i = 0; i < QSZ; i++)
         post(qi, i, BUF_LEN);
     before = g_served[qi];
@@ -636,16 +637,28 @@ static void setup(void)
     g_bar0 = cfg_r(PCI_BASE_ADDRESS_0, 4) & ~0xFull;
     g_bar1 = cfg_r(PCI_BASE_ADDRESS_1, 4) & ~0xFull;
     for (i = 0; i < NLOOPS; i++)
-        if (evl_start(g_loops[i]) != VMM_OK)
+        if (evl_start(g_loops[i], "io") != VMM_OK)
             exit(2);
+}
+
+/* 卡死时在当前用例上记失败并退出。不能用 T_HANG_GUARD：ThreadSanitizer 截住信号，等线程
+ * 进入会阻塞的库函数时才投递，而这里的等待都是空转，SIGALRM 永远到不了处理函数 */
+static void *watchdog(void *arg)
+{
+    (void)arg;
+    sleep(30);
+    t_hung(SIGALRM);
+    return NULL;
 }
 
 int main(int argc, char **argv)
 {
+    pthread_t t;
     unsigned i;
 
     T_MAIN_BEGIN();
-    T_HANG_GUARD(30);
+    if (pthread_create(&t, NULL, watchdog, NULL) || pthread_detach(t))
+        exit(2);
     setup();
     case_parallel();
     case_stop();

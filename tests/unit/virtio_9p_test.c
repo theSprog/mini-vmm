@@ -57,6 +57,7 @@ static void case_config(void)
     CHECK_U64(virtio_p9_init(&g_p, "9p", g_share, 0, "share"), VMM_OK, "init");
     CHECK_U64(g_p.vd.device_id, 9, "device ID");
     CHECK_U64(g_p.vd.nr_queues, 1, "queues");
+    drv_check_one_group(&g_p.vd);
     CHECK_U64(g_p.vd.dev_features & 1, 1, "VIRTIO_9P_MOUNT_TAG");
     cfg = g_p.vd.config;
     CHECK_U64(g_p.vd.config_len, 7, "2 bytes of length and the tag");

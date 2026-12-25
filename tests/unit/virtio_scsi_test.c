@@ -9,7 +9,9 @@
  * 字，不引用实现里的结构体。命令本身由 scsi_test 覆盖，这里只用几条当载荷。
  */
 #define _GNU_SOURCE
+#include <signal.h>
 #include <stdarg.h>
+#include <sys/wait.h>
 
 #include "block/blockdev.h"
 #include "scsi/disk.h"
@@ -161,6 +163,34 @@ static uint32_t cfg32(unsigned off)
     return v;
 }
 
+/* 写 cdb_size 时先停下设备：本线程已经持着队列的锁，再拿一次会让 lock.c abort */
+static void write_while_busy(void)
+{
+    const uint32_t v = 16;
+
+    lock_take(&g_vm.io_lock);
+    virtio_queue_lock(&g_s.vd, VIRTIO_SCSI_REQQ);
+    virtio_config_write(&g_s.vd, 24, 4, &v);
+}
+
+static void case_config_waits(void)
+{
+    int status;
+    pid_t pid;
+
+    T_CASE("the sizes do not change while a command is executed");
+    fflush(stdout);
+    pid = fork();
+    if (pid == 0) {
+        signal(SIGABRT, SIG_DFL);
+        write_while_busy();
+        _exit(0);
+    }
+    CHECK(waitpid(pid, &status, 0) == pid, "waitpid");
+    CHECK(WIFSIGNALED(status) && WTERMSIG(status) == SIGABRT,
+          "the write does not wait for the queue (status 0x%x)", status);
+}
+
 static void case_config(void)
 {
     uint32_t v = 64;
@@ -177,6 +207,7 @@ static void case_config(void)
     CHECK_U64(cfg32(24), 32, "cdb_size");
     CHECK_U64(cfg32(28), 255u << 16, "max_channel 0, max_target 255");
     CHECK_U64(cfg32(32), 16383, "max_lun");
+    drv_check_one_group(&g_s.vd);
 
     T_CASE("writable fields");
     virtio_config_write(&g_s.vd, 20, 4, &v);
@@ -533,6 +564,7 @@ int main(int argc, char **argv)
     T_CASE("setup");
     setup();
     case_config();
+    case_config_waits();
     case_chain();
     case_result();
     case_address();

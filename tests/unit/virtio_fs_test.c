@@ -96,6 +96,7 @@ static void case_config(void)
         CHECK_U64(g_f.vd.device_id, 26, "device ID");
         CHECK_U64(g_f.vd.nr_queues, t[i].queues, "%u vCPUs: queues", t[i].vcpus);
         CHECK_U64(g_f.vd.config_len, 40, "config length");
+        drv_check_one_group(&g_f.vd);
         memcpy(raw, g_f.vd.config, 40);
         CHECK(!memcmp(raw, "share\0\0", 7), "tag is padded with zeros");
         CHECK_U64(*(uint32_t *)(raw + 36), t[i].queues - 1, "num_request_queues without hiprio");

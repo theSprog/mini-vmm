@@ -20,6 +20,7 @@ _Static_assert(VIRTIO_MAX_QUEUES >= VMM_MAX_VCPUS, "one queue per vCPU");
 /* 一个请求。请求头在开始处理时拷贝出来，之后 guest 再改它也不影响检查过的值 */
 struct blk_req {
     const struct vq_elem *e;
+    struct iovec         *iov;       /* 队列的 scratch */
     unsigned              qi;
     uint32_t              type;
     uint64_t              sector;
@@ -42,24 +43,24 @@ struct blk_req {
 /* ------------------------------------------------------------------ */
 
 /* 数据部分：设备可读的是请求头之后，设备可写的是状态字节之前 */
-static int out_data(struct virtio_blk *b, const struct blk_req *r)
+static int out_data(const struct blk_req *r)
 {
-    return vq_seg_slice(b->iov, r->e->seg, r->e->n_out, sizeof(struct virtio_blk_outhdr), r->out_len);
+    return vq_seg_slice(r->iov, r->e->seg, r->e->n_out, sizeof(struct virtio_blk_outhdr), r->out_len);
 }
 
-static int in_data(struct virtio_blk *b, const struct blk_req *r)
+static int in_data(const struct blk_req *r)
 {
-    return vq_seg_slice(b->iov, r->e->seg + r->e->n_out, r->e->n_in, 0, r->in_len);
+    return vq_seg_slice(r->iov, r->e->seg + r->e->n_out, r->e->n_in, 0, r->in_len);
 }
 
 /* used 条目的 len 说的是从头开始连续写过多少字节，状态字节在最后，所以它前面的
  * 数据部分也必须真的写过。没有数据可给的请求写 0 */
-static void zero_in_data(struct virtio_blk *b, const struct blk_req *r)
+static void zero_in_data(const struct blk_req *r)
 {
-    int i, n = in_data(b, r);
+    int i, n = in_data(r);
 
     for (i = 0; i < n; i++)
-        memset(b->iov[i].iov_base, 0, b->iov[i].iov_len);
+        memset(r->iov[i].iov_base, 0, r->iov[i].iov_len);
 }
 
 /* ------------------------------------------------------------------ */
@@ -100,9 +101,9 @@ static uint8_t do_rw(struct virtio_blk *b, struct blk_req *r, bool write)
     if (past_end(b, r->sector, len / SECTOR_SIZE))
         return bad_req(b, r, VIRTIO_BLK_S_IOERR, "%u bytes are past the end (%llu sectors)",
                        len, (unsigned long long)b->sectors);
-    n = write ? out_data(b, r) : in_data(b, r);
-    rc = write ? blk_pwritev(b->blk, b->iov, n, r->sector * SECTOR_SIZE)
-               : blk_preadv(b->blk, b->iov, n, r->sector * SECTOR_SIZE);
+    n = write ? out_data(r) : in_data(r);
+    rc = write ? blk_pwritev(b->blk, r->iov, n, r->sector * SECTOR_SIZE)
+               : blk_preadv(b->blk, r->iov, n, r->sector * SECTOR_SIZE);
     if (rc != VMM_OK)
         return VIRTIO_BLK_S_IOERR;
     return write ? write_done(b, r) : VIRTIO_BLK_S_OK;
@@ -119,10 +120,10 @@ static uint8_t do_get_id(struct virtio_blk *b, struct blk_req *r)
                        r->in_len, VIRTIO_BLK_ID_BYTES);
     /* 正好 20 字节时没有结尾的 NUL，更长的截断 */
     memcpy(id, b->blk->id, strnlen(b->blk->id, sizeof(id)));
-    n = in_data(b, r);
+    n = in_data(r);
     for (i = 0; i < n; i++) {
-        memcpy(b->iov[i].iov_base, id + done, b->iov[i].iov_len);
-        done += b->iov[i].iov_len;
+        memcpy(r->iov[i].iov_base, id + done, r->iov[i].iov_len);
+        done += r->iov[i].iov_len;
     }
     return VIRTIO_BLK_S_OK;
 }
@@ -177,7 +178,7 @@ static uint8_t do_ranges(struct virtio_blk *b, struct blk_req *r)
     if (n == 0 || r->out_len % sizeof(raw[0]) || n > max)
         return bad_req(b, r, VIRTIO_BLK_S_IOERR, "%u bytes of segments, expected 1..%u of 16",
                        r->out_len, max);
-    vq_iov_copy_out(raw, b->iov, out_data(b, r));
+    vq_iov_copy_out(raw, r->iov, out_data(r));
     /* 全部检查完再动手：一个不合法的请求不留下做了一半的结果 */
     for (i = 0; i < n && st == VIRTIO_BLK_S_OK; i++) {
         g[i] = (struct range){ le64toh(raw[i].sector), le32toh(raw[i].num_sectors),
@@ -213,7 +214,7 @@ static unsigned handle_elem(struct virtio_blk *b, unsigned qi, struct vq_elem *e
 {
     struct vq *q = &b->vd.queues[qi].vq;
     uint64_t out = vq_seg_len(e->seg, e->n_out), in = vq_seg_len(e->seg + e->n_out, e->n_in);
-    struct blk_req r = { .e = e, .qi = qi };
+    struct blk_req r = { .e = e, .iov = b->scratch[qi].iov, .qi = qi };
     struct virtio_blk_outhdr hdr;
     const struct vq_seg *last;
     uint8_t st;
@@ -222,7 +223,7 @@ static unsigned handle_elem(struct virtio_blk *b, unsigned qi, struct vq_elem *e
         vq_fail_elem(q, e, "block request needs a 16-byte header and a status byte");
         return 0;
     }
-    vq_iov_copy_out(&hdr, b->iov, vq_seg_slice(b->iov, e->seg, e->n_out, 0, sizeof(hdr)));
+    vq_iov_copy_out(&hdr, r.iov, vq_seg_slice(r.iov, e->seg, e->n_out, 0, sizeof(hdr)));
     r.type    = le32toh(hdr.type);
     r.sector  = le64toh(hdr.sector);
     /* 整条 chain 不超过 4 GiB，virtqueue 已经检查过 */
@@ -231,7 +232,7 @@ static unsigned handle_elem(struct virtio_blk *b, unsigned qi, struct vq_elem *e
 
     st = execute(b, &r);
     if (st != VIRTIO_BLK_S_OK || (r.type != VIRTIO_BLK_T_IN && r.type != VIRTIO_BLK_T_GET_ID))
-        zero_in_data(b, &r);
+        zero_in_data(&r);
     last = &e->seg[e->n_out + e->n_in - 1];
     ((uint8_t *)last->hva)[last->len - 1] = st;
     vq_push(q, e, (uint32_t)in);
@@ -242,7 +243,7 @@ static bool blk_handle_queue(struct virtio_dev *vd, unsigned qi)
 {
     struct virtio_blk *b = (struct virtio_blk *)vd;
     struct vq *q = &vd->queues[qi].vq;
-    struct vq_elem e = { .seg = b->seg, .cap = VIRTIO_BLK_QUEUE_SIZE };
+    struct vq_elem e = { .seg = b->scratch[qi].seg, .cap = VIRTIO_BLK_QUEUE_SIZE };
     unsigned left = VIRTIO_BLK_BATCH, cost;
 
     do {
@@ -273,6 +274,7 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
 {
     struct virtio_dev *vd = &b->vd;
     struct virtio_blk_config *c = &b->cfg;
+    unsigned i;
 
     b->blk     = blk;
     b->sectors = blk->size / SECTOR_SIZE;
@@ -282,6 +284,9 @@ void virtio_blk_init(struct virtio_blk *b, const char *name, struct blockdev *bl
     vd->ops          = &blk_ops;
     vd->nr_queues    = nr_queues;
     vd->queue_size   = VIRTIO_BLK_QUEUE_SIZE;
+    vd->nr_groups    = nr_queues;
+    for (i = 0; i < nr_queues; i++)
+        vd->queues[i].group = &vd->groups[i];
     vd->config       = c;
     vd->config_len   = VIRTIO_BLK_CONFIG_LEN;
     vd->dev_features = FEATURE(VIRTIO_BLK_F_SEG_MAX) | FEATURE(VIRTIO_BLK_F_BLK_SIZE) |

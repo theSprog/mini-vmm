@@ -124,6 +124,7 @@ static void case_config(void)
     T_CASE("device type, queues, features and config space");
     CHECK_U64(g_p.vd.device_id, 27, "device ID");
     CHECK_U64(g_p.vd.nr_queues, 1, "one queue");
+    drv_check_one_group(&g_p.vd);
     CHECK_U64(g_p.vd.dev_features & 0xffffff, 0, "no device features");
     CHECK_U64(g_p.vd.config_len, 16, "config size");
     memcpy(v, g_p.vd.config, sizeof(v));

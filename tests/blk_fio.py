@@ -4,7 +4,7 @@
 For every controller a guest boots from a fresh copy of the Arch image (root
 always behind ahci, so it is the same everywhere) with one more data disk
 attached to the controller under test. Every fio job issues a fixed number of
-4 KiB O_DIRECT requests; `info exit-stats` is read through the monitor right
+O_DIRECT requests of one size; `info exit-stats` is read through the monitor right
 before and right after it, and the differences are divided by that number.
 With --fs the requests go through a file on ext4 and the guest page cache
 instead; the file system is mounted with DAX where the disk supports it.
@@ -26,6 +26,8 @@ from enum import IntEnum
 from pathlib import Path
 from typing import NoReturn
 
+import vmm_counters
+
 
 class Exit(IntEnum):
     OK = 0
@@ -36,7 +38,6 @@ class Exit(IntEnum):
 ROOT = Path(__file__).resolve().parent.parent
 DISK_MB = 256
 FILE_MB = 192               # --fs 时文件的大小，给 ext4 的元数据留出余地
-BLOCK = 4096
 # 设备自己在 exit 统计里的名字前缀：数它的 MMIO 访问里有多少落到用户态
 DEVICE_PREFIX = {"ahci": "ahci.", "virtio-blk-pci": "virtio-blk-pci.",
                  "virtio-pmem-pci": "virtio-pmem-pci."}
@@ -71,6 +72,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
   # virtio-blk with and without the in-kernel fast paths, in one run
   $ tests/blk_fio.py --devices virtio-blk-pci \\
         --dev-props ioeventfd=on,irqfd=on --dev-props ioeventfd=off,irqfd=off
+  # the queues of the disk on the main loop, on one and on two threads of their own;
+  # with large requests the I/O threads are the bottleneck, they copy the data
+  $ tests/blk_fio.py --devices virtio-blk-pci --rw randread --depths 32 --jobs 4 --bs 128 \\
+        --iothreads 2 --dev-props '' --dev-props iothreads=io0 --dev-props iothreads=io0:io1
   # what a program sees that maps a file: virtio-blk against virtio-pmem with DAX
   $ tests/blk_fio.py --devices virtio-blk-pci,virtio-pmem-pci --fs --engine mmap --depths 1
   # and one that makes every write durable
@@ -83,9 +88,8 @@ NOTE
   * Needs /dev/kvm, build/vmm (or --vmm) and the image of tools/build_arch_image.sh
     in arch-image/ (or $ARCH_IMAGE); the image is copied, never written.
   * Output is one tab-separated header line and one line per measurement.
-    dev_exits is user-space exits on the controller's registers, user_exits all
-    user-space exits, kvm_exits every exit, irqs the interrupts KVM injected;
-    all four are per I/O. iops and MiB/s come from fio. cache_MiB is how much the
+""" + vmm_counters.HELP + """
+    The first four are per I/O. iops and MiB/s come from fio. cache_MiB is how much the
     guest page cache grew; it is dropped before every measurement.
   * Numbers depend on the host and its load; compare rows of one run only.
   * The device column is the controller followed by its --dev-props, if any.
@@ -99,7 +103,9 @@ NOTE
                    help="fio iodepth values (default: %(default)s)")
     p.add_argument("--jobs", type=int, default=1, help="fio numjobs (default: %(default)s)")
     p.add_argument("--ios", type=int, default=65536,
-                   help="4 KiB requests per fio job (default: %(default)s)")
+                   help="requests per fio job (default: %(default)s)")
+    p.add_argument("--bs", type=int, default=4, metavar="KIB",
+                   help="request size in KiB (default: %(default)s)")
     p.add_argument("--fs", action="store_true",
                    help="buffered I/O to a file on ext4 (dax=always on virtio-pmem) "
                         "instead of O_DIRECT to the disk")
@@ -113,6 +119,9 @@ NOTE
     p.add_argument("--dev-props", action="append", default=[], metavar="PROPS",
                    help="properties appended to the controller's --device option (e.g. "
                         "ioeventfd=off,irqfd=off); repeat to compare several sets in one run")
+    p.add_argument("--iothreads", type=int, default=0, metavar="N",
+                   help="create N I/O threads io0, io1, ... that --dev-props can name with "
+                        "iothreads=io0:io1 (default: none)")
     p.add_argument("--keep", metavar="DIR", type=Path, help="save the guest output to DIR")
     a = p.parse_args(argv)
     for d in a.devices.split(","):
@@ -122,8 +131,10 @@ NOTE
         p.error("--depths needs a comma-separated list of positive integers")
     if a.engine == "mmap" and not a.fs:
         p.error("--engine mmap needs --fs")
-    if a.ios < 1 or a.jobs < 1 or a.smp < 1:
-        p.error("--ios, --jobs and --smp must be positive")
+    if a.bs < 4 or a.bs % 4:
+        p.error("--bs must be a multiple of 4")
+    if a.ios < 1 or a.jobs < 1 or a.smp < 1 or a.iothreads < 0:
+        p.error("--ios, --jobs and --smp must be positive, --iothreads not negative")
     return a
 
 
@@ -139,10 +150,10 @@ def guest_file(a: argparse.Namespace, dev: str) -> list[str]:
 
 def guest_steps(a: argparse.Namespace, dev: str, sock: Path) -> tuple[list[str], list[str]]:
     """Return the guest_shell.py steps and the name of every measurement."""
-    snap = f"python3 {ROOT}/tests/monitor_client.py --timeout 10 {sock} 'info exit-stats'"
+    snap = vmm_counters.command(sock)
     steps = [x for c in guest_file(a, dev) for x in ("--cmd", c)]
-    steps += ["--cmd", f"F=\"--filename=$T --direct={int(not a.fs)} --bs=4k --size={FILE_MB if a.fs else DISK_MB}M "
-                       f"--io_size={a.ios * BLOCK // 1024}k --numjobs={a.jobs} --ioengine={a.engine} "
+    steps += ["--cmd", f"F=\"--filename=$T --direct={int(not a.fs)} --bs={a.bs}k --size={FILE_MB if a.fs else DISK_MB}M "
+                       f"--io_size={a.ios * a.bs}k --numjobs={a.jobs} --ioengine={a.engine} "
                        f"--fsync={a.fsync} --group_reporting --output-format=terse\"",
               "--cmd", "c() { awk '/^Cached/{print $2}' /proc/meminfo; }"]
     names = []
@@ -171,6 +182,7 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str,
     cmd = [sys.executable, str(ROOT / "tests" / "guest_shell.py"), "--timeout", "600",
            "--login", "root", *steps, "--stop", "exec systemctl poweroff", "--",
            str(a.vmm), "--mode", "linux", "--smp", str(a.smp), "--mem", "2G",
+           *(x for i in range(a.iothreads) for x in ("--iothread", f"id=io{i}")),
            "--drive", f"id=d0,file={root}", "--device", "ahci,drive=d0",
            "--drive", f"id=d1,file={data}", "--device", device_opt(dev, "drive=d1", props),
            "--monitor", str(sock), "--initrd", str(image / "initramfs-linux.img"),
@@ -195,26 +207,8 @@ def label(dev: str, props: str) -> str:
     return f"{dev},{props}" if props else dev
 
 
-def snapshots(out: str, prefix: str) -> list[dict[str, int]]:
-    """Counters of every `info exit-stats` reply, in order."""
-    res = []
-    for body in re.findall(r"^mon> info exit-stats\n(.*?)^OK$", out, re.M | re.S):
-        # total 行只出现在第一段，设备行是 "名字 空间 读 写"，KVM 行第一列是合计
-        dev = sum(int(r) + int(w) for n, r, w in
-                  re.findall(r"^\s+(\S+)\s+(?:PIO|MMIO)\s+(\d+)\s+(\d+)\s*$", body, re.M)
-                  if n.startswith(prefix))
-        c = {"dev_exits": dev}
-        for key, name in (("user_exits", "total"), ("kvm_exits", "exits"), ("irqs", "irq_injections")):
-            m = re.search(rf"^\s+{name}\s+(\d+)", body, re.M)
-            if not m:
-                die(f"no '{name}' line in the exit statistics")
-            c[key] = int(m.group(1))
-        res.append(c)
-    return res
-
-
 def report(a: argparse.Namespace, dev: str, props: str, out: str, names: list[str]) -> None:
-    snaps = snapshots(out, DEVICE_PREFIX[dev])
+    snaps = vmm_counters.parse(out, DEVICE_PREFIX[dev])
     dev = label(dev, props)
     fio = {m[0]: m[1:] for m in re.findall(r"^FIO;([^;\n]+);(\d+);(\d+);(\d+);(\d+);(\d+)$", out, re.M)}
     cache = dict(re.findall(r"^CACHE;([^;\n]+);(-?\d+)$", out, re.M))
@@ -225,8 +219,7 @@ def report(a: argparse.Namespace, dev: str, props: str, out: str, names: list[st
         if err:
             die(f"{dev}: fio {name} failed with error {err}")
         rw, depth = name.rsplit("-", 1)
-        n = a.ios * a.jobs
-        d = [f"{(snaps[2 * i + 1][k] - snaps[2 * i][k]) / n:.2f}" for k in snaps[0]]
+        d = vmm_counters.delta(snaps[2 * i], snaps[2 * i + 1], a.ios * a.jobs)
         print("\t".join([dev, rw, depth, str(a.jobs), *d, str(riops + wiops),
                          f"{(rbw + wbw) / 1024:.0f}", f"{int(cache[name]) / 1024:.0f}"]), flush=True)
 
@@ -241,7 +234,8 @@ def main(argv: list[str]) -> int:
     for tool in ("blkid", "dd", "cp"):
         if not shutil.which(tool):
             die(f"{tool} not found on this host")
-    print("device\trw\tdepth\tjobs\tdev_exits\tuser_exits\tkvm_exits\tirqs\tiops\tMiB/s\tcache_MiB", flush=True)
+    print("\t".join(["device", "rw", "depth", "jobs", *vmm_counters.COLUMNS, "iops", "MiB/s",
+                     "cache_MiB"]), flush=True)
     for dev in a.devices.split(","):
         for props in a.dev_props or [""]:
             with tempfile.TemporaryDirectory(prefix="blk_fio.", dir=scratch_parent()) as work:

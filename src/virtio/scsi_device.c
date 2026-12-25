@@ -62,7 +62,9 @@ static int hba_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
     int r;
 
     virtio_scsi_init(&d->scsi, d->bind.name, n < VIRTIO_SCSI_MAX_REQQ ? n : VIRTIO_SCSI_MAX_REQQ);
-    r = virtio_bind_attach(&d->bind, &d->scsi.vd, ctx);
+    r = virtio_spread_groups(&d->scsi.vd, dev->iothreads, dev->nr_iothreads);
+    if (r == VMM_OK)
+        r = virtio_bind_attach(&d->bind, &d->scsi.vd, ctx);
     if (r != VMM_OK)
         return r;
     d->id   = dev->id;
@@ -79,14 +81,15 @@ static void hba_reset(void *dev)
 }
 
 static const char *const hba_pci_props[] = {
-    "driver", "num-queues", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "num-queues", "iothreads", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const hba_mmio_props[] = {
-    "driver", "num-queues", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "num-queues", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
-#define HBA_DESC "SCSI controller for scsi-hd, num-queues=1..30 (default: the vCPU count)"
+#define HBA_DESC "SCSI controller for scsi-hd, num-queues=1..30 (default: the vCPU count), " \
+                 "iothreads=ID executes the commands on an --iothread thread"
 
 const struct vmm_device_type virtio_scsi_pci_device_type = {
     .name   = "virtio-scsi-pci",

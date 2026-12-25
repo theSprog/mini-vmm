@@ -5,7 +5,7 @@
  * fd，后端不认识任何寄存器，两者之间只有三个动作，都带队列号 qi：
  *
  *   TX  前端调用 netdev_send()，一次一整帧，可以是多段 iovec
- *   RX  后端在 I/O 线程上调用前端注册的 receive()，一次一整帧；从同一个
+ *   RX  后端在这个队列的 I/O 线程上调用前端注册的 receive()，一次一整帧；从同一个
  *       队列读完一批之后再调一次 rx_batch_end()，前端可以把这一批的完成
  *       一次发布、一次通知
  *   流控 前端某个队列没有空闲 RX 缓冲时 receive() 返回 NETDEV_RX_FULL；后端
@@ -85,7 +85,8 @@ enum netdev_rx_result {
                                网卡没在工作。不重试 */
 };
 
-/* 前端登记的回调，都在 I/O 线程上调用；qi 是帧从哪个 TAP 队列读出来的 */
+/* 前端登记的回调，在队列 qi 的 I/O 线程上调用，不同的队列可以同时进来；qi 是帧从哪个
+ * TAP 队列读出来的 */
 struct netdev_frontend {
     /* 一帧到达。frame 只在调用期间有效；vnet_hdr 时以网络头开头，len 含网络头 */
     enum netdev_rx_result (*receive)(void *opaque, unsigned qi,
@@ -103,8 +104,8 @@ struct netdev_frontend {
     bool vnet_hdr;      /* 帧前面带 NETDEV_VNET_HDR_LEN 字节的 virtio 网络头 */
 };
 
-/* RX 计数只由 I/O 线程更新；TX 计数在 netdev_send 里更新，前端在 io_lock
- * 下发送，多个线程不会同时写。读者只在 VM 停下后读，所以不需要原子。
+/* 一个队列的计数。RX 只由这个队列的 I/O 线程更新，TX 在 netdev_send 里更新，前端发送时
+ * 持着这个队列的锁，所以每个数同时只有一个线程写。读者只在 VM 停下后读，不需要原子。
  * GSO 计数只在 vnet_hdr 时有意义：网络头里 gso_type 不是 NONE 的帧，也就是
  * 大于 MTU、由 host 内核或 guest 负责分段的帧 */
 struct netdev_stats {
@@ -123,6 +124,7 @@ struct netdev;
 struct netdev_queue {
     struct netdev *nd;
     unsigned    index;
+    struct event_loop *loop;        /* 读这个队列的线程 */
     int         fd;                 /* TAP，O_NONBLOCK；未打开时为 -1 */
     int         wake_fd;            /* eventfd，netdev_rx_resume 用它唤醒 I/O 线程 */
     bool        rx_unflushed;       /* 上次 rx_batch_end 之后交付过帧；只有
@@ -133,15 +135,13 @@ struct netdev_queue {
     size_t      pending_len;        /* >0 表示 rxbuf 里有一帧还没被前端接受；
                                        只有 I/O 线程访问 */
 
-    /* 这个队列上交给前端的帧和发出的帧，多队列时用来看分流结果 */
-    uint64_t    rx_frames, tx_frames;
+    struct netdev_stats stats;
     uint8_t     rxbuf[NETDEV_RX_BUF];
 };
 
 struct netdev {
     BACKEND_HDR;                    /* id、arg、user，见 backend.h */
     char        ifname[IFNAMSIZ];
-    struct event_loop *loop;
 
     struct netdev_frontend fe;
     void       *opaque;
@@ -152,7 +152,6 @@ struct netdev {
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
 
-    struct netdev_stats stats;
     struct netdev_queue q[];        /* nr_queues 个 */
 };
 
@@ -173,7 +172,14 @@ int  netdev_link(struct vmm_device *devs, int nr_devs,
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,
                          void *opaque);
 
-/* 打开 TAP 的每个队列，把它们和各自唤醒用的 eventfd 注册到 loop（vhost=on 时
+/* 队列依次分给 loops 里的 nr 个事件循环，第 i 个归第 i % nr 个。netdev_open 之前调用，没
+ * 调用过或者 nr 为 0 时都用 netdev_open 的 loop */
+void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsigned nr);
+
+/* 各队列的计数之和，VM 停下之后调用 */
+struct netdev_stats netdev_total(const struct netdev *nd);
+
+/* 打开 TAP 的每个队列，把它们和各自唤醒用的 eventfd 注册到事件循环（vhost=on 时
  * 不注册，读 TAP 的只有 vhost-net）。必须在
  * evl_start 之前、前端登记之后调用。打开之后挂着的是 netdev_set_queues 定下的
  * 前几个队列（没调用过就是全部）。失败时已打印原因，包括怎样预先建好 TAP

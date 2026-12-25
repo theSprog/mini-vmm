@@ -61,6 +61,7 @@ int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, uint
     vd->queue_size   = VIRTIO_P9_QUEUE_SIZE;
     vd->config       = &p->cfg;
     vd->config_len   = (uint32_t)(sizeof(p->cfg.tag_len) + len);
+    virtio_group_all(vd);
     vmm_info("%s: sharing %s as \"%s\"", name, path, tag);
     return VMM_OK;
 }

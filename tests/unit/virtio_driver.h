@@ -129,6 +129,24 @@ static void drv_attach(struct virtio_dev *vd)
         exit(2);
 }
 
+/* 队列共用状态的设备：全部队列在一个组里，可以交给一个线程，多给的线程被拒绝。在
+ * drv_attach 之前或之后都可以调用 */
+static inline void drv_check_one_group(struct virtio_dev *vd)
+{
+    static struct event_loop loop[2];
+    struct event_loop *const loops[2] = { &loop[0], &loop[1] };
+    struct event_loop *const old = vd->groups[0].loop;
+    unsigned i;
+
+    CHECK_U64(vd->nr_groups, 1, "one group");
+    for (i = 0; i < vd->nr_queues; i++)
+        CHECK(vd->queues[i].group == &vd->groups[0], "queue %u is in the group", i);
+    CHECK_U64(virtio_spread_groups(vd, loops, 1), VMM_OK, "one thread");
+    CHECK(vd->groups[0].loop == &loop[0], "the group moves to the thread");
+    CHECK(virtio_spread_groups(vd, loops, 2) != VMM_OK, "a thread without work is accepted");
+    vd->groups[0].loop = old;
+}
+
 /* features 是低 32 位里要接受的，VERSION_1 总是接受。status 是写 DRIVER_OK 之后应该读到
  * 的值 */
 static void drv_start_expect(struct virtio_dev *vd, uint32_t features, uint8_t status)

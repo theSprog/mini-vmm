@@ -50,6 +50,7 @@ int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, uint
     vd->queue_size = VIRTIO_FS_QUEUE_SIZE;
     vd->config     = &f->cfg;
     vd->config_len = sizeof(f->cfg);
+    virtio_group_all(vd);
     vmm_info("%s: sharing %s", name, path);
     virtio_fs_set_queues(&f->cfg, vd->nr_queues, name);
     return VMM_OK;

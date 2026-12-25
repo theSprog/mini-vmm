@@ -175,6 +175,7 @@ static void signal_fd(int fd)
         vmm_err("vhost-user: write(eventfd) failed: %s", strerror(errno));
 }
 
+/* 协议消息会换掉 call_fd，这里不加锁地读它：这个程序的消息和队列都在同一个事件循环上处理 */
 static void vub_notify_queue(struct virtio_dev *vd, unsigned qi)
 {
     signal_fd(to_backend(vd)->ring[qi].call_fd);

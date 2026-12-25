@@ -129,7 +129,7 @@ src/
   scsi/                 SCSI 磁盘和 target：解释 CDB、给出 sense，不认识命令是怎样送来的
   vsock/                guest 与 host 之间的 socket：连接、流控和关闭，以及 host 一侧的 unix socket 后端
   chardev/              字符后端（终端、unix socket）：按 id 引用，前端是串口或 virtio console 端口
-  io/                   事件循环（I/O 线程）
+  io/                   事件循环，用户创建的 I/O 线程（--iothread）
   gdb/                  gdb 远程协议与 guest 调试
 include/                与 src/ 同构的头文件
 tests/                  见 tests/README.md

@@ -8,7 +8,8 @@
  * 的 host 文件。
  *
  * 每个 vCPU 一个请求队列让 guest 各 CPU 不争同一把队列锁、完成中断回到发起的 CPU；请求
- * 本身仍然在 I/O 线程上一个接一个执行。
+ * 本身仍然一个接一个执行，因为它们共用服务端的 inode 表和打开的文件，所以全部队列在一
+ * 个组里。
  */
 #ifndef VMM_VIRTIO_FS_H
 #define VMM_VIRTIO_FS_H
