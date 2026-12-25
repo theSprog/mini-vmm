@@ -37,11 +37,21 @@
 - 多个 I/O 线程：`--iothread id=io0` 多开一个线程，写几次开几个，设备加 `iothreads=io0:io1` 就把队列依次分给它们，不写时留在主线程上。virtio-blk 按队列分、virtio-net 按收发队列对分，不同线程上的队列同时处理；virtio-scsi、virtio-pmem、9P 和内置的 virtio-fs 的队列共用状态，只能写一个线程。几个设备可以共用一个线程。队列由内核或别的进程处理时（`vhost=on`、`vhost-user=`、`vdpa=`）不能写
 - 不经过网络的 socket：`--device virtio-vsock-pci,guest-cid=3,uds-path=/tmp/v.sock`（或 `virtio-vsock-mmio`），guest 的程序用 `AF_VSOCK`。guest 连 CID 2 的端口 P 时，VMM 去连 host 上的 unix socket `/tmp/v.sock_P`；host 的程序连 `/tmp/v.sock`，先发一行 `CONNECT P`，收到 `OK <端口>` 之后就是数据。monitor 的 `info vsock` 列出连接。把 `uds-path=` 换成 `vhost=on` 时收发队列由 host 内核的 vhost-vsock 处理，host 的程序直接用 `AF_VSOCK` 连 (guest CID, 端口)，guest 一侧不变；需要能读写 `/dev/vhost-vsock`，CID 在整台 host 上不能重复，不能和 `packed=on` 一起用
 - vhost-user：`--device virtio-blk-pci,vhost-user=SOCKET[,num-queues=N]`（或 `virtio-blk-mmio`）把磁盘交给另一个进程，它映射同一块 guest 内存并自己处理队列，要求 `--mem-backend memfd`，后端要先启动；`qemu-storage-daemon` 可以直接当后端，本仓库也带一个：`build/vhost-user-blk --socket-path=SOCKET --blk-file=disk.img [--num-queues=N] [--read-only]`，它同样能给 QEMU 的 `vhost-user-blk-pci` 用。后端崩溃时 VMM 报错、设备要求复位，VM 继续运行，不自动重连
-- 教学 PCI 设备 edu：`--device edu`，寄存器规范在 `include/devices/edu_regs.h`，带一个异步完成的 DMA 引擎和 INTx/MSI 中断；配套的 guest 驱动和测试工具在 `tools/guest/edu/`，在 guest 里对着发行版的 `linux-headers` 编译加载
+- 教学 PCI 设备 edu：`--device edu`，寄存器规范在 `include/devices/pci/edu_regs.h`，带一个异步完成的 DMA 引擎和 INTx/MSI 中断；配套的 guest 驱动和测试工具在 `tools/guest/edu/`，在 guest 里对着发行版的 `linux-headers` 编译加载
 - MSI-X：PCI 核心提供通用的 MSI-X capability，table 和 PBA 放在设备交出的一个 BAR 里，单项屏蔽、Function Mask、pending 和补发都由核心处理；edu 有 4 个向量，guest 驱动以 `irq_mode=msix` 加载
 - `--gdb PORT`：用 gdb 调试 guest 内核，软件断点、硬件断点、单步、Ctrl-C，每个 vCPU 是 gdb 里的一个线程
 
 限制：MSI 只有单向量，每次都由 VMM 经 `KVM_SIGNAL_MSI` 注入，没有 irqfd；MSI-X 最多 64 项且独占一个 BAR；e1000 只用 INTx；磁盘 I/O 在 vCPU 线程上同步执行，NCQ 命令在设备里实际一次只有一条；PCI 只有总线 0，没有 PCIe 扩展配置空间。
+
+## 加一个自己的设备
+
+```sh
+tools/new_device.sh my-gpu "GPU with one command queue"   # 只新建文件，不改已有的
+make && build/vmm --device help                           # 列表里已经有它
+make build/tests/my_gpu_test && build/tests/my_gpu_test   # 它的单元测试
+```
+
+生成的是一个能工作的最小 PCI 设备：一个寄存器 BAR、一条中断、复位和单元测试，启动时加 `--device my-gpu` 就挂到总线上，guest 里 `lspci` 能看到。之后在它上面长出自己的功能，DMA、MSI、MSI-X、在 I/O 线程上异步工作都有现成的接口，生成的代码在挂载的地方写着怎么打开它们。
 
 ## 构建与运行
 

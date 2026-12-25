@@ -120,7 +120,7 @@ src/
   exit_stats.c  kvm_stats.c   exit 统计与 KVM 二进制统计
   arch/                 vendor 相关（amd/ 同时服务 AMD 和海光）
   boot/                 payload 与 Linux 装载器、boot_params/E820、MP table、ACPI 表、页表
-  devices/              平台设备、全模拟 PCI 设备、中断控制器与 GSI 路由、--device 设备类型表
+  devices/              设备：platform/ 是主板上的（中断控制器、定时器、串口、ACPI 电源），pci/ 是全模拟的 PCI 设备；device.c 从 --device 找到设备类型，hotplug.c 在运行中增删
   pci/                  PCI 总线、配置空间、BAR、MSI/MSI-X
   virtio/               virtqueue（split、packed）、transport、设备语义
   vhost/                把 virtqueue 交给进程外的处理方：内核（vhost ioctl，vhost-vdpa、vhost-net、vhost-vsock）或另一个进程（vhost-user 协议的两端，以及独立的磁盘后端程序 build/vhost-user-blk）
@@ -137,6 +137,8 @@ tools/                  guest 内核、initramfs、rootfs 构建脚本，trace �
 workloads/              在 guest 里运行的项目，VMM 不依赖它们，见 workloads/README.md
 ref/                    入库的硬件手册，来源和校验和见 ref/README.md
 ```
+
+加一个 PCI 设备从 `tools/new_device.sh NAME` 开始，它生成寄存器头文件、设备和单元测试各一个文件，能编译、能在 guest 里枚举到。设备类型用 `VMM_DEVICE_TYPE` 在自己的文件里登记，源文件和测试由 Makefile 自动收集，所以不需要改任何已有的文件；一个设备如果非改公共代码不可，说明那一层缺了通用的能力，把能力加在那一层，不要让它认识这个设备。
 
 新子系统可以新建目录，但上面的分层边界不要打乱：总线和 transport 不认识具体设备语义，设备语义不直接操作后端 fd。
 
