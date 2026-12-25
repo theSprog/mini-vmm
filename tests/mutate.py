@@ -259,8 +259,10 @@ def check_anchor(m: Mutant, tree: Path) -> Result | None:
     count = text.count(m.old)
     if count != 1:
         return Result("STALE", f"old text found {count} times in {m.file}")
+    mode = path.stat().st_mode
     path.unlink()       # 可能是硬链接
     path.write_text(text.replace(m.old, m.new))
+    path.chmod(mode)    # 脚本没有执行权限时每个用例都会红，看不出是哪一处改动造成的
     return None
 
 

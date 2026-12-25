@@ -125,6 +125,23 @@ expect_has "AFTER-0x00000000-00"
 expect_has "reset: guest reset #1 done"
 end_case
 
+# 中断控制器同样会被 Linux 重新初始化，只有 8259 的 ELCR（端口 0x4D0，决定 IRQ 0-7 是边沿还是电平触发）例外：
+# Linux 只改 ACPI 用的那一根线所在的 0x4D1。上电值是 0，写入的 0x20 是 IRQ 5
+ELCR="\$(dd if=/dev/port bs=1 skip=1232 count=1 2>/dev/null | od -An -tx1 | tr -d ' ')"
+run_case "中断控制器回到上电值" \
+    python3 "$GUEST_SHELL" --timeout 120 \
+        --cmd "echo FIRST-$ELCR; printf '\\x20' | dd of=/dev/port bs=1 seek=1232 conv=notrunc 2>/dev/null" \
+        --cmd "echo BEFORE-$ELCR" \
+        --cmd 'reboot -f' \
+        --cmd "echo AFTER-$ELCR" \
+        --stop 'poweroff -f' \
+    -- "$VMM" --mode linux --mem 512M --initrd "$INITRD" "$VMLINUX"
+expect_rc 0
+expect_line "FIRST-00"
+expect_line "BEFORE-20"
+expect_line "AFTER-00"
+end_case
+
 if [ -n "${BZIMAGE:-}" ] && [ -f "$BZIMAGE" ]; then
     # bzImage 的内核由 guest 里的解压器写到内存里，复位后重新装载的是压缩
     # 镜像，解压器在上一次启动留下的内存上再解压一次
