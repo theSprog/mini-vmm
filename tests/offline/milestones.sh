@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tests/offline/milestones.sh — MILESTONES.md 依赖关系与层级表的一致性
 #
-# 第一条检查仓库里真正的 MILESTONES.md。后面几条是 negative control：
+# 先检查仓库里真正的路线图和 workloads/ 下各项目自己的清单。后面几条是 negative control：
 # 把它复制一份、各注入一种错误，要求 tools/check_milestones.py 必须报错。
 # 只有这些对照都红了，第一条的“全绿”才说明检查真的在起作用。
 #
@@ -16,11 +16,11 @@ SRC="$ROOT/MILESTONES.md"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# mutate <名字> <python 表达式>：对 MILESTONES.md 的副本做一次替换，输出副本路径。
+# mutate <名字> <python 表达式> [清单]：对清单（默认是根目录的路线图）的副本做一次替换，输出副本路径。
 # 表达式里 s 是全文，要求替换确实发生，免得原文改动后对照用例悄悄失效。
 mutate() {
     local out="$WORK/$1.md"
-    python3 -I - "$SRC" "$out" "$2" <<'EOF' || return 1
+    python3 -I - "${3:-$SRC}" "$out" "$2" <<'EOF' || return 1
 import sys
 src, out, expr = sys.argv[1:4]
 s = open(src, encoding="utf-8").read()
@@ -41,7 +41,29 @@ expect_rc 0
 expect_has "layer table is up to date"
 end_case
 
+local list
+for list in "$ROOT"/workloads/*/MILESTONES.md; do
+    run_case "${list#"$ROOT"/}: dependencies are valid" python3 "$TOOL" --deps-only "$list"
+    expect_rc 0
+    expect_has "dependencies are valid"
+    end_case
+done
+
 head1 "对照：注入错误必须被发现"
+
+f="$(mutate project 's.replace("依赖: fuse-mount · ", "依赖: fuse-mnt · ", 1)' \
+    "$ROOT/workloads/mini-fuse/MILESTONES.md")" || exit 1
+run_case "misspelled dependency in a project list" python3 "$TOOL" --deps-only "$f"
+expect_rc 1
+expect_has "unknown dependency 'fuse-mnt'"
+end_case
+
+f="$WORK/notable.md"
+sed '/^| /d' "$SRC" >"$f"
+run_case "a roadmap without its layer table is an error" python3 "$TOOL" "$f"
+expect_rc 1
+expect_has "layer table not found"
+end_case
 
 f="$(mutate unknown 's.replace("依赖: emu-blk · 参考", "依赖: emu-blkk · 参考", 1)')" || exit 1
 run_case "misspelled dependency" python3 "$TOOL" "$f"

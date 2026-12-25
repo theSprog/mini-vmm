@@ -1,0 +1,57 @@
+# mini-storage 里程碑
+
+容器的卷：一个用户态实现的块设备，先是一块普通的盘，然后有快照，然后有多个副本。块设备的承诺很少，但必须严格：写完成之后读到新数据，flush 完成之后断电也不丢。其余功能都不能破坏这两条。
+
+贯穿全部里程碑的保证用一个检查器来判断：它记录每个写和 flush 的开始与完成，断电恢复之后逐块检查内容，凡是 flush 之前完成的写必须在，其余的块只能是某一个曾经写过的版本，不能是混在一起的内容。
+
+### ublk-disk — 用户态的块设备
+
+依赖: 无 · 参考: Linux `Documentation/block/ublk.rst`、`linux/ublk_cmd.h`、`io_uring(7)`
+
+- [ ] 用 ublk 驱动提供一个 `/dev/ublkbN`，数据放在一个普通文件里，读、写、flush、FUA、discard、write zeroes 语义正确
+- [ ] 每个队列一个线程和一个 io_uring，多队列并发；上面建 ext4 和 xfs，解压内核源码并校验
+- [ ] 服务进程被杀之后请求不会永远挂起；开启恢复功能时重新启动服务，上面的文件系统继续工作
+- [ ] 与直接访问底层文件的 loop 设备比较吞吐、时延和 CPU 时间
+
+### volume-crash — 断电之后的数据
+
+依赖: ublk-disk · 参考: Linux `Documentation/admin-guide/device-mapper/log-writes.rst`、`Documentation/block/writeback_cache_control.rst`
+
+- [ ] 检查器能记录一段工作负载的全部写和 flush，并在任意位置“断电”；故意去掉一次 flush 时它必须报错
+- [ ] 在随机位置杀掉整台虚拟机，恢复之后检查器通过，文件系统检查干净，`fsync` 过的文件都在
+- [ ] 底层返回写错误时，错误到达应用的 `fsync`，不会只丢一次就当作成功
+
+### volume-snapshot — 快照与克隆
+
+依赖: volume-crash · 参考: Linux `Documentation/admin-guide/device-mapper/snapshot.rst`、`Documentation/admin-guide/device-mapper/thin-provisioning.rst`
+
+- [ ] 自己的盘格式按需分配空间，映射表的更新在断电时要么全有要么全无
+- [ ] 不停机做快照，快照之后的写不影响它；从快照克隆出可写的卷，链条长度不影响读的正确性
+- [ ] 快照对应的是一个时刻：检查器证明它包含此前 flush 过的所有写，配合 `fsfreeze` 时文件系统不需要恢复日志
+- [ ] 删除快照后空间能收回，断电后重新统计引用不多也不少；空间耗尽时报错而不损坏已有数据
+
+### volume-replica — 多个副本
+
+依赖: volume-snapshot · 参考: Raft 论文（Ongaro、Ousterhout，*In Search of an Understandable Consensus Algorithm*）
+
+- [ ] 卷的内容写到三台虚拟机，多数确认之后才向上层报告完成；任意一台断电，读写继续，数据不丢
+- [ ] 断开的副本回来之后只补缺少的部分，补的过程中写入不停
+- [ ] 网络分区时最多只有一侧能写；旧的主节点恢复之后不能再提交任何写
+- [ ] 随机地断电、分区、延迟、丢包，检查器始终通过；结束后各副本逐块相同
+
+### volume-zerocopy — 不搬数据的路径
+
+依赖: ublk-disk · 参考: Linux `Documentation/block/ublk.rst`（zero copy）、`io_uring_register(2)`
+
+- [ ] 请求的页直接用于底层文件和网络的 I/O，服务进程不接触数据；用 perf 证明复制消失
+- [ ] 请求完成与页的归还顺序正确，服务进程中途死掉时没有页被写入别人的数据
+
+### volume-torture — 存储栈的长时间压力
+
+依赖: volume-replica, volume-zerocopy · 参考: xfstests、blktests、Linux `Documentation/admin-guide/device-mapper/dm-flakey.rst`
+
+前提: mini-vmm 的 guest-runner
+
+- [ ] xfstests 和 blktests 里适用的部分在这个卷上通过，跳过和失败的条目逐条有原因
+- [ ] 内存紧张时没有回写死锁：服务进程要内存才能完成写，而内存要写完才能释放
+- [ ] 底层磁盘随机报错、变慢、拔掉，结果只有正确的数据或明确的错误

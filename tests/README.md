@@ -46,7 +46,7 @@ tests/
 │   ├── boot_tables.sh  把 ACPI 表交给 iasl 反汇编，DSDT 再编译回 AML 逐字节比对
 │   ├── guest_shell.sh  guest_shell.py 的自测
 │   ├── fake_guest.py   冒充 VMM+guest：启动期间丢弃输入，给上面那条用
-│   ├── milestones.sh   MILESTONES.md 依赖与层级表检查，外加注入错误的对照
+│   ├── milestones.sh   MILESTONES.md 依赖与层级表检查（含 workloads 各项目的清单），外加注入错误的对照
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
 ├── e2e/            需要 /dev/kvm，多数还需要 guest 内核；一个里程碑一个 suite，以里程碑 ID 命名

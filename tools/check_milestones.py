@@ -18,6 +18,9 @@ MILESTONES.md 里每个里程碑写成：
 
 层级表是派生数据：增删依赖会连带改变下游一串里程碑的层级，手工维护容易
 漏改，所以由 --write 重新生成，--check 挂在 make test 里防止它和依赖脱节。
+
+规模小、没有闸门和层级表的清单用 --deps-only，只检查第 1 条。它是显式的选项
+而不是“没有表就跳过”，否则路线图里的表被误删时检查仍然是绿的。
 """
 
 from __future__ import annotations
@@ -101,12 +104,12 @@ def parse(text: str) -> tuple[list[Milestone], list[str]]:
     return milestones, problems
 
 
-def validate(milestones: list[Milestone]) -> list[str]:
+def validate(milestones: list[Milestone], gate: str | None) -> list[str]:
     problems: list[str] = []
     seen: dict[str, Milestone] = {}
     known = {m.ident for m in milestones}
-    if GATE_ID not in known:
-        problems.append(f"gate milestone '{GATE_ID}' is not defined")
+    if gate is not None and gate not in known:
+        problems.append(f"gate milestone '{gate}' is not defined")
     past_gate = False
     for m in milestones:
         if m.ident in seen:
@@ -123,9 +126,9 @@ def validate(milestones: list[Milestone]) -> list[str]:
                 problems.append(f"{m.ident} (line {m.line}): dependency '{d}' is defined later; move it above or fix the dependency")
         if m.checked + m.unchecked == 0:
             problems.append(f"{m.ident} (line {m.line}): no acceptance checkbox")
-        if past_gate and GATE_ID not in m.deps:
-            m.implicit.append(GATE_ID)
-        if m.ident == GATE_ID:
+        if past_gate and gate not in m.deps:
+            m.implicit.append(gate)
+        if m.ident == gate:
             past_gate = True
         seen.setdefault(m.ident, m)
     return problems
@@ -168,6 +171,8 @@ EXAMPLE:
   tools/check_milestones.py              check dependencies and the layer table
   tools/check_milestones.py --write      regenerate the layer table in place
   tools/check_milestones.py --print      print the computed layer table to stdout
+  tools/check_milestones.py --deps-only workloads/mini-fuse/MILESTONES.md
+                                         check a list that has no layer table
 
 NOTE:
   Default file: MILESTONES.md at the repository root; pass a path to check another copy.
@@ -181,6 +186,8 @@ NOTE:
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--write", action="store_true", help="rewrite the layer table in place")
     mode.add_argument("--print", action="store_true", help="print the computed layer table and exit")
+    mode.add_argument("--deps-only", action="store_true",
+                      help=f"check dependencies only: the file has neither a layer table nor '{GATE_ID}'")
     ap.add_argument("path", nargs="?", type=Path, default=DEFAULT_PATH, help="milestone file (default: %(default)s)")
     args = ap.parse_args()
 
@@ -191,12 +198,16 @@ NOTE:
     milestones, problems = parse(text)
     if not milestones:
         die(f"no milestones found in {args.path}", Exit.INCONSISTENT)
-    problems += validate(milestones)
+    problems += validate(milestones, None if args.deps_only else GATE_ID)
     if problems:
         print(f"{len(problems)} dependency problem(s) in {args.path}:", file=sys.stderr)
         for p in problems:
             print(f"  {p}", file=sys.stderr)
         return Exit.INCONSISTENT
+
+    if args.deps_only:
+        print(f"OK: {len(milestones)} milestones, dependencies are valid")
+        return Exit.OK
 
     table = render_table(milestones, layers(milestones))
     if args.print:
