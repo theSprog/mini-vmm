@@ -32,13 +32,27 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-fault-inject · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
-| 16 | vf-migration |
+| 16 | vf-migration · guest-runner |
+| 17 | virtio-fault-inject |
 
-层级表由 `tools/check_milestones.py --write` 生成，增删里程碑或改依赖后重新生成；`make test milestones` 会检查依赖有没有写错、表有没有过时。层级只说明“能不能开始”，不是推荐顺序。推荐顺序是文档顺序：先打通到 arch-distro，然后按章节往下走。
+层级表由 `tools/check_milestones.py --write` 生成，增删里程碑或改依赖后重新生成；`make test milestones` 会检查依赖有没有写错、表有没有过时。层级只说明“能不能开始”，不是推荐顺序。
+
+## 接下来的顺序
+
+做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
+
+1. iothread-mq：先拆开大锁，后面的设备直接按新的规则写
+2. guest-runner → virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
+3. custom-virtio → viommu → virtio-net-rss → vduse
+4. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+5. pcie-ecam → sriov-emu → virtio-admin-vq
+6. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+
+guest-runner 完成之后，`workloads/` 里的项目就可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
 ---
 
@@ -562,14 +576,6 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 - [x] `--netdev tap,queues=N` 以多队列模式打开 TAP，virtio-net 提供 `VIRTIO_NET_F_MQ`，`max_virtqueue_pairs` 为 N；N=1 时 guest 看到的设备不变
 - [x] 控制队列的位置跟随协商结果（协商了 MQ 在 2N，没协商在 2）；复位后只用第一对队列，`VQ_PAIRS_SET` 改变对数时 TAP 队列跟着挂上或摘下
 - [x] guest 在某个发送队列上发出一条流之后，这条流的回包进入同号的接收队列；多条流同时传输时各队列都有中断
-
-### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
-
-依赖: virtio-blk, virtio-net · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`
-
-- [ ] `tools/build_guest_kernel.sh` 能用钉住 commit 以外的树（主线最新、mst/vhost.git）构建，并能叠加调试配置片段（KASAN、`DMA_API_DEBUG`、`DEBUG_SG`、lockdep）
-- [ ] virtio 设备有故障注入选项，可单独开关每一种违规：used 环的 `len` 超过 buffer、`id` 越界或重复、used idx 跳跃、配置变更中断风暴、`FEATURES_OK` 之后改变 feature；每次注入的位置和次数有日志
-- [ ] 每种注入下 guest 的结果分成三类记录：报错并停用设备、静默容忍、崩溃或调试选项报告；后两类整理成可复现用例，按上游流程报告或修复
 
 ### virtio-mmio — 第二种 transport
 
@@ -1192,6 +1198,31 @@ TDX 用一个 CPU 里的受保护模块（TDX module）管理 guest 的状态和
 - [ ] 设备带 DOE extended capability，SPDM responder 经 DOE 响应 GET_VERSION、GET_CAPABILITIES、NEGOTIATE_ALGORITHMS、GET_CERTIFICATE、CHALLENGE，guest 里的 SPDM requester 用测试证书链验证通过
 - [ ] 设备和 root port 带 IDE extended capability，guest 的 PCI IDE 代码枚举出 stream 和 key 资源
 - [ ] （前提: 有 SEV-TIO 或 TDX Connect 的 host）设备经 PCI TSM 完成 TDISP 的 LOCK 和 RUN，被分配给机密 guest，guest 验证设备报告后接受它
+
+---
+
+## 内核实验平台
+
+有了能承载发行版的 VMM，就可以把 guest 内核当作实验对象，从两边同时施压：guest 里的程序从系统调用这一边，VMM 从硬件这一边。这一章做的是让两边配合起来的工具。
+
+### guest-runner — 一条命令在指定内核上跑一个测试
+
+依赖: monitor, virtio-9p, virtio-vsock, virtio-balloon, virtio-mem · 参考: virtme-ng（只作实现参考）、Linux `Documentation/dev-tools/testing-overview.rst`、`tools/testing/selftests/`
+
+只是换一个内核跑一条命令，virtme-ng 已经做得很好。这里多出来的是同步点：测试进行到指定的一步时停下来，由 VMM 改变硬件环境，再让它继续。现成的测试集大多在安静的机器上跑，内存热插拔、设备复位这类事件发生在它们中间的情形很少被测到。
+
+- [ ] 一条命令完成：启动干净的 guest（对磁盘的改动用完即弃），只读共享程序目录、可写共享结果目录，运行命令，以它的退出码退出
+- [ ] guest 内核的报告（Oops、KASAN、lockdep、hung task 等）即使在命令成功时也算失败；guest 崩溃、卡死、测试失败三者有不同的结果；保存内核日志和重现用的命令
+- [ ] 被测内核可以是钉住 commit 以外的树（主线最新、子系统维护者的树），并能叠加调试配置片段（KASAN、`DMA_API_DEBUG`、`DEBUG_SG`、lockdep）
+- [ ] guest 里的测试经 vsock 报告到达同步点并等待，host 执行指定的 monitor 命令之后放行；同一组步骤重跑时，事件落在同一个位置
+- [ ] 同一个测试先不加事件跑出基线，再加上内存热插拔、气球等事件，只报告多出来的失败；用 kselftest 的一个子集演示
+
+### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
+
+依赖: virtio-blk, virtio-net, guest-runner · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`
+
+- [ ] virtio 设备有故障注入选项，可单独开关每一种违规：used 环的 `len` 超过 buffer、`id` 越界或重复、used idx 跳跃、配置变更中断风暴、`FEATURES_OK` 之后改变 feature；每次注入的位置和次数有日志
+- [ ] 每种注入下 guest 的结果分成三类记录：报错并停用设备、静默容忍、崩溃或调试选项报告；后两类整理成可复现用例，按上游流程报告或修复
 
 ---
 
