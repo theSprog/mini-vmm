@@ -837,6 +837,30 @@ static void case_reset(void)
     free_three();
 }
 
+/* Linux 从挂起恢复时复位设备，之后只对它还留着的端口发 PORT_READY，不再发 DEVICE_READY */
+static void case_ports_kept_over_reset(void)
+{
+    struct msg m[16];
+    unsigned n;
+
+    T_CASE("a driver that keeps its ports over a reset hears of changes to them");
+    three_ports();
+    start(F_SIZE | F_MULTI);
+    ctrl_buffers(16, 64);
+    ctrl_send(0, VIRTIO_CONSOLE_PORT_READY, 1);
+    ctrl_send(1, VIRTIO_CONSOLE_PORT_READY, 1);
+    n = ctrl_recv(m, 16);
+    CHECK(n && m[0].event != VIRTIO_CONSOLE_PORT_ADD, "the driver knows these ports");
+    unplug(g_p1);
+    n = ctrl_recv(m, 16);
+    CHECK(n == 1 && m[0].id == 1 && m[0].event == VIRTIO_CONSOLE_PORT_REMOVE, "REMOVE 1");
+    g_p1 = port(false, 1, "hot", NULL);
+    vser_port_plug(&g_s, g_p1);
+    n = ctrl_recv(m, 16);
+    CHECK(n == 1 && m[0].id == 1 && m[0].event == VIRTIO_CONSOLE_PORT_ADD, "ADD 1");
+    free_three();
+}
+
 static void case_bad_ctrl(void)
 {
     struct msg m[16];
@@ -968,6 +992,7 @@ int main(int argc, char **argv)
     case_non_multiport();
     case_hotplug();
     case_reset();
+    case_ports_kept_over_reset();
     case_bad_ctrl();
     case_fifo_bound();
     case_device_opts();

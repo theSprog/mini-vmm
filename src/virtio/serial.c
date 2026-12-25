@@ -237,6 +237,8 @@ static void ctrl_handle(struct virtio_serial *s, uint32_t id, uint16_t event, ui
             return;
         }
         p->ready = true;
+        /* 从挂起恢复的 Linux 直接以此开头：它还留着以前的端口，不再发 DEVICE_READY */
+        s->driver_ready = p->add_sent = true;
         announce_port(s, p);
         return;
     case VIRTIO_CONSOLE_PORT_OPEN:

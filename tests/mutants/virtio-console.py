@@ -103,6 +103,14 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="kept-port-forgotten",
+        breaks="PORT_READY without DEVICE_READY means the driver knows the port",
+        file=SER,
+        old="        s->driver_ready = p->add_sent = true;\n",
+        new="",
+        tests=T,
+    ),
+    dict(
         name="device-ready-adds-nothing",
         breaks="VirtIO 5.3.6.2: after DEVICE_READY the device sends PORT_ADD for every port",
         file=SER,

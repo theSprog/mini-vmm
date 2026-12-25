@@ -62,7 +62,7 @@ struct vser_port {
     int         want_nr;            /* nr=，没写时为 -1 */
 
     /* guest 一侧，设备复位时清掉 */
-    bool        add_sent;           /* PORT_ADD 已经交给驱动 */
+    bool        add_sent;           /* 驱动知道这个端口：PORT_ADD 已经交给它，或者它说过 READY */
     bool        ready;              /* 驱动发了 PORT_READY 1 */
     bool        guest_open;         /* 驱动发了 PORT_OPEN 1 */
     uint32_t    tx_off;             /* 发送队列头一个 chain 已经写出的字节 */
@@ -91,7 +91,7 @@ struct virtio_serial {
     /* 协商结果和驱动状态，设备复位时清掉 */
     bool        multiport;
     bool        f_size;
-    bool        driver_ready;               /* 驱动发了 DEVICE_READY 1 */
+    bool        driver_ready;               /* 驱动可以收控制消息了 */
     struct vser_msg fifo[VSER_FIFO];
     unsigned    fifo_head, fifo_len;
 
