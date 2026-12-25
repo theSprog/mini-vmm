@@ -120,10 +120,9 @@ boot_compare() {
         --cmd "$GUEST_FEAT" \
         --cmd 'ethchan eth0' \
         --cmd "$GUEST_UP" \
-        --host "T=before; $HOST_WORK" \
+        --host "T=before; $HOST_WORK; $CLIENT $SOCK 'info pci'" \
         --cmd "$(download plain)" \
-        --host "T=after; $HOST_WORK" \
-        --host "$CLIENT $SOCK 'info pci'" \
+        --host "T=after; $HOST_WORK; $CLIENT $SOCK 'info pci'" \
         --cmd "$UPLOAD"
 }
 
@@ -221,11 +220,13 @@ wakeups() {
 
 wakeup_delta() { echo $(($(wakeups after "$1") - $(wakeups before "$1"))); }
 
-# info pci 里网卡最后一次报出的 MSI-X 消息数（VMM 自己发出的）
-msix_sent() {
+# 每次 info pci 里网卡报出的 MSI-X 消息数（VMM 自己发出的），一行一个
+msix_samples() {
     printf '%s\n' "$BOOT_OUT" | tr -d '\r' |
-        sed -n 's/^  [0-9a-f:.]* virtio-net-pci: MSI-X .*messages sent \([0-9]*\).*/\1/p' | tail -n1
+        sed -n 's/^  [0-9a-f:.]* virtio-net-pci: MSI-X .*messages sent \([0-9]*\).*/\1/p'
 }
+
+msix_sent() { msix_samples | tail -n1; }
 
 expect_download() { expect_same "sha256 of download '$1'" "$(field "DOWN-$1-")" "$(field blob_sha256=)"; }
 
@@ -304,8 +305,11 @@ expect_test "want I/O thread wakeups $on_io * 10 < $off_io" $((${on_io:-0} * 10)
 expect_test "want vhost wakeups > 0" "$(wakeup_delta vhost)" -gt 0
 end_case
 
-check_case "中断由 vhost 经 irqfd 直接进 KVM：VMM 自己发出的 MSI-X 消息数是 0"
-expect_same "MSI-X messages sent by the VMM" "$(msix_sent)" 0
+# 只看下载期间：网卡刚启动、向量还没有路由时，vhost 的中断要由 I/O 线程中转，这时恰好有帧到达
+# （例如 host 自己发的 IPv6 组播）就会先留下一两个消息
+check_case "中断由 vhost 经 irqfd 直接进 KVM：下载期间 VMM 自己没有发出 MSI-X 消息"
+expect_same "samples of the message count" "$(msix_samples | wc -l)" 2
+expect_same "MSI-X messages sent during the download" "$(msix_samples | uniq | wc -l)" 1
 end_case
 
 head1 "控制命令（控制队列仍在 VMM 里处理）"
