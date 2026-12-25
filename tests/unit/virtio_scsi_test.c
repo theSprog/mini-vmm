@@ -142,7 +142,7 @@ static void setup(void)
     int i;
     size_t k;
 
-    virtio_scsi_init(&g_s, "scsi", NR_REQQ);
+    virtio_scsi_init(&g_s, "scsi", NR_REQQ, 255);
     for (i = 0; i < NR_DISKS; i++) {
         strcpy(g_bd[i].id, "d");
         g_bd[i].size = DISK_BYTES;
@@ -193,6 +193,7 @@ static void case_config_waits(void)
 
 static void case_config(void)
 {
+    static struct virtio_scsi few;
     uint32_t v = 64;
 
     T_CASE("configuration space");
@@ -208,6 +209,11 @@ static void case_config(void)
     CHECK_U64(cfg32(28), 255u << 16, "max_channel 0, max_target 255");
     CHECK_U64(cfg32(32), 16383, "max_lun");
     drv_check_one_group(&g_s.vd);
+
+    T_CASE("a controller with fewer targets");
+    virtio_scsi_init(&few, "few", 1, 3);
+    CHECK_U64(le16toh(few.cfg.max_target), 3, "the guest scans targets 0..3");
+    CHECK_U64(virtio_scsi_max_target(&few), 3, "and disks beyond can be refused");
 
     T_CASE("writable fields");
     virtio_config_write(&g_s.vd, 20, 4, &v);

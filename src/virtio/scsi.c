@@ -258,7 +258,8 @@ static const struct virtio_dev_ops scsi_ops = {
     .config_write = scsi_config_write,
 };
 
-void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queues)
+void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queues,
+                      unsigned max_target)
 {
     struct virtio_dev *vd = &s->vd;
     struct virtio_scsi_config *c = &s->cfg;
@@ -284,9 +285,14 @@ void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queue
     c->max_sectors     = htole32(0xffff);
     c->cmd_per_lun     = htole32(128);
     c->event_info_size = htole32(sizeof(struct virtio_scsi_event));
-    c->max_target      = htole16(VIRTIO_SCSI_TARGETS - 1);
+    c->max_target      = htole16(max_target);
     c->max_lun         = htole32(SCSI_MAX_LUN);
     scsi_reset(vd);
+}
+
+unsigned virtio_scsi_max_target(const struct virtio_scsi *s)
+{
+    return le16toh(s->cfg.max_target);
 }
 
 int virtio_scsi_plug(struct virtio_scsi *s, unsigned target, unsigned lun,

@@ -18,6 +18,7 @@
 struct scsi_glue {
     struct virtio_bind bind;
     unsigned           nr_queues;       /* 0 表示没写 */
+    unsigned           max_target;
     const char        *id;
     struct scsi_glue  *next;
     struct virtio_scsi scsi;
@@ -35,6 +36,9 @@ static int hba_create(const struct opts *o, void **dev, enum virtio_bind_kind ki
     if (!d)
         return VMM_ERR_NOMEM;
     r = opts_get_uint(o, "num-queues", 1, VIRTIO_SCSI_MAX_REQQ, 0, &d->nr_queues);
+    if (r == VMM_OK)
+        r = opts_get_uint(o, "max-target", 0, VIRTIO_SCSI_TARGETS - 1, VIRTIO_SCSI_TARGETS - 1,
+                          &d->max_target);
     if (r == VMM_OK)
         r = virtio_bind_get_opts(&d->bind, kind, name, o);
     if (r != VMM_OK) {
@@ -61,7 +65,8 @@ static int hba_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
     unsigned n = d->nr_queues ? d->nr_queues : (unsigned)ctx->vm->nr_vcpus;
     int r;
 
-    virtio_scsi_init(&d->scsi, d->bind.name, n < VIRTIO_SCSI_MAX_REQQ ? n : VIRTIO_SCSI_MAX_REQQ);
+    virtio_scsi_init(&d->scsi, d->bind.name, n < VIRTIO_SCSI_MAX_REQQ ? n : VIRTIO_SCSI_MAX_REQQ,
+                     d->max_target);
     r = virtio_spread_groups(&d->scsi.vd, dev->iothreads, dev->nr_iothreads);
     if (r == VMM_OK)
         r = virtio_bind_attach(&d->bind, &d->scsi.vd, ctx);
@@ -81,14 +86,15 @@ static void hba_reset(void *dev)
 }
 
 static const char *const hba_pci_props[] = {
-    "driver", "num-queues", "iothreads", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "num-queues", "max-target", "iothreads", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const hba_mmio_props[] = {
-    "driver", "num-queues", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", "num-queues", "max-target", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 #define HBA_DESC "SCSI controller for scsi-hd, num-queues=1..30 (default: the vCPU count), " \
+                 "max-target=0..255 is the last SCSI id the guest scans (default: 255), " \
                  "iothreads=ID executes the commands on an --iothread thread"
 
 VMM_DEVICE_TYPE(virtio_scsi_pci_device_type) = {
@@ -182,6 +188,11 @@ static int hd_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *
     (void)ctx;
     if (!s)
         return VMM_ERR_INVAL;
+    if (d->target > virtio_scsi_max_target(s)) {
+        vmm_err("--device %s: the guest scans the controller only up to target %u", dev->arg,
+                virtio_scsi_max_target(s));
+        return VMM_ERR_INVAL;
+    }
     r = scsi_disk_init(&d->disk, dev->blk);
     if (r != VMM_OK)
         return r;

@@ -56,8 +56,10 @@ struct virtio_scsi {
 };
 
 /* 填好 s->vd，之后交给某个 transport 挂载。s 已清零，nr_queues 是请求队列数，在
- * 1..VIRTIO_SCSI_MAX_REQQ */
-void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queues);
+ * 1..VIRTIO_SCSI_MAX_REQQ。guest 逐个扫描 0..max_target，数字小，设备就出现得快 */
+void virtio_scsi_init(struct virtio_scsi *s, const char *name, unsigned nr_queues,
+                      unsigned max_target);
+unsigned virtio_scsi_max_target(const struct virtio_scsi *s);
 
 /* 把磁盘接到 target 的 lun 上，在 guest 运行之前调用。编号被占用时返回 VMM_ERR_INVAL */
 int  virtio_scsi_plug(struct virtio_scsi *s, unsigned target, unsigned lun,

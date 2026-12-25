@@ -34,13 +34,15 @@ head1 "命令行约束"
 local CASE_TIMEOUT=30 spec
 # 拿任意可读文件顶替内核：属性的检查发生在读内核之前
 for spec in "scsi-hd" "virtio-scsi-pci,num-queues=0" "virtio-scsi-pci,num-queues=31" \
-            "scsi-hd,drive=d0,lun=16384" "scsi-hd,drive=d0,scsi-id=256" "scsi-hd,drive=d0,bus=s0"; do
+            "scsi-hd,drive=d0,lun=16384" "scsi-hd,drive=d0,scsi-id=256" \
+            "virtio-scsi-pci,max-target=256" "scsi-hd,drive=d0,bus=s0"; do
     run_case "--device $spec 在创建 VM 之前报错" \
         "$VMM" --mode linux --drive id=d0,file=x.img --device "$spec" \
         --initrd "$ROOT/Makefile" "$ROOT/Makefile"
     expect_rc 1
     case "$spec" in
     *num-queues*) expect_has "property 'num-queues' must be an integer in 1..30" ;;
+    *max-target*) expect_has "property 'max-target' must be an integer in 0..255" ;;
     *lun=*)       expect_has "property 'lun' must be an integer in 0..16383" ;;
     *scsi-id=*)   expect_has "property 'scsi-id' must be an integer in 0..255" ;;
     *bus=*)       expect_has "bus=s0 must be the id of a controller followed by .0" ;;
