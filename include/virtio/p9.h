@@ -38,6 +38,7 @@ struct virtio_p9 {
 
 /* 以 tag 为名共享 host 目录 path，填好 p->vd，之后交给某个 transport 挂载。失败时已记
  * 日志 */
-int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, const char *tag);
+int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, uint32_t owner,
+                   const char *tag);
 
 #endif /* VMM_VIRTIO_P9_H */

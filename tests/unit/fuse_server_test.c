@@ -175,7 +175,7 @@ static void fresh(void)
     if (g_s)
         fuse_server_free(g_s);
     CHECK_U64(hostdir_fds(), 0, "fds after free");
-    g_s = fuse_server_new(g_share, "fs");
+    g_s = fuse_server_new(g_share, 0, "fs");
     if (!g_s)
         exit(2);
     g_base = hostdir_fds();
@@ -612,7 +612,7 @@ static void test_dev(void)
     struct fuse_server *was = g_s;
 
     T_CASE("device nodes are shown, not opened");
-    g_s = fuse_server_new("/dev", "dev");
+    g_s = fuse_server_new("/dev", 0, "dev");
     if (!g_s || init(7, 31, ~0u) != 64)
         exit(2);
     look(ROOT, "null");

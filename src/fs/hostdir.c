@@ -197,7 +197,7 @@ int hostdir_lookup(struct hostdir *d, struct hostnode *dir, const char *name,
     return fd < 0 ? fd : node_from_fd(d, fd, out);
 }
 
-int hostdir_open(struct hostdir *d, const char *path, const char *name)
+int hostdir_open(struct hostdir *d, const char *path, uint32_t owner, const char *name)
 {
     int fd, r;
 
@@ -205,6 +205,7 @@ int hostdir_open(struct hostdir *d, const char *path, const char *name)
     d->name = name;
     d->uid  = geteuid();
     d->gid  = getegid();
+    d->owner = owner;
     r = raise_fd_limit(name);
     if (r != VMM_OK)
         return r;
@@ -264,8 +265,8 @@ int hostdir_stat(struct hostdir *d, struct hostnode *n, struct stat *st)
 
     if (r < 0)
         return r;
-    st->st_uid = st->st_uid == d->uid ? 0 : HOSTDIR_NOBODY;
-    st->st_gid = st->st_gid == d->gid ? 0 : HOSTDIR_NOBODY;
+    st->st_uid = st->st_uid == d->uid ? d->owner : HOSTDIR_NOBODY;
+    st->st_gid = st->st_gid == d->gid ? d->owner : HOSTDIR_NOBODY;
     return 0;
 }
 
@@ -302,7 +303,7 @@ int hostdir_chown(struct hostdir *d, struct hostnode *n, uint32_t uid, uint32_t 
 {
     const uint32_t keep = (uint32_t)-1;
 
-    if ((uid != 0 && uid != keep) || (gid != 0 && gid != keep))
+    if ((uid != d->owner && uid != keep) || (gid != d->owner && gid != keep))
         return -EPERM;
     return result(fchownat(n->fd, "", uid == keep ? keep : d->uid, gid == keep ? keep : d->gid,
                            AT_EMPTY_PATH | AT_SYMLINK_NOFOLLOW));
@@ -347,14 +348,15 @@ int hostdir_truncate(struct hostdir *d, struct hostnode *n, uint64_t size)
 /* 新建一项之前的检查，并让 umask 不起作用：umask 由 guest 自己算过，host 再减一遍
  * 权限就不对了。umask 是整个进程共用的，改它会波及别的线程同时新建的文件，所以调用
  * 线程先脱离共用的 fs 属性（CLONE_FS），之后只影响自己，用完用 end_new 恢复 */
-static int begin_new(const char *name, struct hostcred who, mode_t *saved)
+static int begin_new(const struct hostdir *d, const char *name, struct hostcred who,
+                     mode_t *saved)
 {
     static _Thread_local bool own_umask;
     int r = check_name(name);
 
     if (r < 0)
         return r;
-    if (who.uid != 0 || who.gid != 0)
+    if ((who.uid != 0 && who.uid != d->owner) || (who.gid != 0 && who.gid != d->owner))
         return -EPERM;
     if (!own_umask) {
         r = result(unshare(CLONE_FS));
@@ -401,7 +403,7 @@ int hostdir_create(struct hostdir *d, struct hostnode *dir, const char *name, in
     /* 总是带 O_EXCL：不带的话，这个名字下如果是 FIFO，open 会一直等对端 */
     int how = (flags & (O_ACCMODE | O_SYNC | O_DSYNC)) | O_CREAT | O_EXCL | O_CLOEXEC;
     mode_t saved;
-    int r = begin_new(name, who, &saved), fd;
+    int r = begin_new(d, name, who, &saved), fd;
 
     if (r < 0)
         return r;
@@ -423,7 +425,7 @@ int hostdir_mkdir(struct hostdir *d, struct hostnode *dir, const char *name, mod
                   struct hostcred who, struct hostnode **out)
 {
     mode_t saved;
-    int r = begin_new(name, who, &saved);
+    int r = begin_new(d, name, who, &saved);
 
     if (r == 0)
         r = end_new(mkdirat(dir->fd, name, mode & 07777), saved);
@@ -438,7 +440,7 @@ int hostdir_mknod(struct hostdir *d, struct hostnode *dir, const char *name, mod
 
     if (!S_ISREG(mode) && !S_ISFIFO(mode) && !S_ISSOCK(mode))
         return -EPERM;
-    r = begin_new(name, who, &saved);
+    r = begin_new(d, name, who, &saved);
     if (r == 0)
         r = end_new(mknodat(dir->fd, name, mode & (S_IFMT | 07777), 0), saved);
     return r < 0 ? r : hostdir_lookup(d, dir, name, out);
@@ -448,7 +450,7 @@ int hostdir_symlink(struct hostdir *d, struct hostnode *dir, const char *name,
                     const char *target, struct hostcred who, struct hostnode **out)
 {
     mode_t saved;
-    int r = begin_new(name, who, &saved);
+    int r = begin_new(d, name, who, &saved);
 
     if (r == 0)
         r = end_new(symlinkat(target, dir->fd, name), saved);

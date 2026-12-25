@@ -39,7 +39,7 @@
 struct p9_server;
 
 /* 共享 path，name 用于日志。失败时已记日志，返回 NULL */
-struct p9_server *p9_server_new(const char *path, const char *name);
+struct p9_server *p9_server_new(const char *path, uint32_t owner, const char *name);
 void p9_server_free(struct p9_server *s);
 
 /* 忘掉客户端的一切：收回所有 fid，关闭打开的文件 */

@@ -123,6 +123,7 @@ head1 "并发与资源"
 resource_case virtio-9p-pci "$MOUNT_9P,cache=mmap" 2
 head1 "边界"
 bounds_case virtio-9p "$MOUNT_9P"
+owner_case virtio-9p "$MOUNT_9P,cache=mmap"
 }
 
 manual_guide() {

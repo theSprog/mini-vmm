@@ -225,7 +225,7 @@ static void fresh(void)
     if (g_s)
         p9_server_free(g_s);
     CHECK_U64(hostdir_fds(), 0, "fds after free");
-    g_s = p9_server_new(g_share, "9p");
+    g_s = p9_server_new(g_share, 0, "9p");
     if (!g_s)
         exit(2);
     g_base = hostdir_fds();
@@ -760,7 +760,7 @@ static void test_misc(void)
 
     T_CASE("device nodes are shown, not opened");
     was = g_s;
-    g_s = p9_server_new("/dev", "dev");
+    g_s = p9_server_new("/dev", 0, "dev");
     if (!g_s || version(8192) < 0 || attach(ROOT, 0) < 0)
         exit(2);
     CHECK_U64(walk(ROOT, 2, "null"), 1, "null");

@@ -54,7 +54,7 @@ static void case_config(void)
     const uint8_t *cfg = g_p.vd.config;
 
     T_CASE("configuration space");
-    CHECK_U64(virtio_p9_init(&g_p, "9p", g_share, "share"), VMM_OK, "init");
+    CHECK_U64(virtio_p9_init(&g_p, "9p", g_share, 0, "share"), VMM_OK, "init");
     CHECK_U64(g_p.vd.device_id, 9, "device ID");
     CHECK_U64(g_p.vd.nr_queues, 1, "queues");
     CHECK_U64(g_p.vd.dev_features & 1, 1, "VIRTIO_9P_MOUNT_TAG");
@@ -65,16 +65,16 @@ static void case_config(void)
 
     T_CASE("tag length");
     memset(tag, 'x', 256);
-    CHECK_U64(-virtio_p9_init(&g_p, "9p", g_share, tag), -VMM_ERR_INVAL, "256 bytes");
+    CHECK_U64(-virtio_p9_init(&g_p, "9p", g_share, 0, tag), -VMM_ERR_INVAL, "256 bytes");
     CHECK(strstr(g_last_log, "256"), "log: %s", g_last_log);
-    CHECK_U64(-virtio_p9_init(&g_p, "9p", g_share, ""), -VMM_ERR_INVAL, "empty tag");
+    CHECK_U64(-virtio_p9_init(&g_p, "9p", g_share, 0, ""), -VMM_ERR_INVAL, "empty tag");
     tag[255] = 0;
-    CHECK_U64(virtio_p9_init(&g_p, "9p", g_share, tag), VMM_OK, "255 bytes");
+    CHECK_U64(virtio_p9_init(&g_p, "9p", g_share, 0, tag), VMM_OK, "255 bytes");
     CHECK_U64(g_p.vd.config_len, 257, "config length");
     CHECK(((const uint8_t *)g_p.vd.config)[0] == 255, "tag_len");
     p9_server_free(g_p.server);
     T_CASE("directory that cannot be shared");
-    CHECK(virtio_p9_init(&g_p, "9p", "/nonexistent", "t") != VMM_OK, "missing directory");
+    CHECK(virtio_p9_init(&g_p, "9p", "/nonexistent", 0, "t") != VMM_OK, "missing directory");
     CHECK(strstr(g_last_log, "/nonexistent"), "the message names it: %s", g_last_log);
 }
 
@@ -88,7 +88,7 @@ static void case_chain(void)
     unsigned i;
 
     memset(&g_p, 0, sizeof(g_p));
-    if (virtio_p9_init(&g_p, "9p", g_share, "t") != VMM_OK)
+    if (virtio_p9_init(&g_p, "9p", g_share, 0, "t") != VMM_OK)
         exit(2);
     drv_attach(&g_p.vd);
     for (i = 0; i < 4; i++) {

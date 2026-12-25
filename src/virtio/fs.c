@@ -31,12 +31,13 @@ static const struct virtio_dev_ops fs_ops = {
     .reset        = fs_reset,
 };
 
-int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, unsigned nr_vcpus)
+int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, uint32_t owner,
+                   unsigned nr_vcpus)
 {
     const unsigned max = VIRTIO_MAX_QUEUES - VIRTIO_FS_HIPRIO_QUEUES;
     struct virtio_dev *vd = &f->vd;
 
-    f->server = fuse_server_new(path, name);
+    f->server = fuse_server_new(path, owner, name);
     if (!f->server)
         return VMM_ERR_SYS;
     f->mq.handle    = fs_handle;

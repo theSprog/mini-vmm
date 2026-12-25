@@ -871,7 +871,7 @@ int p9_server_handle(struct p9_server *s, const struct iovec *in, int n_in,
     return (int)size;
 }
 
-struct p9_server *p9_server_new(const char *path, const char *name)
+struct p9_server *p9_server_new(const char *path, uint32_t owner, const char *name)
 {
     struct p9_server *s = calloc(1, sizeof(*s));
 
@@ -885,7 +885,7 @@ struct p9_server *p9_server_new(const char *path, const char *name)
         free(s);
         return NULL;
     }
-    if (hostdir_open(&s->dir, path, name) != VMM_OK) {
+    if (hostdir_open(&s->dir, path, owner, name) != VMM_OK) {
         free(s->bucket);
         free(s);
         return NULL;

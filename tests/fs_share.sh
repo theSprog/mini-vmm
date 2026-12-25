@@ -238,6 +238,32 @@ bounds_case() {
     end_case
 }
 
+# owner_case NAME MOUNT：参数同 bounds_case。guest 里的普通用户在共享目录里干活
+owner_case() {
+    local name="$1" mount="$2" as='chpst -u 1000:1000'
+    fresh_share
+    boot_case "$name：owner=1000 时 guest 的 1000 号用户能新建、改写、改名，别的普通用户不能" \
+        --cmd "dmesg -n 1; mkdir -p /mnt; $mount t /mnt && cd /mnt && stat -c 'OWN-%n %u:%g' . hello" \
+        --cmd "$as sh -c 'umask 022; mkdir out && echo one > out/a && echo two >> out/a && chmod 600 out/a && mv out/a out/b' && stat -c 'OWN-%n %a %u:%g' out/b" \
+        --cmd "chpst -u 7:8 touch other 2>&1 | sed s/^/DENIED-/" \
+        --cmd "echo three > byroot && stat -c 'OWN-%n %u:%g' byroot && $as sh -c 'echo four >> byroot' && echo SHARED-ok" \
+        --host "stat -c 'HOST-%n %U' $SHARE/byroot; tr '\n' ' ' < $SHARE/out/b | sed 's/^/HOST-/'; echo" \
+        --stop 'poweroff -f' \
+        -- "$VMM" --mode linux --mem 256M --device "$name-pci,shared-dir=$SHARE,tag=t,owner=1000" \
+           --initrd "$INITRD" "$VMLINUX"
+    expect_rc 0
+    expect_line "OWN-. 1000:1000"
+    expect_line "OWN-hello 1000:1000"
+    expect_line "OWN-out/b 600 1000:1000"
+    expect_has "DENIED-touch: other: "
+    expect_line "OWN-byroot 1000:1000"
+    expect_line "SHARED-ok"
+    expect_line "HOST-$SHARE/byroot $(id -un)"
+    expect_line "HOST-one two "
+    expect_not "Kernel panic"
+    end_case
+}
+
 # guest 里的命令：让内核丢掉缓存，被丢掉的文件会引出 FORGET，等到 $1 这个队列有了中断
 # （最多 5 秒），再打印各参数命名的队列的中断数，每个一行 IRQ-名字 次数
 irq_counts() {

@@ -27,6 +27,7 @@ struct virtio_fs {
 
 /* 共享 host 目录 path，填好 f->vd，之后交给某个 transport 挂载。nr_vcpus 决定请求队
  * 列数。失败时已记日志 */
-int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, unsigned nr_vcpus);
+int virtio_fs_init(struct virtio_fs *f, const char *name, const char *path, uint32_t owner,
+                   unsigned nr_vcpus);
 
 #endif /* VMM_VIRTIO_FS_H */

@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "vmm.h"
+#include "fs/hostdir.h"
 #include "opts.h"
 #include "vhost/user_fs.h"
 #include "virtio/bind.h"
@@ -14,6 +15,7 @@ struct fs_glue {
     struct virtio_bind bind;
     char              *path;        /* socket 或共享目录 */
     bool               vhost_user;
+    unsigned           owner;
     union {
         struct vhost_user_fs user;
         struct virtio_fs     fs;
@@ -32,6 +34,10 @@ static int fs_create(const struct opts *o, void **dev, enum virtio_bind_kind kin
         vmm_err("%s: needs either shared-dir= or vhost-user=", name);
         return VMM_ERR_INVAL;
     }
+    if (user && opts_get(o, "owner")) {
+        vmm_err("%s: owner= goes with shared-dir=, a vhost-user back end maps users itself", name);
+        return VMM_ERR_INVAL;
+    }
     if (!tag)
         return VMM_ERR_INVAL;
     d = calloc(1, sizeof(*d));
@@ -41,6 +47,8 @@ static int fs_create(const struct opts *o, void **dev, enum virtio_bind_kind kin
     r = virtio_bind_get_opts(&d->bind, kind, name, o);
     if (r == VMM_OK)
         r = virtio_fs_set_tag(user ? &d->user.cfg : &d->fs.cfg, tag, name);
+    if (r == VMM_OK)
+        r = opts_get_uint(o, "owner", 0, HOSTDIR_MAX_OWNER, 0, &d->owner);
     if (r == VMM_OK && !(d->path = strdup(user ? user : dir)))
         r = VMM_ERR_NOMEM;
     if (r != VMM_OK) {
@@ -70,7 +78,8 @@ static int fs_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *
     if (d->vhost_user)
         r = vhost_user_fs_open(&d->user, d->path, d->bind.name, ctx->vm, ctx->loop);
     else
-        r = virtio_fs_init(&d->fs, d->bind.name, d->path, (unsigned)ctx->vm->nr_vcpus);
+        r = virtio_fs_init(&d->fs, d->bind.name, d->path, d->owner,
+                           (unsigned)ctx->vm->nr_vcpus);
     return r != VMM_OK ? r : virtio_bind_attach(&d->bind, vd, ctx);
 }
 
@@ -81,7 +90,7 @@ static void fs_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-#define FS_PROPS "driver", "shared-dir", "vhost-user", "tag"
+#define FS_PROPS "driver", "shared-dir", "owner", "vhost-user", "tag"
 
 static const char *const fs_pci_props[] = {
     FS_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
@@ -92,7 +101,8 @@ static const char *const fs_mmio_props[] = {
 };
 
 #define FS_SOURCE "sharing shared-dir=PATH, or the directory of a virtiofsd at "      \
-                  "vhost-user=SOCKET; mounted in the guest by tag=NAME"
+                  "vhost-user=SOCKET; mounted in the guest by tag=NAME. With shared-dir= files of " \
+                  "the user running vmm belong to owner=UID in the guest, default 0"
 
 const struct vmm_device_type virtio_fs_pci_device_type = {
     .name   = "virtio-fs-pci",

@@ -921,12 +921,12 @@ int fuse_server_handle(struct fuse_server *s, const struct iovec *in, int n_in,
     return (int)rep.len;
 }
 
-struct fuse_server *fuse_server_new(const char *path, const char *name)
+struct fuse_server *fuse_server_new(const char *path, uint32_t owner, const char *name)
 {
     struct fuse_server *s = calloc(1, sizeof(*s));
     struct node *root = calloc(1, sizeof(*root));
 
-    if (!s || !root || hostdir_open(&s->dir, path, name) != VMM_OK) {
+    if (!s || !root || hostdir_open(&s->dir, path, owner, name) != VMM_OK) {
         free(s);
         free(root);
         return NULL;

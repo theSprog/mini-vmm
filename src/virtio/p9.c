@@ -34,7 +34,8 @@ static const struct virtio_dev_ops p9_ops = {
     .reset        = p9_reset,
 };
 
-int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, const char *tag)
+int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, uint32_t owner,
+                   const char *tag)
 {
     const size_t len = strlen(tag);
     struct virtio_dev *vd = &p->vd;
@@ -43,7 +44,7 @@ int virtio_p9_init(struct virtio_p9 *p, const char *name, const char *path, cons
         vmm_err("%s: tag= must be 1 to %d bytes, got %zu", name, VIRTIO_P9_TAG_MAX, len);
         return VMM_ERR_INVAL;
     }
-    p->server = p9_server_new(path, name);
+    p->server = p9_server_new(path, owner, name);
     if (!p->server)
         return VMM_ERR_SYS;
     p->mq.handle    = p9_handle;

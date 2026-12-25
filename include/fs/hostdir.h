@@ -17,10 +17,12 @@
  *     设备节点有副作用；guest 自己处理这些类型，不需要 host 打开。
  *   - 不创建设备节点，否则以 root 运行的 VMM 会替 guest 造出 host 设备的入口。
  *
- * 属主：VMM 以普通用户运行时，它建的文件只能属于自己，所以只有一对映射，VMM 的
- * 有效 uid、gid 就是 guest 的 0。别的 host 用户在 guest 里显示为 65534；guest 要求
- * 的其他属主（chown，或者非 root 用户新建文件）得不到满足，报 EPERM，不悄悄换一个
- * 属主。访问权限由 host 内核按 VMM 的身份检查。
+ * 属主：VMM 以普通用户运行时，它建的文件只能属于自己，所以只有一对映射：VMM 的有效
+ * uid、gid 对应 guest 的一个用户 owner（uid 和 gid 相同），默认是 root。别的 host 用
+ * 户在 guest 里显示为 65534。guest 要求的其他属主（chown，或者别的用户新建文件）得
+ * 不到满足，报 EPERM，不悄悄换一个属主。唯一的例外是 guest 的 root：它总能新建文
+ * 件，新文件属于 owner，否则 owner 不是 root 时，guest 里以 root 运行的程序什么都写
+ * 不了。访问权限由 host 内核按 VMM 的身份检查。
  *
  * fd 预算：节点和打开的文件各占一个 fd，guest 缓存多少 inode 就占多少。hostdir_open
  * 把进程的 fd 软限制提到硬限制，并给 VMM 的其他部分留出一份，超出时报 ENFILE；否则
@@ -41,6 +43,8 @@
 
 /* host 上没有对应的 guest 用户时显示的 uid、gid，和内核的 overflowuid 一致 */
 #define HOSTDIR_NOBODY 65534u
+/* owner 的上限。再大的编号里有 (uid_t)-1，它在 chown 里表示“不改” */
+#define HOSTDIR_MAX_OWNER 0x7fffffffu
 
 struct hostnode {
     struct hostnode *next;      /* 哈希链 */
@@ -58,12 +62,13 @@ struct hostdir {
     int               proc_fd;  /* /proc/self/fd：由 O_PATH fd 得到能读写的 fd */
     uid_t             uid;
     gid_t             gid;
+    uint32_t          owner;    /* 它们在 guest 里显示成的 uid、gid */
     struct hostnode **bucket;   /* 同一个 inode 只有一个节点，按 (dev, ino) 查 */
     size_t            nr_buckets, nr_nodes;
 };
 
-/* 打开 path。失败时已记日志，返回 VMM_ERR_* */
-int  hostdir_open(struct hostdir *d, const char *path, const char *name);
+/* 打开 path。owner 见文件头。失败时已记日志，返回 VMM_ERR_* */
+int  hostdir_open(struct hostdir *d, const char *path, uint32_t owner, const char *name);
 /* 释放全部节点，包括还被引用的 */
 void hostdir_close(struct hostdir *d);
 

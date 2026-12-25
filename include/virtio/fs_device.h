@@ -4,6 +4,10 @@
  *   shared-dir=PATH      VMM 自己，见 virtio/fs.h
  *   vhost-user=SOCKET    监听这个 unix socket 的进程（例如 virtiofsd），见
  *                        vhost/user_fs.h
+ * 和 shared-dir 一起用：
+ *   owner=UID            运行 VMM 的用户在 guest 里显示成哪个用户，默认 0，见
+ *                        fs/hostdir.h。guest 里的普通用户要在共享目录里写文件时设成
+ *                        它的编号
  */
 #ifndef VMM_VIRTIO_FS_DEVICE_H
 #define VMM_VIRTIO_FS_DEVICE_H

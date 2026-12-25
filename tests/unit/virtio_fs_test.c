@@ -27,7 +27,7 @@ static void device(unsigned vcpus)
 {
     memset(&g_f, 0, sizeof(g_f));
     if (virtio_fs_set_tag(&g_f.cfg, "share", "fs") != VMM_OK ||
-        virtio_fs_init(&g_f, "fs", g_share, vcpus) != VMM_OK)
+        virtio_fs_init(&g_f, "fs", g_share, 0, vcpus) != VMM_OK)
         exit(2);
     drv_attach(&g_f.vd);
 }
@@ -92,7 +92,7 @@ static void case_config(void)
     for (i = 0; i < 4; i++) {
         memset(&g_f, 0, sizeof(g_f));
         CHECK_U64(virtio_fs_set_tag(&g_f.cfg, "share", "fs"), VMM_OK, "tag");
-        CHECK_U64(virtio_fs_init(&g_f, "fs", g_share, t[i].vcpus), VMM_OK, "init");
+        CHECK_U64(virtio_fs_init(&g_f, "fs", g_share, 0, t[i].vcpus), VMM_OK, "init");
         CHECK_U64(g_f.vd.device_id, 26, "device ID");
         CHECK_U64(g_f.vd.nr_queues, t[i].queues, "%u vCPUs: queues", t[i].vcpus);
         CHECK_U64(g_f.vd.config_len, 40, "config length");
@@ -114,7 +114,7 @@ static void case_config(void)
 
     T_CASE("directory that cannot be shared");
     g_last_log[0] = 0;
-    CHECK(virtio_fs_init(&g_f, "fs", "/nonexistent", 1) != VMM_OK, "missing directory");
+    CHECK(virtio_fs_init(&g_f, "fs", "/nonexistent", 0, 1) != VMM_OK, "missing directory");
     CHECK(strstr(g_last_log, "/nonexistent"), "the message names it: %s", g_last_log);
 }
 

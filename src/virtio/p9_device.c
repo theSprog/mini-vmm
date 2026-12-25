@@ -4,6 +4,7 @@
 #include <string.h>
 
 #include "vmm.h"
+#include "fs/hostdir.h"
 #include "opts.h"
 #include "virtio/bind.h"
 #include "virtio/p9.h"
@@ -12,6 +13,7 @@
 struct p9_glue {
     struct virtio_bind bind;
     char              *dir, *tag;
+    unsigned           owner;
     struct virtio_p9   p9;
 };
 
@@ -30,6 +32,8 @@ static int p9_create(const struct opts *o, void **dev, enum virtio_bind_kind kin
     d->dir = strdup(dir);
     d->tag = strdup(tag);
     r = d->dir && d->tag ? virtio_bind_get_opts(&d->bind, kind, name, o) : VMM_ERR_NOMEM;
+    if (r == VMM_OK)
+        r = opts_get_uint(o, "owner", 0, HOSTDIR_MAX_OWNER, 0, &d->owner);
     if (r != VMM_OK) {
         free(d->dir);
         free(d->tag);
@@ -53,7 +57,7 @@ static int p9_mmio_create(const struct opts *o, void **dev)
 static int p9_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
 {
     struct p9_glue *d = dev->dev;
-    int r = virtio_p9_init(&d->p9, d->bind.name, d->dir, d->tag);
+    int r = virtio_p9_init(&d->p9, d->bind.name, d->dir, d->owner, d->tag);
 
     return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->p9.vd, ctx);
 }
@@ -65,7 +69,7 @@ static void p9_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
-#define P9_PROPS "driver", "shared-dir", "tag"
+#define P9_PROPS "driver", "shared-dir", "owner", "tag"
 
 static const char *const p9_pci_props[] = {
     P9_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
@@ -75,7 +79,8 @@ static const char *const p9_mmio_props[] = {
     P9_PROPS, VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
-#define P9_SOURCE "sharing shared-dir=PATH; mounted in the guest by tag=NAME"
+#define P9_SOURCE "sharing shared-dir=PATH, mounted in the guest by tag=NAME; files of the user "  \
+                  "running vmm belong to owner=UID in the guest, default 0"
 
 const struct vmm_device_type virtio_9p_pci_device_type = {
     .name   = "virtio-9p-pci",

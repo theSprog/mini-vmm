@@ -39,7 +39,7 @@
 struct fuse_server;
 
 /* 共享 path，name 用于日志。失败时已记日志，返回 NULL */
-struct fuse_server *fuse_server_new(const char *path, const char *name);
+struct fuse_server *fuse_server_new(const char *path, uint32_t owner, const char *name);
 void fuse_server_free(struct fuse_server *s);
 
 /* 忘掉客户端的一切：关闭它打开的文件，放掉除根目录以外的节点 */

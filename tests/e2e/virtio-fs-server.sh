@@ -36,6 +36,13 @@ expect_rc 1
 expect_has "virtio-fs-pci: needs either shared-dir= or vhost-user="
 end_case
 
+run_case "owner= 只用于 shared-dir=" \
+    "$VMM" --mode linux --device virtio-fs-pci,vhost-user=/x,tag=t,owner=1000 \
+    --initrd "$ROOT/Makefile" "$ROOT/Makefile"
+expect_rc 1
+expect_has "virtio-fs-pci: owner= goes with shared-dir="
+end_case
+
 touch "$WORK/file"
 run_case "共享的不是目录时报错" bash -c "
     for dir in '$WORK/none' '$WORK/file'; do
@@ -97,6 +104,7 @@ head1 "并发与资源"
 resource_case virtio-fs-pci "mount -t virtiofs" 700
 head1 "边界"
 bounds_case virtio-fs "mount -t virtiofs"
+owner_case virtio-fs "mount -t virtiofs"
 }
 
 manual_guide() {

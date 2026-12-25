@@ -75,7 +75,7 @@ static void fresh(void)
         hostdir_close(&g_d);
     sh("rm -rf share outside; mkdir -p share/dir outside; "
        "echo secret > outside/secret; echo hello > share/file");
-    if (hostdir_open(&g_d, path("share"), "fs") != VMM_OK)
+    if (hostdir_open(&g_d, path("share"), 0, "fs") != VMM_OK)
         exit(2);
 }
 
@@ -167,7 +167,7 @@ static void test_mounts(void)
     struct stat st;
 
     T_CASE("another mount is refused");
-    if (hostdir_open(&d, "/", "fs") != VMM_OK)
+    if (hostdir_open(&d, "/", 0, "fs") != VMM_OK)
         exit(2);
     CHECK_U64(-hostdir_lookup(&d, d.root, "proc", &n), EXDEV, "/proc");
     T_CASE("owners the guest does not have show as nobody");
@@ -177,13 +177,13 @@ static void test_mounts(void)
     hostdir_close(&d);
 
     T_CASE("device nodes are not opened");
-    if (hostdir_open(&d, "/dev", "fs") != VMM_OK || hostdir_lookup(&d, d.root, "null", &n) != 0)
+    if (hostdir_open(&d, "/dev", 0, "fs") != VMM_OK || hostdir_lookup(&d, d.root, "null", &n) != 0)
         exit(2);
     CHECK_U64(-hostdir_open_fd(&d, n, O_RDWR), ENXIO, "/dev/null");
     hostdir_close(&d);
     T_CASE("what cannot be shared");
-    CHECK(hostdir_open(&d, path("share/file"), "fs") != VMM_OK, "a file");
-    CHECK(hostdir_open(&d, path("none"), "fs") != VMM_OK, "a missing directory");
+    CHECK(hostdir_open(&d, path("share/file"), 0, "fs") != VMM_OK, "a file");
+    CHECK(hostdir_open(&d, path("none"), 0, "fs") != VMM_OK, "a missing directory");
     CHECK(strstr(g_last_log, "cannot share") && strstr(g_last_log, "No such file"), "log: %s",
           g_last_log);
 }
@@ -396,6 +396,41 @@ static void test_attributes(void)
     hostdir_put(&g_d, f);
 }
 
+static void test_owner(void)
+{
+    struct hostnode *n = NULL;
+    struct hostdir d;
+    struct stat st;
+    int fd;
+
+    fresh();
+    if (hostdir_open(&d, path("share"), 1000, "fs") != VMM_OK)
+        exit(2);
+    T_CASE("the VMM's user is user 1000 in the guest");
+    CHECK_U64(hostdir_stat(&d, d.root, &st), 0, "stat");
+    CHECK_U64(st.st_uid, 1000, "uid");
+    CHECK_U64(st.st_gid, 1000, "gid");
+    CHECK_U64(hostdir_chown(&d, d.root, 1000, 1000), 0, "chown to 1000");
+    lstat(path("share"), &st);
+    CHECK_U64(st.st_uid, geteuid(), "the owner on the host");
+    CHECK_U64(-hostdir_chown(&d, d.root, 0, -1), EPERM, "chown to root");
+    CHECK_U64(-hostdir_chown(&d, d.root, -1, 0), EPERM, "chown to the group of root");
+    T_CASE("user 1000 and root can create files, nobody else");
+    fd = hostdir_create(&d, d.root, "u", O_RDWR | O_EXCL, 0600, (struct hostcred){ 1000, 1000 }, &n);
+    CHECK(fd >= 0, "create as 1000: %s", strerror(-fd));
+    if (fd >= 0) {
+        hostdir_close_fd(fd);
+        hostdir_put(&d, n);
+    }
+    CHECK_U64(hostdir_mkdir(&d, d.root, "r", 0700, (struct hostcred){ 0, 0 }, &n), 0, "as root");
+    CHECK_U64(hostdir_stat(&d, n, &st), 0, "stat");
+    CHECK_U64(st.st_uid, 1000, "a directory made by root belongs to 1000");
+    hostdir_put(&d, n);
+    CHECK_U64(-hostdir_mkdir(&d, d.root, "x", 0700, (struct hostcred){ 7, 1000 }, &n), EPERM, "uid 7");
+    CHECK_U64(-hostdir_mkdir(&d, d.root, "x", 0700, (struct hostcred){ 1000, 7 }, &n), EPERM, "gid 7");
+    hostdir_close(&d);
+}
+
 static void test_rename(void)
 {
     struct hostnode *dir;
@@ -426,7 +461,7 @@ static int fd_limit_child(void)
     char name[16];
     int i, r = 0, fd;
 
-    if (setrlimit(RLIMIT_NOFILE, &rl) != 0 || hostdir_open(&g_d, path("share"), "fs") != VMM_OK)
+    if (setrlimit(RLIMIT_NOFILE, &rl) != 0 || hostdir_open(&g_d, path("share"), 0, "fs") != VMM_OK)
         return 10;
     getrlimit(RLIMIT_NOFILE, &rl);
     if (rl.rlim_cur != 600)
@@ -478,6 +513,7 @@ int main(int argc, char **argv)
     test_create();
     test_umask_is_private();
     test_attributes();
+    test_owner();
     test_rename();
     test_fd_limit();
     sh("rm -rf share outside");
