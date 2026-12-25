@@ -12,3 +12,4 @@
 /guest-kernel
 /nested-kernel
 /arch-image
+__pycache__/

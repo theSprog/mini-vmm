@@ -1,0 +1,225 @@
+#!/usr/bin/env python3
+"""Tests of the test runner: the hang watcher, the machine lock and the summary."""
+
+import contextlib
+import io
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+import time
+import unittest
+from pathlib import Path
+
+import machine_lock
+import run
+import watch
+
+TESTS = Path(__file__).resolve().parent
+
+SPINNER = r"""
+#define _GNU_SOURCE
+#include <pthread.h>
+#include <unistd.h>
+volatile int stop;
+void spin_here(void) { while (!stop) ; }
+static void *waiter(void *p) { pthread_setname_np(pthread_self(), "waiter"); for (;;) pause(); }
+int main(void) { pthread_t t; pthread_create(&t, 0, waiter, 0); spin_here(); }
+"""
+
+
+def alive(pid):
+    s = watch.stat_fields(f"/proc/{pid}/stat")
+    return s is not None and s[0] != "Z"
+
+
+class Dir(unittest.TestCase):
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir)
+
+
+class Watch(Dir):
+    def watch(self, script, limit, **kw):
+        out = bytearray()
+        rc, hung = watch.run(["bash", "-c", script, "suite", str(self.dir)], os.environ, limit,
+                             str(self.dir / "report"), out.extend, **kw)
+        return rc, hung, out.decode()
+
+    def test_output_and_exit_code(self):
+        self.assertEqual(self.watch("echo a; echo b >&2; exit 3", 30), (3, False, "a\nb\n"))
+
+    def test_large_output_is_complete(self):
+        rc, hung, out = self.watch("seq 200000", 30)
+        self.assertEqual((rc, hung, out.count("\n")), (0, False, 200000))
+
+    def test_killed_command(self):
+        self.assertEqual(self.watch("kill -9 $$", 30)[:2], (137, False))
+
+    def test_slow_but_printing_is_not_hung(self):
+        rc, hung, out = self.watch("for i in 1 2 3 4 5 6; do echo $i; sleep 0.5; done", 2)
+        self.assertEqual((rc, hung, len(out.split())), (0, False, 6))
+
+    def test_note_before_the_limit(self):
+        notes = []
+        self.watch("sleep 1.5; echo x", 30, note_every=1, on_note=notes.append)
+        self.assertEqual(len(notes), 1)
+
+    def test_background_process_does_not_delay_the_end(self):
+        t = time.monotonic()
+        rc, hung, out = self.watch("setsid sleep 60 & echo $!", 30)
+        self.assertEqual((rc, hung), (0, False))
+        self.assertLess(time.monotonic() - t, 10)
+        self.assertFalse(alive(int(out)))
+
+    def test_a_killed_daemon_goes_away(self):
+        # 脚本常用 kill -0 等一个后台服务消失。服务自己脱离了脚本，由谁来收尸不归脚本管
+        rc, hung, out = self.watch(
+            'sh -c "sleep 73 >/dev/null & echo \\$! > $1/pid"; p=$(cat "$1/pid"); kill -9 $p; '
+            'while kill -0 $p 2>/dev/null; do sleep 0.02; done; echo gone', 5)
+        self.assertEqual((rc, hung, out), (0, False, "gone\n"))
+
+    def test_hang_leaves_a_report_and_no_processes(self):
+        (self.dir / "s.c").write_text(SPINNER)
+        subprocess.run(["cc", "-g", "-O0", "-pthread", "-w", "-o", "spinner", "s.c"], cwd=self.dir, check=True)
+        # 三种难找的后代：命令替换里的、换了会话的、user namespace 里的
+        rc, hung, out = self.watch(
+            'echo START; setsid sleep 71 & unshare -rn sleep 72 & x="$("$1/spinner")"; '
+            'echo "SUITE-GOES-ON-$?"', 2)
+        self.assertTrue(hung)
+        self.assertIn("START", out)
+        self.assertIn("SUITE-GOES-ON-143", out)     # 被测程序先停，suite 还有机会报告
+        report = (self.dir / "report").read_text()
+        self.assertRegex(report, r"spinner\s+R\s+cpu\s+[1-9]\d*%")
+        self.assertRegex(report, r"waiter\s+S\s+cpu\s+0%\s+wchan ")
+        self.assertIn("sleep 71", report)
+        if shutil.which("gdb"):
+            self.assertIn("spin_here", report)
+            self.assertIn("in waiter", report)
+        for p in filter(str.isdigit, os.listdir("/proc")):
+            cmd = watch.read(f"/proc/{p}/cmdline").split(b"\0")
+            self.assertFalse(cmd[0] == b"sleep" and cmd[1] in (b"71", b"72") and alive(p), cmd)
+            self.assertNotIn(str(self.dir / "spinner").encode(), cmd)
+
+    def test_nested_watchers_see_the_inner_processes(self):
+        inner = (f"import sys; sys.path.insert(0, {str(TESTS)!r}); import os, watch; "
+                 f"watch.run(['sleep', '74'], os.environ, 60, {str(self.dir / 'inner')!r}, print)")
+        (self.dir / "inner.py").write_text(inner)
+        self.assertTrue(self.watch(f"exec {sys.executable} $1/inner.py", 2)[1])
+        self.assertIn("sleep 74", (self.dir / "report").read_text())
+
+
+class Lock(Dir):
+    def setUp(self):
+        super().setUp()
+        self.env = {k: v for k, v in os.environ.items() if k != machine_lock.HELD} | {"TMPDIR": str(self.dir)}
+
+    def start(self, mode, script):
+        p = subprocess.Popen([sys.executable, str(TESTS / "machine_lock.py"), mode, "sh", "-c", script],
+                             cwd=self.dir, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.wait(20), p.stdout.close(), p.stderr.close()))
+        return p
+
+    def wait_for(self, path):
+        deadline = time.monotonic() + 20        # 兜子进程起不来
+        while not (self.dir / path).exists():
+            self.assertLess(time.monotonic(), deadline, f"{path} did not appear")
+            time.sleep(0.02)
+
+    def test_exclusive_excludes_and_goes_before_later_shared(self):
+        hold = "until [ -e go ]; do sleep 0.02; done"
+        first = self.start("shared", f"touch first; {hold}; echo first >> order")
+        self.wait_for("first")
+        second = self.start("shared", "touch second")   # 共享者之间不等待
+        self.assertEqual(second.wait(20), 0)
+        excl = self.start("exclusive", "echo exclusive >> order")
+        # 它打印“在等谁”时已经排上队了
+        self.assertIn("waiting for the machine lock (exclusive)", excl.stderr.readline())
+        self.assertIn("machine_lock.py shared", excl.stderr.readline())
+        late = self.start("shared", "echo late >> order")
+        self.assertIn("(shared)", late.stderr.readline())
+        (self.dir / "go").touch()
+        for p in (first, excl, late):
+            p.communicate(timeout=20)
+        self.assertEqual((self.dir / "order").read_text().split(), ["first", "exclusive", "late"])
+
+    def test_nested_use_does_not_wait_for_itself(self):
+        p = self.start("exclusive", f"{sys.executable} {TESTS}/machine_lock.py shared echo inner")
+        self.assertEqual(p.communicate(timeout=20)[0], "inner\n")
+
+    def test_background_child_does_not_keep_the_lock(self):
+        p = self.start("exclusive", "sleep 20 > /dev/null 2>&1 & echo $!")
+        pid = int(p.communicate(timeout=10)[0])
+        self.assertEqual(self.start("exclusive", "exit 5").wait(10), 5)
+        os.kill(pid, 9)
+
+
+class Runner(Dir):
+    def setUp(self):
+        super().setUp()
+        saved = run.LOGS, run.DURATIONS, run.ROOT
+        self.addCleanup(lambda: (setattr(run, "LOGS", saved[0]), setattr(run, "DURATIONS", saved[1]),
+                                 setattr(run, "ROOT", saved[2])))
+        run.LOGS, run.DURATIONS, run.ROOT = self.dir, self.dir / "durations.json", self.dir
+
+    def suites(self, **scripts):
+        made = []
+        for name, (body, alone) in scripts.items():
+            f = self.dir / f"{name}.sh"
+            f.write_text(f'source "{TESTS}/lib.sh"\nFAIL_DIR={self.dir}/failures\ncd {self.dir}\nauto_tests() {{\n{body}\n}}\noffline_main "$@"\n')
+            made.append(run.Suite(name, "", script=str(f), alone=alone))
+        return made
+
+    def run_all(self, suites, jobs=4, hang_after=30):
+        out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
+        with contextlib.redirect_stdout(out):
+            results = run.run_all(suites, jobs, hang_after)
+            rc = run.summarize(suites, results, 0)
+        out.flush()
+        return rc, {n: r.status for n, r in results.items()}, out.buffer.getvalue().decode()
+
+    def test_every_verdict_reaches_the_summary(self):
+        rc, status, out = self.run_all(self.suites(
+            good=('run_case "one" true; expect_rc 0; end_case', False),
+            skips=('skip_case "needs a thing" "install the thing"', False),
+            bad=('run_case "two" echo hello; expect_has "bye"; end_case', False),
+            dies=("exit 9", False)))
+        self.assertEqual(rc, 1)
+        self.assertEqual(status, {"good": "PASS", "skips": "PASS", "bad": "FAIL", "dies": "FAIL"})
+        self.assertIn("skipped in skips: needs a thing: install the thing", out)
+        self.assertIn("two: 输出里没找到: bye", out)
+        self.assertIn("exit code 9", out)
+        self.assertIn("4 suites in 0 s: 2 passed, 2 failed, 0 skipped", out)
+
+    def test_all_passed(self):
+        rc, _, out = self.run_all(self.suites(good=('run_case "one" true; expect_rc 0; end_case', False)))
+        self.assertEqual(rc, 0, out)
+
+    def test_hung_suite_fails(self):
+        rc, status, out = self.run_all(self.suites(stuck=('run_case "x" sleep 75; end_case', False)), hang_after=1)
+        self.assertEqual((rc, status), (1, {"stuck": "HUNG"}))
+        self.assertIn("see stuck.hang", out)
+        self.assertIn("sleep 75", (self.dir / "stuck.hang").read_text())
+
+    def test_alone_means_alone(self):
+        # 两个并行的互相等对方出现；单独跑的看不到任何别的 suite 在场
+        quiet = 'run_case "nobody here" sh -c "! ls in.*"; expect_rc 0; end_case'
+        rc, status, out = self.run_all(self.suites(
+            quiet=(quiet, True), a=("touch in.a; until [ -e met ] || [ -e in.b ]; do sleep 0.02; done; touch met; rm in.a", False),
+            b=("touch in.b; until [ -e met ] || [ -e in.a ]; do sleep 0.02; done; touch met; rm in.b", False)))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(list(status)[-1], "quiet")
+
+    def test_the_table_names_existing_scripts_once(self):
+        self.assertEqual(len(run.BY_NAME), len(run.SUITES))
+        for s in run.SUITES:
+            self.assertTrue(s.path.is_file(), s.path)
+        listed = {s.path for s in run.SUITES}
+        for kind in ("e2e", "offline"):
+            for f in (TESTS / kind).glob("*.sh"):
+                self.assertIn(f, listed, f"{f} is in no suite")
+
+
+if __name__ == "__main__":
+    unittest.main()

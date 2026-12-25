@@ -278,11 +278,11 @@ clean:
 # tests/ 负责“判断产物对不对”。所以这里只有构建规则和一次转发，
 # 断言逻辑一行都不放在 Makefile 里。
 
-# suite 名只在 tests/run.sh 里维护，这里向它要：Makefile 另抄一份的话，新
-# suite 漏抄时 `make test X` 把 X 当成别的 goal，run.sh 收不到参数就跑全部
+# suite 名只在 tests/run.py 里维护，这里向它要：Makefile 另抄一份的话，新
+# suite 漏抄时 `make test X` 把 X 当成别的 goal，run.py 收不到参数就跑全部
 # suite。只在命令行里有 test 时才问，别的 make 调用不多起一个 shell。
 ifneq ($(filter test,$(MAKECMDGOALS)),)
-TEST_SUITES := $(shell ./tests/run.sh --names)
+TEST_SUITES := $(shell ./tests/run.py --names)
 endif
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话
@@ -566,7 +566,7 @@ endif
 .PHONY: test test-list tests-clean print-unit-bins $(TEST_SEL_NOOP)
 
 test: $(TEST_PREREQ)
-	@./tests/run.sh $(TEST_SEL)
+	@./tests/run.py $(TEST_SEL)
 
 # tests/offline/unit.sh 从这里取要跑的单元测试，清单只在 UNIT_BINS 一处维护：
 # 手写第二份清单时，新加的测试会被构建却从来不跑
@@ -574,7 +574,7 @@ print-unit-bins:
 	@echo $(notdir $(UNIT_BINS))
 
 test-list:
-	@./tests/run.sh --list
+	@./tests/run.py --list
 
 tests-clean:
 	rm -rf $(BUILD)/tests $(BUILD)/fuzz

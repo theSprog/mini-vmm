@@ -47,6 +47,9 @@ from enum import IntEnum
 from pathlib import Path
 from typing import NoReturn
 
+import watch
+from machine_lock import machine_lock
+
 
 class Exit(IntEnum):
     OK = 0
@@ -70,6 +73,8 @@ FAIL_LINE = re.compile(r"^(?:  FAIL |FAIL \[)", re.M)
 SITE_LINE = re.compile(r"^(?:\s+|FAIL \[[^]]*\] )(\S+\.c:\d+): (.*)$", re.M)
 # tests/lib.sh 的 summary() 打印的汇总行和失败用例列表
 SUMMARY_LINE = re.compile(r"^  PASS (\d+)  FAIL (\d+)  SKIP (\d+)$", re.M)
+# e2e suite 多少秒没有输出算卡死，要长于 suite 里任何一步自己的时限
+SUITE_SILENCE = 450
 FAILED_CASE = re.compile(r"^  - (.+)$", re.M)
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -296,11 +301,16 @@ def build_vmm(tree: Path) -> tuple[int, str]:
 def run_suite(tree: Path, suite: str, stop_on_fail: bool) -> tuple[int, str]:
     # guest 串口上可能出现任意字节（例如复位瞬间截断的转义序列），按
     # UTF-8 严格解码会让整个 mutate.py 抛异常退出
-    r = subprocess.run(["bash", str(tree / "tests" / "e2e" / f"{suite}.sh")],
-                       cwd=tree, capture_output=True, text=True,
-                       errors="replace",
-                       env=e2e_env() | {"STOP_ON_FAIL": str(int(stop_on_fail))})
-    return r.returncode, ANSI.sub("", r.stdout + r.stderr)
+    out = bytearray()
+    report = tree / "hang.txt"
+    rc, hung = watch.run(["bash", str(tree / "tests" / "e2e" / f"{suite}.sh")],
+                         e2e_env() | {"STOP_ON_FAIL": str(int(stop_on_fail))},
+                         SUITE_SILENCE, str(report), out.extend, cwd=tree)
+    text = ANSI.sub("", out.decode(errors="replace"))
+    if hung:
+        # 去掉汇总行：卡死之后的 FAIL 不是断言判出来的，不能算抓到
+        return 1, SUMMARY_LINE.sub("", text) + f"\nsuite hung\n{report.read_text()}"
+    return rc, text
 
 
 def build_tests(tree: Path, tests: list[str], jobs: int) -> tuple[int, str]:
@@ -467,6 +477,11 @@ def main() -> Exit:
         print(f"{n_stale}/{len(mutants)} mutants stale", file=sys.stderr)
         return Exit.FAIL if n_stale else Exit.OK
 
+    with machine_lock("shared"):
+        return run_mutants(args, mutants)
+
+
+def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
     # 没点名又没带 --e2e 时 e2e mutant 只查 old 文字，过期的照样报 STALE
     run_e2e = args.e2e or bool(args.targets)
     unrun = [m for m in mutants if m.e2e and not run_e2e]

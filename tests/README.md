@@ -3,16 +3,22 @@
 <!-- tests/README.md -->
 
 ```
-make test                 默认集合：unit negctl tables gshell milestones kbump 加所有 e2e
+make test                 默认集合：除 fuzz 外的全部
 make test linux-boot      只跑一个 suite
 make test unit fuzz       跑多个
-make test all             默认集合 + fuzz
-make test-list            列出所有 suite
-./tests/run.sh --manual linux-boot    只看人工验收指引
+make test all             默认集合 + fuzz；offline、e2e 各是其中一半
+make test-list            列出所有 suite 和各自检查什么
+./tests/run.py --manual linux-boot    只看人工验收指引
+./tests/run.py -j 1 --hang-after 900  并行数、多久没有输出算卡死，其余见 --help
 IRQCHIP=split make test linux-boot    所有 Linux 模式的启动改用 --kernel-irqchip split
 ```
 
-退出码：`0` 全过，`1` 有 suite 失败，`2` 用法错。
+退出码：`0` 全过，`1` 有 suite 失败或卡死，`2` 用法错。
+
+- **并行**：几个 suite 同时跑，每个结束时打一行结果，完整输出在 `build/test-logs/<suite>.log`。会占满所有 CPU 的和按时间判定的 suite 放在最后逐个单独跑，它们在 `run.py` 的表里标着 `alone`：新写的用例如果判据里有时间，就给它的 suite 也标上。
+- **卡死报警**：一个 suite 一直没有输出时，每两分钟提示一次；到了 `--hang-after` 就判为 `HUNG`，先把它所有进程的现场写进 `build/test-logs/<suite>.hang`（每个线程是在空转还是在等、等在内核的哪个函数，装了 gdb 时还有 C 程序的用户态栈），再停掉它们，接着跑别的 suite。判据是没有输出而不是总时长，因为总时长随机器和负载变。
+- **机器锁**：同一台机器上几个 worktree 的测试共用一把锁，跑一个 suite 时共享，跑多个或含单独跑的 suite 时独占，`mutate.py` 也用它。别的会占用很多 CPU 的命令（编译内核、性能对比）用 `tests/machine_lock.py shared|exclusive 命令...` 包起来，就不会让正在跑的 guest 超时。
+- **加一个 suite**：脚本放进 `e2e/` 或 `offline/`，在 `run.py` 的 `SUITES` 里加一行。
 
 验证设计（要确认什么、为什么、判据、预算、未决问题、剩余风险）在
 [`TEST_DESIGN.md`](TEST_DESIGN.md)。改测试之前先看那份，尤其是 O1 和 O2 两个未决问题。
@@ -21,8 +27,11 @@ IRQCHIP=split make test linux-boot    所有 Linux 模式的启动改用 --kerne
 
 ```
 tests/
-├── run.sh          总入口，被 make test 调用；选 suite、跑、汇总
-├── lib.sh          shell 断言框架，被各 suite source，不直接执行
+├── run.py          总入口，被 make test 调用；SUITES 表、并行、汇总
+├── watch.py        运行一条命令并看住它：多久没有输出算卡死，留下现场，停掉它的所有进程
+├── machine_lock.py 整台机器一把的测试锁，也可以在命令行上包住别的命令
+├── runner_test.py  上面三个的单元测试
+├── lib.sh          各 suite 共用：启动 guest、断言、入口 suite_main，被 source，不直接执行
 ├── guest_shell.py  启动 VMM，等 guest shell 提示符逐条送命令（e2e 用）；--pty 时 VMM 跑在它控制的伪终端上，host 命令可以改终端大小
 ├── net_peer.py     host 侧 TCP 对端：HTTP 提供随机数据、接收一次上传并算哈希，listen 好之后才报 ready
 ├── mutate.py       源码层 mutant 的运行器：在源码副本里替换一段文字，重新构建单元测试，看它红没红
@@ -47,6 +56,7 @@ tests/
 │   ├── boot_tables.sh  把 ACPI 表交给 iasl 反汇编，DSDT 再编译回 AML 逐字节比对
 │   ├── guest_shell.sh  guest_shell.py 的自测
 │   ├── fake_guest.py   冒充 VMM+guest：启动期间丢弃输入，给上面那条用
+│   ├── runner.sh       跑 runner_test.py
 │   ├── milestones.sh   MILESTONES.md 依赖与层级表检查（含 workloads 各项目的清单），外加注入错误的对照
 │   ├── kernel_bump.sh  tools/kernel_bump.py 的自测：现场造两棵小内核树，逐项核对每种输出
 │   └── fuzz.sh         跑 build/fuzz/*，按墙钟时间计费
@@ -129,6 +139,7 @@ tests/
 | `gshell` | 否 | 否 | 假 guest 复现“启动期间输入丢失”，先证明固定延迟会丢，再要求 `guest_shell.py` 不丢；内核日志打断一行标记时 `expect_line` 仍能认出它 |
 | `milestones` | 否 | 否 | `tools/check_milestones.py` 按依赖重算的层级表；对照用例注入错误后必须变红 |
 | `kbump` | 否 | 否 | 手工构造的新旧两棵小内核树，行号偏移、原文改动、函数挪文件各有一处，期望输出由构造直接推出 |
+| `runner` | 否 | 否 | 故意卡死的小程序：现场里要有空转的函数名，之后不剩任何进程；慢但有输出的不算卡死 |
 | `fuzz` | 否 | 否（有则用作种子） | ASan/UBSan + “必须有限时间内返回” |
 | `kvm-basics` | 是 | 否 | VMM 日志 + payload 自检码 |
 | `linux-boot` | 是 | 是 | guest Linux 的启动日志 |
@@ -189,7 +200,7 @@ tests/
 ## 为什么构建在 Makefile、判定在 tests/
 
 `make` 负责“把源码变成产物”，验收负责“判断产物对不对”。所以 Makefile 里只有
-测试二进制的构建规则和一次 `./tests/run.sh` 的转发，一行断言都没有。理由和当初
+测试二进制的构建规则和一次 `./tests/run.py` 的转发，一行断言都没有。理由和当初
 把验收挪出 Makefile 时一样：
 
 - 断言需要比对输出、区分 PASS/FAIL/SKIP，写成 make recipe 会变成一堆
@@ -201,11 +212,16 @@ tests/
 
 ```sh
 run_case "用例名" 命令 参数...   # 执行，stdout+stderr 合并进 $CUR_OUT
+boot 步骤... -- "$VMM" ...       # 启动一次 guest，步骤是 guest_shell.py 的参数
+check_case "用例名"              # 对上一次 boot 的输出做一个用例，可以有好几个
+boot_case "用例名" 步骤...       # 一次启动只供一个用例时，上面两步合一
+guest_ready || return 0          # 没有 guest 内核或 initramfs 时记 SKIP
 expect_rc 0                      # 退出码
 expect_has "子串"                # 必须出现（固定字符串匹配，非正则）
 expect_line "整行"               # 必须有一行正好是它。用例自己 echo 的标记用它，expect_has 会匹配到命令回显
 expect_not "子串"                # 必须不出现
 expect_any "候选 1" "候选 2"     # 出现任意一个即可
+check "说明" 命令...             # 命令成功；expect_test "说明" 是 test 的参数版本
 end_case                         # 判定；失败时自动打印完整实际输出
 ```
 

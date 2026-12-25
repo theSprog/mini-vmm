@@ -46,14 +46,14 @@ for u in $UNITS; do
 done
 
 
-# suite 名只在 tests/run.sh 里维护；make 要知道哪些 goal 是 suite 名才会把
-# 它们转给 run.sh，认错时 run.sh 收不到参数，就跑全部 suite
-head1 "make test 把每个 suite 名转给 tests/run.sh"
+# suite 名只在 tests/run.py 里维护；make 要知道哪些 goal 是 suite 名才会把
+# 它们转给 run.py，认错时 run.py 收不到参数，就跑全部 suite
+head1 "make test 把每个 suite 名转给 tests/run.py"
 
 local s
-for s in $("$ROOT/tests/run.sh" --names); do
+for s in $("$ROOT/tests/run.py" --names); do
     run_case "make test $s" make -n -s --no-print-directory -C "$ROOT" test "$s"
-    expect_re "^\./tests/run\.sh $s\$"
+    expect_re "^\./tests/run\.py $s\$"
     end_case
 done
 
@@ -84,12 +84,4 @@ done
 
 }
 
-main() {
-    case "${1:-all}" in
-    -m|--manual) return 0 ;;
-    esac
-    auto_tests
-    summary
-}
-
-main "${1:-all}"
+offline_main "$@"
