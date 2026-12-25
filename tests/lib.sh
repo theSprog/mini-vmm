@@ -210,17 +210,10 @@ expect_has() {
     fi
 }
 
-# 从 stdin 里去掉内核日志。内核的 console 输出和 shell 共用一个串口，一条日志可能落在 shell
-# 正在打印的一行中间，但它自己总是连同换行一次写完，去掉之后前后两半就接回原来的一行
-without_kernel_log() {
-    tr -d '\r' | sed -zE 's/\[ *[0-9]+\.[0-9]{6}\] [^\n]*\n//g'
-}
-
 # 有一行正好是 $1。用例自己用 echo 打的标记用它：串口会回显命令，而命令里就写着
 # 这个标记，expect_has 在命令失败、标记没打出来时也能在回显里找到它
 expect_line() {
-    if ! printf '%s\n' "$CUR_OUT" | tr -d '\r' | grep -xF -- "$1" > /dev/null &&
-       ! printf '%s\n' "$CUR_OUT" | without_kernel_log | grep -xF -- "$1" > /dev/null; then
+    if ! printf '%s\n' "$CUR_OUT" | tr -d '\r' | grep -xF -- "$1" > /dev/null; then
         printf '   %sFAIL%s 没有一行是: %s\n' "$C_RED" "$C_RST" "$1"
         CUR_BAD=1
     fi

@@ -4,7 +4,8 @@
 用法：
   guest_shell.py --timeout 60 [--pty] [--login USER] [--cmd CMD | --host CMD | --reboot CMD]... (--stop CMD [--stop-after TEXT] | --stop-host CMD) -- VMM [VMM 参数...]
 
-VMM 的 stdin 接一个管道，stdout/stderr 合并后原样转发到本进程的 stdout。
+VMM 的 stdin 接一个管道，stdout/stderr 合并后转发到本进程的 stdout，按整行转发：内核
+日志落在 shell 的一行中间时移到这一行前面，其余原样。
 --pty 时三者都接一个伪终端的从端，VMM 是这个终端所在会话的首进程、前台
 进程组，和在真终端里运行一样（raw 模式、SIGWINCH）；--host 命令的环境
 变量 VMM_TTY 是从端的路径，`stty -F "$VMM_TTY" rows R cols C` 改终端大小，
@@ -52,6 +53,8 @@ journalctl 不开分页器、不输出颜色，分页器会停在那里等按键
 约束：
 - 提示符的格式来自 tools/build_initramfs.sh 写的 /etc/profile 里的 PS1
   （'[guest \\w]# '），两边要一起改。
+- guest 里的命令打印内核日志时，时间戳要么在行首，要么用 dmesg -t 去掉。带前缀再打印时间戳的
+  一行和“日志落在一行中间”长得一样，会被拆开。
 - 后台任务（cmd &）在 shell 空等输入时结束，BusyBox 会多打一个提示符，后面的步骤就都提
   前了一步。会自己结束的后台命令写成 "( cmd & )"，它不是登录 shell 的任务。
 - 单条命令不能超过 LINE_MAX_BYTES：guest 的 shell 对超长的行静默截断，
@@ -97,6 +100,9 @@ LOGIN_SETUP = ("unset PROMPT_COMMAND PS0; "
 # "echo L<n>-xxx..." 这样总长 n 字节的命令，回显比 n-5 短的第一个 n 减一
 # 就是新的上限
 LINE_MAX_BYTES = 1022
+
+# 内核日志的时间戳，console 上每条日志以它开头
+KERNEL_LOG = re.compile(rb"\[ *\d+\.\d{6}\]")
 
 TIMEOUT_RC = 124
 
@@ -167,17 +173,53 @@ def parse_args(argv):
     return a
 
 
+class WholeLines:
+    """转发输出，把落在一行中间的内核日志移到这一行前面
+
+    内核的 console 和 shell 共用一个串口。内核一次写完一整条日志，连同换行；shell 的一行却
+    可能分几次写，日志就落在中间，把一行拆成两半。原样转发的话，每个断言、每个从输出里取数
+    的地方都得自己考虑这种情况，漏掉的那个平时通过，内核恰好在那一刻打印时才失败。
+    """
+
+    def __init__(self, write):
+        self.write = write
+        self.head = b""     # 被日志打断的一行，已经打印出来的部分
+        self.tail = b""     # 还没有等到换行的部分
+
+    def feed(self, data):
+        *lines, self.tail = (self.tail + data).split(b"\n")
+        out = bytearray()
+        for line in lines:
+            m = KERNEL_LOG.search(line)
+            if m:
+                self.head += line[:m.start()].strip(b"\r")
+                out += line[m.start():] + b"\n"
+            else:
+                out += self.head + line + b"\n"
+                self.head = b""
+        self.write(bytes(out))
+
+    def flush(self):
+        self.write(self.head + self.tail)
+        self.head = self.tail = b""
+
+
 def emit(data):
     sys.stdout.buffer.write(data)
     sys.stdout.buffer.flush()
 
 
+GUEST_OUT = WholeLines(emit)
+
+
 def note(msg):
+    GUEST_OUT.flush()
     emit(f"\n[guest_shell] {msg}\n".encode())
 
 
 def run_host(cmd, pid, tty, deadline):
     # 超时只兜底 host 命令自己卡住，用整个用例剩下的时间
+    GUEST_OUT.flush()
     emit(f"\n[host] $ {cmd}\n".encode())
     env = dict(os.environ, VMM_PID=str(pid))
     if tty:
@@ -325,9 +367,10 @@ def main(argv):
             chunk = b""     # 伪终端的从端全部关闭后主端读出 EIO
         if not chunk:
             break       # EOF：VMM 退出（或关掉了输出）
-        emit(chunk)
+        GUEST_OUT.feed(chunk)
         out += chunk
 
+    GUEST_OUT.flush()
     if sent < len(steps):
         note(f"VMM output ended before {labels[sent]} was sent")
     # 管道模式下 wfd 属于 proc.stdin，要经文件对象关，否则它析构时再关一次

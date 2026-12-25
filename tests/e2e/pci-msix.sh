@@ -75,7 +75,7 @@ for i in $(seq "$n"); do
     rmmod edu || { echo "CYC-FAIL rmmod $i"; break; }
 done
 echo "CYC-PROBE-$(dmesg | grep -c '/dev/edu0, irqs [0-9]*-[0-9]* (MSI-X, 4 vectors)')"
-dmesg --level=err,warn | grep -v -e 'taints kernel' -e 'module verification failed' > /tmp/warn
+dmesg -t --level=err,warn | grep -v -e 'taints kernel' -e 'module verification failed' > /tmp/warn
 echo "CYC-DMESG-WARN-$(wc -l < /tmp/warn)"
 sed "s/^/CYC-DMESG /" /tmp/warn
 EOF

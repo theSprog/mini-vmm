@@ -126,7 +126,7 @@ boot_checks() {
     BOOT_STEPS+=(
         --cmd "echo STATE$n-\$(systemctl is-system-running --wait)"
         --cmd "systemctl --failed --no-legend --plain | sed 's/^/FAILED$n /'; echo FAILED$n-COUNT-\$(systemctl --failed --no-legend | wc -l)"
-        --cmd "dmesg | grep -iE 'timed? ?out' | sed 's/^/TIMEOUT$n /'; echo TIMEOUT$n-COUNT-\$(dmesg | grep -ciE 'timed? ?out')"
+        --cmd "dmesg -t | grep -iE 'timed? ?out' | sed 's/^/TIMEOUT$n /'; echo TIMEOUT$n-COUNT-\$(dmesg | grep -ciE 'timed? ?out')"
         --cmd "journalctl -b -o cat -t systemd-fsck | sed 's/^/FSCK$n /'"
         --cmd "echo BOOTID$n-\$(cat /proc/sys/kernel/random/boot_id)"
     )
@@ -194,7 +194,7 @@ in_netns_distro() {
     boot_checks 1
     BOOT_STEPS+=(
         --cmd "echo ROOT-\$(findmnt -no SOURCE /) CPUS-\$(nproc) MEMKB-\$(awk '/MemTotal/{print \$2}' /proc/meminfo)"
-        --cmd "dmesg --level=err,warn | sed 's/^/WARN /'; echo WARN-END"
+        --cmd "dmesg -t --level=err,warn | sed 's/^/WARN /'; echo WARN-END"
         --cmd "/usr/lib/systemd/systemd-networkd-wait-online --any -4 --timeout=60; echo ONLINE-RC-\$?; ip -br -4 addr show scope global | sed 's/^/ADDR /'"
         --cmd "$LOCAL_CONF"
         --cmd "pacman --config /tmp/local.conf -Syu --noconfirm tree; echo PACMAN-RC-\$?"
@@ -359,7 +359,7 @@ if printf '%s\n' "$CUR_OUT" | grep -q '^\[WARN\] .*HWCR\.TscFreqSel'; then
     allowed+=("\[Firmware Bug\]: TSC doesn't count with P0 frequency!")
 fi
 # 串口输出的行尾是 \r\n，先去掉 \r 再按整行匹配
-warns="$(printf '%s\n' "$CUR_OUT" | tr -d '\r' | grep -a '^WARN \[' | sed 's/^WARN \[ *[0-9.]*\] //')"
+warns="$(printf '%s\n' "$CUR_OUT" | tr -d '\r' | grep -a '^WARN ' | sed 's/^WARN //')"
 if ! printf '%s\n' "$CUR_OUT" | tr -d '\r' | grep -qx 'WARN-END'; then
     printf '   %sFAIL%s the dmesg err/warn listing did not run\n' "$C_RED" "$C_RST"
     CUR_BAD=1

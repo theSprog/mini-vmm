@@ -67,7 +67,7 @@ done
 echo "$tag-ALLOC-$(grep -c ' dma_alloc: ' $T/trace) $tag-FREE-$(grep -c ' dma_free: ' $T/trace)"
 echo "$tag-PROBE-MSI-$(dmesg | grep -c '/dev/edu0, irq [0-9]* (MSI)') $tag-PROBE-INTX-$(dmesg | grep -c '/dev/edu0, irq [0-9]* (INTx)')"
 # 加载树外、未签名的模块时内核各打一条，和驱动本身无关
-dmesg --level=err,warn | grep -v -e 'taints kernel' -e 'module verification failed' > /tmp/warn
+dmesg -t --level=err,warn | grep -v -e 'taints kernel' -e 'module verification failed' > /tmp/warn
 echo "$tag-DMESG-WARN-$(wc -l < /tmp/warn)"
 sed "s/^/$tag-DMESG /" /tmp/warn
 EOF

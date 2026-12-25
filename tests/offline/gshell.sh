@@ -17,11 +17,12 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 GS="$ROOT/tests/guest_shell.py"
 FAKE="$ROOT/tests/offline/fake_guest.py"
 
-# $1 描述，$2 输出（printf 的格式），$3 expect_line 该不该在里面找到 MARK-ok
+# $1 描述，$2 guest 的输出（printf 的格式），$3 expect_line 该不该在里面找到 MARK-ok。输出由
+# 冒充 VMM 的 printf 给出，经过 guest_shell.py，和真的用例走同一条路
 line_case() {
     CUR_NAME="$1"
     printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_OUT="$(printf "$2")"
+    CUR_OUT="$(python3 "$GS" --timeout 20 --stop exit -- printf "$2")"
     CUR_BAD=0
     expect_line "MARK-ok" > /dev/null
     if [ "$CUR_BAD" -eq "$3" ]; then CUR_BAD=1; else CUR_BAD=0; fi
