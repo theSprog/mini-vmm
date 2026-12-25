@@ -8,6 +8,8 @@
  *   host 收到 'S' 或 'F' 后回 1 字节 'B'，guest 这才关机。输出和结果走同一条连接，
  *   所以结果到达时输出一定已经到齐；等回话再关机，是因为关机时还在 virtqueue 里
  *   没被取走的数据会丢
+ *   连接中途断开时 agent 重新连接，不再收任务，从被打断的那一帧重新发；host 丢掉旧连接上
+ *   没收完的半帧。'S' 因此可能收到两次
  *
  * 同步连接（PORT_SYNC，grun-sync 发起，一次一条），按行：
  *   guest "SYNC 点名"；host 随后发 "MEM"（guest 回 "MEM <MemTotal KiB>"）、

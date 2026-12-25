@@ -24,6 +24,8 @@
 #define MAX_JOB   (1u << 20)
 #define MAX_ARGS  4096
 
+#define RECONNECT_SECONDS 60
+
 static int ctl = -1;
 
 static void power_off(void)
@@ -42,13 +44,37 @@ static int send_frame(char type, const void *data, uint32_t len)
     return write_all(ctl, head, sizeof(head)) || write_all(ctl, data, len);
 }
 
+/* guest 挂起、或者 vsock 驱动被解绑时，内核会断开所有 vsock 连接，而测试还在继续。驱动什么时候
+ * 重新绑上没有可以等的信号，只能重试；时限兜住驱动再也不回来的情况 */
+static int reconnect(void)
+{
+    int tenths;
+
+    close(ctl);
+    for (tenths = 0; tenths < RECONNECT_SECONDS * 10; tenths++) {
+        ctl = host_connect(PORT_CTL);
+        if (ctl >= 0)
+            return 0;
+        usleep(100000);
+    }
+    return -1;
+}
+
+/* 发到成功为止，连接断了就重连再发一遍。断开时已经写进 socket、还没离开 guest 的帧会丢 */
+static int send_frame_again(char type, const void *data, uint32_t len)
+{
+    while (send_frame(type, data, len))
+        if (reconnect())
+            return -1;
+    return 0;
+}
+
 /* host 确认收到之后才返回 */
-static void wait_bye(void)
+static int wait_bye(void)
 {
     char c;
 
-    if (read_all(ctl, &c, 1))
-        fprintf(stderr, "grun-agent: error: host closed the control connection\n");
+    return read_all(ctl, &c, 1);
 }
 
 __attribute__((noreturn, format(printf, 1, 2)))
@@ -61,8 +87,8 @@ static void die(const char *fmt, ...)
     vsnprintf(msg, sizeof(msg), fmt, ap);
     va_end(ap);
     fprintf(stderr, "grun-agent: error: %s\n", msg);
-    if (ctl >= 0 && !send_frame('F', msg, (uint32_t)strlen(msg)))
-        wait_bye();
+    if (ctl >= 0 && !send_frame('F', msg, (uint32_t)strlen(msg)) && wait_bye())
+        fprintf(stderr, "grun-agent: error: host closed the control connection\n");
     power_off();
     abort();
 }
@@ -239,7 +265,7 @@ static int relay(pid_t main_pid, int out, int sigfd)
 
             if (n <= 0)
                 p[0].fd = -1;
-            else if (send_frame('O', buf, (uint32_t)n))
+            else if (send_frame_again('O', buf, (uint32_t)n))
                 die("cannot send the test output: %s", strerror(errno));
         }
         if (p[1].revents) {
@@ -303,8 +329,9 @@ int main(void)
 
     umount2("/results", MNT_DETACH);
     sync();
-    if (send_frame('S', result, (uint32_t)len))
-        die("cannot send the result: %s", strerror(errno));
-    wait_bye();
+    do {
+        if (send_frame_again('S', result, (uint32_t)len))
+            die("cannot send the result: %s", strerror(errno));
+    } while (wait_bye() && !reconnect());
     power_off();
 }

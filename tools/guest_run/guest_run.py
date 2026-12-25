@@ -66,6 +66,10 @@ EXAMPLE:
 """
 
 
+# --device 引用的后端，原样交给 VMM
+BACKENDS = ("drive", "netdev", "chardev")
+
+
 class Parser(argparse.ArgumentParser):
     def error(self, message):
         self.print_usage(sys.stderr)
@@ -88,6 +92,12 @@ def parse_args(argv):
     p.add_argument("--smp", type=int, default=2, help="vCPUs (default: %(default)s)")
     p.add_argument("--device", action="append", default=[], metavar="SPEC",
                    help="extra VMM --device, may be repeated")
+    for name in BACKENDS:
+        p.add_argument("--" + name, action="append", default=[], metavar="SPEC",
+                       help="VMM --%s for a --device, may be repeated" % name)
+    p.add_argument("--vsock-path", metavar="PATH",
+                   help="where to put the unix socket of the vsock device (id=grunvsock): the "
+                        "guest reaches a host program listening on PATH_PORT as port PORT")
     p.add_argument("--append", default="", help="extra kernel command line")
     p.add_argument("--events", metavar="FILE", help="monitor commands to run at sync points")
     p.add_argument("--compare", action="store_true",
@@ -104,7 +114,7 @@ def parse_args(argv):
         p.error("no command to run")
     if args.compare and not args.events:
         p.error("--compare needs --events")
-    for name in ("programs", "results", "rootfs", "events"):
+    for name in ("programs", "results", "rootfs", "events", "vsock_path"):
         value = getattr(args, name)
         if value:
             setattr(args, name, os.path.abspath(value))
@@ -154,6 +164,12 @@ def results_dir(path):
     return path
 
 
+def vmm_args(args):
+    """额外的设备和它们的后端，写成 VMM 的命令行。"""
+    return [word for name in BACKENDS + ("device",) for spec in getattr(args, name)
+            for word in ("--" + name, spec)]
+
+
 def write_repro(args, found, outdir):
     """记下能重跑同一件事的命令。"""
     command = [sys.executable, os.path.abspath(__file__), "--kernel", found.image,
@@ -162,8 +178,9 @@ def write_repro(args, found, outdir):
     for name in ("programs", "rootfs", "events"):
         if getattr(args, name):
             command += ["--" + name, getattr(args, name)]
-    for device in args.device:
-        command += ["--device", device]
+    command += vmm_args(args)
+    if args.vsock_path:
+        command += ["--vsock-path", args.vsock_path]
     if args.append:
         command += ["--append", args.append]
     if args.compare:
@@ -237,7 +254,8 @@ def run(args):
     outdir = results_dir(args.results)
     write_repro(args, found, outdir)
     job = session.Job(args.command, found.image, args.mem, args.smp, args.programs, args.rootfs,
-                      args.device, args.append, args.timeout, args.step_timeout)
+                      vmm_args(args), args.vsock_path, args.append, args.timeout,
+                      args.step_timeout)
     tmp = session.make_tmp()
     try:
         initramfs = session.build_initramfs(tmp)

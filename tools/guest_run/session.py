@@ -44,7 +44,8 @@ class Job:
     smp: int = 2
     programs: str | None = None
     rootfs: str | None = None
-    devices: list = field(default_factory=list)
+    vmm_args: list = field(default_factory=list)    # 额外的设备和后端
+    vsock_path: str | None = None                   # vsock 的 unix socket，默认放在临时目录
     append: str = ""
     timeout: float = 600.0
     step_timeout: float = 120.0
@@ -109,6 +110,7 @@ class Session:
     def __init__(self, job, outdir, initramfs, tmp, steps=None):
         self.job, self.outdir, self.initramfs, self.tmp = job, outdir, initramfs, tmp
         self.steps = steps
+        self.vsock_path = job.vsock_path or os.path.join(tmp, "vsock")
         self.facts = verdict.Facts()
         self.reached = set()
         self.step_lock = threading.Lock()
@@ -125,7 +127,7 @@ class Session:
 
     def _listen(self, port):
         s = socket.socket(socket.AF_UNIX)
-        s.bind("%s_%d" % (os.path.join(self.tmp, "vsock"), port))
+        s.bind("%s_%d" % (self.vsock_path, port))
         s.listen(16)
         self.listeners[port] = s
         return s
@@ -146,8 +148,8 @@ class Session:
         os.makedirs(self.path("shared"), exist_ok=True)
         args = [VMM, "--mode", "linux", "--mem", job.mem, "--smp", str(job.smp), "--no-reboot",
                 "--monitor", os.path.join(self.tmp, "monitor"),
-                "--device", "virtio-vsock-pci,guest-cid=%d,uds-path=%s"
-                % (GUEST_CID, os.path.join(self.tmp, "vsock"))]
+                "--device", "virtio-vsock-pci,id=grunvsock,guest-cid=%d,uds-path=%s"
+                % (GUEST_CID, self.vsock_path)]
         args += self._share(self.path("shared"), "results")
         wrap = []
         if job.programs:
@@ -158,8 +160,7 @@ class Session:
         if job.rootfs:
             args += ["--drive", "id=grunroot,file=%s" % self._rootfs_copy(),
                      "--device", "virtio-blk-pci,drive=grunroot"]
-        for device in job.devices:
-            args += ["--device", device]
+        args += job.vmm_args
         append = "ignore_loglevel rdinit=/sbin/grun-agent memhp_default_state=online_movable"
         args += ["--append", " ".join(filter(None, [append, job.append])),
                  "--initrd", self.initramfs, job.kernel]
@@ -235,11 +236,22 @@ class Session:
                     return "exit" if proc.poll() is not None else "abort"
                 self._event(key, sel, output, mon)
 
+    def _accept_control(self, listener, sel):
+        conn, _ = listener.accept()
+        if self.ctl:
+            # guest 的 vsock 驱动重新初始化过，agent 重连：任务它已经有了
+            if self.ctl in sel.get_map():
+                sel.unregister(self.ctl)
+            self.ctl.close()
+            self.inbuf = b""
+        else:
+            conn.sendall(self._job_blob())
+        self.ctl = conn
+        sel.register(conn, selectors.EVENT_READ, "ctl")
+
     def _event(self, key, sel, output, mon):
         if key.data == "ctl-listen":
-            self.ctl, _ = key.fileobj.accept()
-            self.ctl.sendall(self._job_blob())
-            sel.register(self.ctl, selectors.EVENT_READ, "ctl")
+            self._accept_control(key.fileobj, sel)
         elif key.data == "sync-listen":
             conn, _ = key.fileobj.accept()
             t = threading.Thread(target=self._serve_sync, args=(conn, mon), daemon=True)
@@ -247,7 +259,10 @@ class Session:
             self.threads.append(t)
         else:
             assert self.ctl
-            data = self.ctl.recv(65536)
+            try:
+                data = self.ctl.recv(65536)
+            except ConnectionResetError:
+                data = b""
             if data:
                 self._control_data(data, output)
             else:
