@@ -60,6 +60,7 @@ tests/
 │   ├── mem_mutants.c       故意写错的 gpa_to_hva，共 9 份
 │   ├── mem_backend_test.c  --mem-backend 的属性与组合、memfd 与另一个映射双向可见且长度封死、hugetlb 的大小对齐和映射时预留、池不够时分配失败且不留残余、prealloc 后全部驻留
 │   ├── lock_test.c         锁的层级检查（违反时 abort）与让出
+│   ├── virtio_threads_test.c   virtqueue 分到几个 I/O 线程上处理（ThreadSanitizer 构建，真实的事件循环、PCI 总线、transport 和 virtio 核心，设备是测试自己的）：组之间互不等待，复位、禁用、收回 DMA、NEEDS_RESET 返回时没有线程还在用 guest 内存，数据面报错和中断向量的并发读写
 │   ├── io_bus_test.c       PIO/MMIO 注册、查找、分发
 │   ├── io_bus_mutants.c    故意写错的 dispatch，共 8 份
 │   ├── boot_tables_test.c  MP/ACPI/boot_params 字段检查，MP table 与 _PRT 的 PCI 中断路由一致，virtio-mmio 设备只在按 ACPI 发现时出现在 DSDT 里且窗口与中断描述正确
@@ -228,8 +229,7 @@ return T_SUMMARY();               // 打印 "N checks in C cases, M failed"
 
 被测代码会等一件事（回复、完成、退出）时，`main` 开头再写 `T_HANG_GUARD(秒数)`：它写错了就可能永远等下去，到时间后测试在当前用例上记失败并退出。不要直接用 `alarm()`，它只会让信号杀掉进程，看不出停在哪，变异测试也不认这种没有 `FAIL` 行的失败。
 
-单元测试一律用 ASan + UBSan 编译，而且带 `-fno-sanitize-recover=all`。
-最后这个开关是关键：默认 UBSan 只打一行警告然后继续跑，退出码仍是 0，等于没测。
+单元测试用 ASan + UBSan 编译（Makefile 的 `unit_test`），而且带 `-fno-sanitize-recover=all`。最后这个开关是关键：默认 UBSan 只打一行警告然后继续跑，退出码仍是 0，等于没测。考察几个线程同时访问同一份状态的测试改用 ThreadSanitizer（Makefile 的 `thread_test`），它和 ASan 不能用在同一个程序里；发现竞争时测试打印一行 `FAIL`，和断言失败一样判定。
 
 `unit.sh` 的判据是「退出码为 0」且「摘要里是 `0 failed`」且「输出里没有
 `AddressSanitizer` / `runtime error:`」——三条缺一不可，因为断言全过但

@@ -58,8 +58,8 @@ ROOT = Path(__file__).resolve().parent.parent
 SETS_DIR = ROOT / "tests" / "mutants"
 # 单元测试的构建只读这些路径
 COPY_PATHS = ["Makefile", "include", "src", "tests/unit"]
-# 单元测试的对象文件在这两个目录里
-OBJ_DIRS = ["build/asan", "build/tests"]
+# 单元测试的对象文件所在的目录
+OBJ_DIRS = ["build/asan", "build/tsan", "build/tests"]
 # e2e suite 还要 tests/ 下的公共脚本和 tools/ 里的 initramfs 构建脚本
 E2E_COPY_PATHS = ["Makefile", "include", "src", "tests", "tools"]
 # suite 用 build/ 下的 initramfs，复制过去免得每个副本都重新打包

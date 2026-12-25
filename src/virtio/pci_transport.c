@@ -75,9 +75,9 @@ static void vp_notify_config(struct virtio_dev *vd)
     lock_release(&vp->pci.irq_lock);
 }
 
-static bool vp_dma_enabled(struct virtio_dev *vd)
+static void vp_bus_master_changed(struct pci_device *d, bool on)
 {
-    return pci_bus_master_enabled(&to_vp(vd)->pci);
+    virtio_set_dma(((struct virtio_pci *)d)->vd, on);
 }
 
 static void vp_reset(struct virtio_dev *vd)
@@ -120,14 +120,25 @@ static void vp_msix_irqfd_changed(struct pci_device *d)
 static int vp_map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 {
     struct virtio_pci *vp = opaque;
+    enum gpa_status st;
 
-    return pci_dma_map(&vp->pci, gpa, len, hva);
+    /* 不用 pci_dma_map：它读配置空间，而数据面不持 io_lock */
+    if (vp->vd->dma_blocked) {
+        virtio_guest_warn(vp->vd, "DMA map GPA [0x%llx,+0x%llx) with bus master disabled refused",
+                          (unsigned long long)gpa, (unsigned long long)len);
+        return VMM_ERR_GUEST;
+    }
+    st = gpa_to_hva(vp->pci.bus->vm, gpa, len, hva);
+    if (st == GPA_OK)
+        return VMM_OK;
+    virtio_guest_warn(vp->vd, "DMA map GPA [0x%llx,+0x%llx): %s", (unsigned long long)gpa,
+                      (unsigned long long)len, gpa_status_str(st));
+    return VMM_ERR_GUEST;
 }
 
 static const struct virtio_transport_ops vp_transport_ops = {
     .notify_queue  = vp_notify_queue,
     .notify_config = vp_notify_config,
-    .dma_enabled   = vp_dma_enabled,
     .reset         = vp_reset,
     .queue_irqfd   = vp_queue_irqfd,
 };
@@ -554,6 +565,7 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     vd->transport_data = vp;
     vd->mem.map        = vp_map;
     vd->mem.opaque     = vp;
+    vd->dma_blocked    = true;      /* 上电时 Bus Master 是关着的 */
 
     d->name             = vd->name;
     d->vendor_id        = VIRTIO_PCI_VENDOR_ID;
@@ -569,6 +581,7 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     d->msix_bar         = VIRTIO_PCI_MSIX_BAR;
     d->msix_irqfd       = vp->irqfd;
     d->msix_irqfd_changed = vp_msix_irqfd_changed;
+    d->bus_master_changed = vp_bus_master_changed;
     d->bars[VIRTIO_PCI_BAR].type   = PCI_BAR_MEM32;
     d->bars[VIRTIO_PCI_BAR].size   = VIRTIO_PCI_BAR_SIZE;
     d->bars[VIRTIO_PCI_BAR].opaque = vp;

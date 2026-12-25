@@ -193,12 +193,6 @@ static void vub_notify_config(struct virtio_dev *vd)
         signal_fd(to_backend(vd)->ring[qi].err_fd);
 }
 
-static bool vub_dma_enabled(struct virtio_dev *vd)
-{
-    (void)vd;
-    return true;
-}
-
 static void vub_reset(struct virtio_dev *vd)
 {
     (void)vd;
@@ -207,7 +201,6 @@ static void vub_reset(struct virtio_dev *vd)
 static const struct virtio_transport_ops vub_transport = {
     .notify_queue  = vub_notify_queue,
     .notify_config = vub_notify_config,
-    .dma_enabled   = vub_dma_enabled,
     .reset         = vub_reset,
 };
 

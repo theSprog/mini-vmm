@@ -25,13 +25,20 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+/* 一个设备最多有这么多组队列，每组一把锁 */
+#define LOCK_QUEUE_GROUPS 32
+
 enum lock_rank {
     LOCK_VM = 1,        /* vm->io_lock：设备寄存器、PCI 配置、复位等控制操作 */
-    LOCK_SERIAL,        /* 一个 16550 */
+    /* virtio 设备的第 i 组队列在 LOCK_QUEUE + i，所以一个设备的各组只能按次序拿，两个
+     * 设备的组不能同时持有 */
+    LOCK_QUEUE,
+    LOCK_SERIAL = LOCK_QUEUE + LOCK_QUEUE_GROUPS,        /* 一个 16550 */
     LOCK_DEV_IRQ,       /* 一个设备的中断状态：ISR、MSI-X table、pending */
     LOCK_INTX,          /* PCI 总线上几个设备共用的 INTx 线 */
     LOCK_IRQCHIP,       /* 用户态的 PIC、IOAPIC、PIT */
     LOCK_GSI,           /* KVM GSI 路由表 */
+    LOCK_RANKS
 };
 
 struct ranked_lock {

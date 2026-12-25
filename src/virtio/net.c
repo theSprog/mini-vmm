@@ -215,7 +215,7 @@ static enum netdev_rx_result rx_broken(struct virtio_net *n, struct vq *q,
 {
     if (e)
         vq_fail_elem(q, e, why);
-    virtio_device_error(&n->vd, "a virtqueue is broken");
+    virtio_data_error(&n->vd, "a virtqueue is broken");
     return NETDEV_RX_DROPPED;
 }
 
@@ -286,7 +286,7 @@ enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
     enum netdev_rx_result r = NETDEV_RX_DROPPED;
     bool fixed;
 
-    lock_take(&n->vd.vm->io_lock);
+    virtio_queue_lock(&n->vd, 2 * qi);
     /* 不在用的那几对：TAP 队列摘下之前读出来的帧，见 virtio/net.h */
     if (qi >= n->pairs) {
         vmm_dbg("%s: dropped a frame from TAP queue %u, %u queue pairs in use",
@@ -308,7 +308,7 @@ enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
     if (r == NETDEV_RX_DONE && fixed)
         n->stats.rx_csum_fixed++;
 out:
-    lock_release(&n->vd.vm->io_lock);
+    virtio_queue_unlock(&n->vd, 2 * qi);
     return r;
 }
 
@@ -316,13 +316,13 @@ void virtio_net_rx_batch_end(void *opaque, unsigned qi)
 {
     struct virtio_net *n = opaque;
 
-    lock_take(&n->vd.vm->io_lock);
+    virtio_queue_lock(&n->vd, 2 * qi);
     if (n->rx_pushed[qi]) {
         n->rx_pushed[qi] = false;
         vq_flush(queue(n, 2 * qi));
         virtio_queue_notify(&n->vd, 2 * qi);
     }
-    lock_release(&n->vd.vm->io_lock);
+    virtio_queue_unlock(&n->vd, 2 * qi);
 }
 
 /* ------------------------------------------------------------------ */

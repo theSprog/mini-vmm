@@ -62,7 +62,7 @@ MUTANTS = [
         name="kick-stays-polled",
         breaks="the I/O thread must not consume kicks of a queue vhost processes",
         file=VIO,
-        old="    evl_mod(vd->loop, q->kick_fd, on ? 0 : EPOLLIN);\n",
+        old="    evl_mod(queue_loop(q), q->kick_fd, on ? 0 : EPOLLIN);\n",
         new="",
         tests=TV,
     ),

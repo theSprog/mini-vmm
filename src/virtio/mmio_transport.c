@@ -86,12 +86,6 @@ static void mio_notify_config(struct virtio_dev *vd)
     isr_raise(to_mio(vd), MMIO_INT_CONFIG);
 }
 
-static bool mio_dma_enabled(struct virtio_dev *vd)
-{
-    (void)vd;
-    return true;
-}
-
 static void mio_reset(struct virtio_dev *vd)
 {
     struct virtio_mmio *mio = to_mio(vd);
@@ -126,7 +120,6 @@ static int mio_map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
 static const struct virtio_transport_ops mio_transport_ops = {
     .notify_queue  = mio_notify_queue,
     .notify_config = mio_notify_config,
-    .dma_enabled   = mio_dma_enabled,
     .reset         = mio_reset,
     .queue_irqfd   = mio_queue_irqfd,
 };

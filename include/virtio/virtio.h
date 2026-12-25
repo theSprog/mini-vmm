@@ -27,13 +27,26 @@
  * 忽略并记诊断：spec 没有规定设备此时的反应，忽略使设备状态只经过合法的
  * 迁移，后面的代码不必考虑别的组合。
  *
- * 线程模型：kick 在 vCPU 线程上到达（持 io_lock），只检查后写队列的 eventfd；
- * 请求在 I/O 线程的回调里处理，同样持 io_lock。驱动写 status=0 时也持这把锁，
- * 所以写返回时设备已经停止访问队列和 buffer，驱动可以马上收回内存。
- * 一次回调处理的请求数由设备自己限制（handle_queue 返回 true 表示没处理完），
- * 没处理完就重新写 eventfd、把锁让给等着的线程（lock.h）再来。否则 guest 的一个 vCPU 不停往队列里
- * 放请求，就能让 I/O 线程一直占着 io_lock，别的 vCPU 的设备访问、其他后端、
- * monitor 全部停住。
+ * 线程模型分两面：
+ *   - 控制面：驱动读写寄存器、复位、设备主动改配置，持 vm->io_lock。kick 也在 vCPU
+ *     线程上到达，只检查后写队列的 eventfd。
+ *   - 数据面：处理一个队列，持这个队列的锁。设备可以把队列分成组（struct
+ *     virtio_queue_group），每组一把锁、由一个事件循环处理，不同的组可以同时进行。没有
+ *     分组的队列用 io_lock 和主循环，和控制面串行。
+ *
+ * 数据面要看的状态有 status、队列的启停、协商结果、DMA 是否允许，以及设备类型自己
+ * 声明的那些。控制面在 virtio_pause 和 virtio_resume 之间改它们：pause 拿齐设备各组的
+ * 锁，所以数据面持自己那一组的锁、控制面持 io_lock，读到的都是一致的值。驱动写
+ * status=0 也走 pause，写返回时设备已经停止访问队列和 buffer，驱动可以马上收回内存。
+ *
+ * 锁的次序是先 io_lock 后组锁，数据面因此不能拿 io_lock，也就不能自己改 status。它发现
+ * 队列坏了时只记下原因（virtio_data_error），设备从这一刻起不再处理任何队列；放开组锁
+ * 之后，virtio_queue_unlock 再到控制面去置 NEEDS_RESET。
+ *
+ * 一次回调处理的请求数由设备自己限制（handle_queue 返回 true 表示没处理完），没处理完
+ * 就重新写 eventfd、把锁让给等着的线程（lock.h）再来。否则 guest 的一个 vCPU 不停往
+ * 队列里放请求，I/O 线程就一直占着锁，等着 pause 的 vCPU 停在 io_lock 里面，别的 vCPU
+ * 的设备访问、其他后端、monitor 也跟着全部停住。
  *
  * 队列交给进程外处理（offloaded，例如 vhost-vdpa）时，本层仍然管寄存器、
  * 状态机和参数检查，但不碰环：
@@ -58,9 +71,11 @@
 #ifndef VMM_VIRTIO_VIRTIO_H
 #define VMM_VIRTIO_VIRTIO_H
 
+#include <stdatomic.h>
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "lock.h"
 #include "virtio/virtqueue.h"
 
 struct event_loop;
@@ -70,19 +85,18 @@ struct vmm_vm;
 /* 够 virtio-blk 给每个 vCPU 一个队列 */
 #define VIRTIO_MAX_QUEUES 32
 
-/* 下面的回调都在持 io_lock 时调用 */
+/* handle_queue 是数据面，其余是控制面，持 io_lock。accept_features、reset 和 driver_ok
+ * 调用时整个设备处于 virtio_pause 之中，可以直接改数据面要看的状态 */
 struct virtio_dev_ops {
-    /* I/O 线程上调用，设备处于 DRIVER_OK，队列已启用且没坏。按 virtqueue.h
-     * 的标准循环处理队列 qi。返回 true 表示因为处理够了一批而停下、队列里
+    /* 在队列所在组的事件循环上、持队列的锁调用，设备处于 DRIVER_OK，队列已启用且没坏。
+     * 按 virtqueue.h 的标准循环处理队列 qi。返回 true 表示因为处理够了一批而停下、队列里
      * 可能还有请求。offloaded 的设备为 NULL */
     bool (*handle_queue)(struct virtio_dev *vd, unsigned qi);
-    /* 可选。驱动置 FEATURES_OK 时、本层的检查通过之后调用，持 io_lock。
-     * 设备检查自己的 feature 之间的依赖（spec 2.2.1 的 “requires”），返回
+    /* 可选。驱动置 FEATURES_OK 时、本层的检查通过之后调用。设备检查自己的 feature 之间的依赖（spec 2.2.1 的 “requires”），返回
      * false 拒绝；返回 true 时这组 feature 就是协商结果，设备据此设置自己的
      * 状态 */
     bool (*accept_features)(struct virtio_dev *vd, uint64_t features);
-    /* 可选。设备复位（驱动写 0、整机复位）时调用，持 io_lock，清掉设备类型
-     * 自己的状态 */
+    /* 可选。设备复位（驱动写 0、整机复位）时调用，清掉设备类型自己的状态 */
     void (*reset)(struct virtio_dev *vd);
     /* 可选。驱动置上 DRIVER_OK、vd->status 已经更新之后调用。出错时设备
      * 自己调 virtio_device_error */
@@ -98,14 +112,13 @@ struct virtio_dev_ops {
     void (*irq_routing_changed)(struct virtio_dev *vd);
 };
 
-/* transport 提供给本层的服务，都在持 io_lock 时调用 */
+/* transport 提供给本层的服务，除 notify_queue 外都在持 io_lock 时调用 */
 struct virtio_transport_ops {
-    /* 发一次 used buffer 通知（已经过通知抑制判断） */
+    /* 发一次 used buffer 通知（已经过通知抑制判断）。持队列 qi 的锁调用，不同的队列可以
+     * 同时进来 */
     void (*notify_queue)(struct virtio_dev *vd, unsigned qi);
     /* 发一次配置变更通知 */
     void (*notify_config)(struct virtio_dev *vd);
-    /* 设备此刻能不能访问 guest 内存（PCI 的 Bus Master 位） */
-    bool (*dma_enabled)(struct virtio_dev *vd);
     /* 设备复位：撤销中断，清掉 transport 自己的寄存器 */
     void (*reset)(struct virtio_dev *vd);
     /* 一个 eventfd，写一次就等于此刻对队列 qi 调一次 notify_queue，并且由
@@ -118,9 +131,16 @@ struct virtio_transport_ops {
 /* 三块环地址寄存器的下标，spec 的名字是 Descriptor / Driver / Device Area */
 enum virtio_ring_part { VIRTIO_RING_DESC, VIRTIO_RING_DRIVER, VIRTIO_RING_DEVICE };
 
+/* 一起处理的一组队列，见文件头“线程模型” */
+struct virtio_queue_group {
+    struct event_loop *loop;        /* 由设备填写，NULL 表示主循环 */
+    struct ranked_lock lock;
+};
+
 struct virtio_queue {
     struct vq          vq;
     struct virtio_dev *vd;
+    struct virtio_queue_group *group;   /* 由设备在 virtio_init 之前填写，NULL 表示不分组 */
     int                kick_fd;     /* eventfd：vCPU 线程通知 I/O 线程 */
     uint16_t           max_size;    /* 设备支持的最大 Queue Size */
     uint16_t           size;        /* 驱动可以改小；复位回到 max_size */
@@ -150,11 +170,16 @@ struct virtio_dev {
     /* 提供 VIRTIO_F_RING_PACKED。设备代码不用管它，ring 格式只有 virtqueue
      * 知道；offloaded 时 ring 格式由进程外的处理方决定，这里不起作用 */
     bool                         ring_packed;
+    /* 队列的分组，queues[].group 指向其中的前 nr_groups 个 */
+    struct virtio_queue_group    groups[VIRTIO_MAX_QUEUES];
+    unsigned                     nr_groups;
 
     /* 由 transport 在 virtio_init 之前填写 */
     const struct virtio_transport_ops *transport;
     void                              *transport_data;
     struct vq_mem                      mem;
+    /* 设备此刻不能访问 guest 内存（PCI 的 Bus Master 关着），之后用 virtio_set_dma 改 */
+    bool                               dma_blocked;
 
     /* 由本层维护 */
     struct vmm_vm      *vm;
@@ -162,6 +187,9 @@ struct virtio_dev {
     uint8_t             status;
     uint64_t            driver_features;    /* 驱动写进来的，可能含无效位 */
     bool                driver_features_high;   /* 驱动接受过 64 位以上的 feature */
+    unsigned            pause_depth;
+    /* 数据面记下的、还没有置 NEEDS_RESET 的错误，没有时为 NULL */
+    _Atomic(const char *) failure;
     struct virtio_queue queues[VIRTIO_MAX_QUEUES];
 };
 
@@ -174,6 +202,14 @@ int  virtio_init(struct virtio_dev *vd, struct vmm_vm *vm,
 /* 回到刚初始化完的状态：status=0、feature 清空、队列停用。驱动写 status=0
  * 和整机复位都走这里 */
 void virtio_reset(struct virtio_dev *vd);
+
+/* 停下设备的数据面，返回时各组都没有在处理，也不会开始，直到 virtio_resume。持 io_lock
+ * 调用，可以嵌套，中间不能放开 io_lock。一个线程不能同时停两个设备 */
+void virtio_pause(struct virtio_dev *vd);
+void virtio_resume(struct virtio_dev *vd);
+
+/* 设备能不能访问 guest 内存。返回时按旧值进行的访问都已结束 */
+void virtio_set_dma(struct virtio_dev *vd, bool allowed);
 
 /* ---- transport 把驱动的寄存器访问翻译成下面的调用 ---- */
 
@@ -212,7 +248,12 @@ bool     virtio_config_write(struct virtio_dev *vd, unsigned off, unsigned len,
 
 /* ---- 设备语义调用 ---- */
 
-/* 队列 qi 此刻能不能处理：设备处于 DRIVER_OK 且没有要求复位，队列已启用、
+/* 在 handle_queue 之外访问队列 qi 时（例如后端送来数据）持有它的锁，进来时不能持有别的
+ * 锁。unlock 时如果数据面出过错，还会去拿 io_lock 置 NEEDS_RESET */
+void virtio_queue_lock(struct virtio_dev *vd, unsigned qi);
+void virtio_queue_unlock(struct virtio_dev *vd, unsigned qi);
+
+/* 队列 qi 此刻能不能处理，持它的锁或 io_lock 时调用：设备处于 DRIVER_OK 且没有要求复位，队列已启用、
  * 没坏，Bus Master 开着。handle_queue 由本层检查过才调用；设备在别的时机
  * （例如后端送来数据）访问队列之前自己调用它 */
 bool virtio_queue_live(struct virtio_dev *vd, unsigned qi);
@@ -237,10 +278,12 @@ void virtio_config_changed(struct virtio_dev *vd);
 /* queue_irqfd 的结果可能变了，转给设备的 irq_routing_changed */
 void virtio_irq_routing_changed(struct virtio_dev *vd);
 
-/* 设备进入需要复位才能恢复的状态。why 是英文短语。handle_queue 里队列坏掉
- * 不用设备自己调，返回后本层会检查；别的时机访问队列时由设备检查 vq_broken
- * 后调用 */
+/* 设备进入需要复位才能恢复的状态。why 是英文短语。控制面用 virtio_device_error，持
+ * io_lock，返回时 NEEDS_RESET 已经置上；数据面用 virtio_data_error，持某个队列的锁，放开
+ * 锁之后才置，why 要一直有效。handle_queue 里正在处理的那个队列坏掉不用设备自己调，返回
+ * 后本层会检查；别的时机访问队列时由设备检查 vq_broken 后调用 */
 void virtio_device_error(struct virtio_dev *vd, const char *why);
+void virtio_data_error(struct virtio_dev *vd, const char *why);
 
 /* ---- 诊断 ---- */
 

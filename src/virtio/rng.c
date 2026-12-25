@@ -57,7 +57,7 @@ static bool rng_handle_queue(struct virtio_dev *vd, unsigned qi)
             }
             written = fill(&e);
             if (!written) {
-                virtio_device_error(vd, "no entropy from the host");
+                virtio_data_error(vd, "no entropy from the host");
                 return false;
             }
             vq_push(q, &e, written);

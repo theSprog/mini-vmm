@@ -121,11 +121,10 @@ static unsigned g_notify[VIRTIO_MAX_QUEUES];
 static unsigned g_notify_config;
 static void t_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_notify[qi]++; }
 static void t_notify_config(struct virtio_dev *vd) { (void)vd; g_notify_config++; }
-static bool t_dma(struct virtio_dev *vd) { (void)vd; return true; }
 static void t_reset(struct virtio_dev *vd) { (void)vd; }
 static const struct virtio_transport_ops t_ops = {
     .notify_queue = t_notify_queue, .notify_config = t_notify_config,
-    .dma_enabled = t_dma, .reset = t_reset,
+    .reset = t_reset,
 };
 
 /* chardev 替身。room 是还能写下的字节数，写满之后 chardev_write 返回较少的

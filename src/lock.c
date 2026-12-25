@@ -4,11 +4,8 @@
 #include "vmm.h"
 #include "lock.h"
 
-/* 够持有每一层各一把 */
-#define MAX_HELD  8
-
-/* 本线程持有的锁，按拿的先后，因而层级递增，最后一项最内层 */
-static _Thread_local struct ranked_lock *t_held[MAX_HELD];
+/* 本线程持有的锁，按拿的先后，因而层级严格递增，最后一项最内层，总数不超过层数 */
+static _Thread_local struct ranked_lock *t_held[LOCK_RANKS];
 static _Thread_local unsigned t_nr_held;
 
 void lock_init(struct ranked_lock *l, int rank, const char *name)
@@ -35,10 +32,6 @@ static void check_order(const struct ranked_lock *l)
     if (top && l->rank <= top->rank) {
         vmm_err("lock order violation: taking %s (rank %d) while holding %s (rank %d)",
                 l->name, l->rank, top->name, top->rank);
-        abort();
-    }
-    if (t_nr_held == MAX_HELD) {
-        vmm_err("lock: %u locks held while taking %s", t_nr_held, l->name);
         abort();
     }
 }

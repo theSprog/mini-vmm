@@ -205,12 +205,11 @@ static unsigned g_notify[VIRTIO_MAX_QUEUES], g_notify_config;
 static int g_irqfd = -1;            /* transport 给队列 0 的 irqfd */
 static void t_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_notify[qi]++; }
 static void t_notify_config(struct virtio_dev *vd) { (void)vd; g_notify_config++; }
-static bool t_dma(struct virtio_dev *vd) { (void)vd; return true; }
 static void t_reset(struct virtio_dev *vd) { (void)vd; }
 static int  t_irqfd(struct virtio_dev *vd, unsigned qi) { (void)vd; return qi ? -1 : g_irqfd; }
 static const struct virtio_transport_ops t_ops = {
     .notify_queue = t_notify_queue, .notify_config = t_notify_config,
-    .dma_enabled = t_dma, .reset = t_reset, .queue_irqfd = t_irqfd,
+    .reset = t_reset, .queue_irqfd = t_irqfd,
 };
 
 /* ------------------------------------------------------------------ */

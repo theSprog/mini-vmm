@@ -340,6 +340,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/virtqueue_packed_test \
              $(BUILD)/tests/virtio_pci_test \
              $(BUILD)/tests/virtio_mmio_test \
+             $(BUILD)/tests/virtio_threads_test \
              $(BUILD)/tests/virtio_blk_test \
              $(BUILD)/tests/hostdir_test \
              $(BUILD)/tests/fuse_server_test \
@@ -399,6 +400,22 @@ $(BUILD)/tests/$(1): $(call test_objs,tests/unit/$(1).c $(2))
 UNIT_OBJS += $(call test_objs,tests/unit/$(1).c $(2))
 endef
 
+# 多线程的单元测试：参数同上，用 ThreadSanitizer 编译。它和 ASan 不能用在同一个程序里，所以
+# 对象文件单独放在 build/tsan/。-Wno-tsan：它不认识单独的 fence，会把靠 fence 建立的次序当
+# 成没有，也就是只会误报、不会漏报；virtqueue 的 fence 两边都是原子访问，不会误报
+CFLAGS_TSAN := $(patsubst -fsanitize=%,-fsanitize=thread,$(CFLAGS_TEST)) -Wno-tsan
+$(BUILD)/tsan/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS_TSAN) -MMD -MP -c -o $@ $<
+
+tsan_objs = $(patsubst %.c,$(BUILD)/tsan/%.o,$(1))
+define thread_test
+$(BUILD)/tests/$(1): $(call tsan_objs,tests/unit/$(1).c $(2))
+	@mkdir -p $$(dir $$@)
+	$$(CC) $$(CFLAGS_TSAN) -o $$@ $$^ -lpthread
+UNIT_OBJS += $(call tsan_objs,tests/unit/$(1).c $(2))
+endef
+
 $(eval $(call unit_test,boot_tables_test,src/boot/mptable.c src/boot/acpi.c src/boot/zeropage.c \
         src/boot/aml.c src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
 
@@ -445,6 +462,9 @@ $(eval $(call unit_test,virtio_pci_test,src/pci/pci.c src/pci/msi.c src/io_bus.c
 $(eval $(call unit_test,virtio_mmio_test,src/virtio/mmio_transport.c src/virtio/bind.c \
         src/virtio/pci_transport.c src/pci/pci.c src/pci/msi.c src/io_bus.c src/lock.c \
         src/virtio/virtio.c $(VQ_SRCS) src/virtio/rng.c src/opts.c))
+$(eval $(call thread_test,virtio_threads_test,src/pci/pci.c src/pci/msi.c src/io_bus.c \
+        src/lock.c src/io/event_loop.c src/virtio/virtio.c $(VQ_SRCS) \
+        src/virtio/pci_transport.c src/opts.c))
 $(eval $(call unit_test,virtio_blk_test,src/virtio/blk.c src/virtio/blk_device.c \
         src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c src/lock.c \
         src/opts.c))

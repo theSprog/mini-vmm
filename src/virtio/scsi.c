@@ -132,7 +132,7 @@ static void drain_requests(struct virtio_scsi *s)
             if (!virtio_msgq_run(&s->req, &s->vd, qi))
                 break;
         if (vq_broken(&s->vd.queues[qi].vq))
-            virtio_device_error(&s->vd, "request queue is broken");
+            virtio_data_error(&s->vd, "request queue is broken");
     }
 }
 

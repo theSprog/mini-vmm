@@ -10,6 +10,13 @@
 #include "mem_backend.h"
 #include "mem_plug.h"
 
+/* 设备的数据面不持 io_lock 就会查，所以读写都用原子操作。relaxed 就够：驱动插拔之后再把
+ * 这段内存交给设备，中间要经过队列，次序由队列保证 */
+static bool is_plugged(const struct mem_blocks *b, uint64_t i)
+{
+    return __atomic_load_n(&b->plugged[i], __ATOMIC_RELAXED);
+}
+
 uint64_t mem_plug_run(const struct vmm_mem_slot *s, uint64_t gpa, uint64_t max, bool *plugged)
 {
     const struct mem_blocks *b = s->blocks;
@@ -22,10 +29,10 @@ uint64_t mem_plug_run(const struct vmm_mem_slot *s, uint64_t gpa, uint64_t max, 
         return max;
     }
     i = (gpa - s->gpa) / b->block_size;
-    *plugged = b->plugged[i];
+    *plugged = is_plugged(b, i);
     /* 第一块可能从中间开始，最后一块可能只要前一半 */
     for (stop = s->gpa + (i + 1) * b->block_size;
-         stop < gpa + max && b->plugged[(stop - s->gpa) / b->block_size] == *plugged;
+         stop < gpa + max && is_plugged(b, (stop - s->gpa) / b->block_size) == *plugged;
          stop += b->block_size)
         ;
     return stop - gpa < max ? stop - gpa : max;
@@ -121,7 +128,7 @@ static void set_plugged(struct vmm_mem_slot *s, uint64_t gpa, uint64_t len, bool
     uint64_t i = (gpa - s->gpa) / b->block_size, n = len / b->block_size;
 
     for (; n; i++, n--)
-        b->plugged[i] = plugged;
+        __atomic_store_n(&b->plugged[i], plugged, __ATOMIC_RELAXED);
     b->plugged_size += plugged ? len : -len;
 }
 

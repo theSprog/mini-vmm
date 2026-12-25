@@ -103,14 +103,13 @@ static unsigned drv_io_run(void)
 
 static void drv_notify_queue(struct virtio_dev *vd, unsigned qi) { (void)vd; g_notify[qi]++; }
 static void drv_notify_config(struct virtio_dev *vd) { (void)vd; g_notify_config++; }
-static bool drv_dma_enabled(struct virtio_dev *vd) { (void)vd; return true; }
 static void drv_transport_reset(struct virtio_dev *vd) { (void)vd; }
 static int g_drv_irqfd = -1;
 static int drv_queue_irqfd(struct virtio_dev *vd, unsigned qi) { (void)vd; (void)qi; return g_drv_irqfd; }
 
 static const struct virtio_transport_ops g_drv_transport = {
     .notify_queue = drv_notify_queue, .notify_config = drv_notify_config,
-    .dma_enabled = drv_dma_enabled, .reset = drv_transport_reset, .queue_irqfd = drv_queue_irqfd,
+    .reset = drv_transport_reset, .queue_irqfd = drv_queue_irqfd,
 };
 
 /* ------------------------------------------------------------------ */

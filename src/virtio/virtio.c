@@ -1,7 +1,6 @@
 /* src/virtio/virtio.c — virtio 设备状态机、feature 协商、队列启停与 kick
  *
- * 分层和线程模型见 include/virtio/virtio.h。除 virtio_init 外的函数都在持有
- * vm->io_lock 时调用。 */
+ * 分层和线程模型见 include/virtio/virtio.h。 */
 #include <errno.h>
 #include <pthread.h>
 #include <string.h>
@@ -41,7 +40,86 @@ static uint64_t offered(const struct virtio_dev *vd)
 static bool device_live(const struct virtio_dev *vd)
 {
     return (vd->status & VIRTIO_CONFIG_S_DRIVER_OK) &&
-           !(vd->status & (VIRTIO_CONFIG_S_NEEDS_RESET | VIRTIO_CONFIG_S_FAILED));
+           !(vd->status & (VIRTIO_CONFIG_S_NEEDS_RESET | VIRTIO_CONFIG_S_FAILED)) &&
+           !atomic_load(&vd->failure);
+}
+
+/* ------------------------------------------------------------------ */
+/* 数据面的锁                                                          */
+/* ------------------------------------------------------------------ */
+
+_Static_assert(VIRTIO_MAX_QUEUES <= LOCK_QUEUE_GROUPS, "one lock rank per queue group");
+
+static struct ranked_lock *queue_lock(const struct virtio_queue *q)
+{
+    return q->group ? &q->group->lock : &q->vd->vm->io_lock;
+}
+
+static struct event_loop *queue_loop(const struct virtio_queue *q)
+{
+    return q->group && q->group->loop ? q->group->loop : q->vd->loop;
+}
+
+void virtio_pause(struct virtio_dev *vd)
+{
+    unsigned i;
+
+    if (vd->pause_depth++)
+        return;
+    for (i = 0; i < vd->nr_groups; i++)
+        lock_take(&vd->groups[i].lock);
+}
+
+void virtio_resume(struct virtio_dev *vd)
+{
+    unsigned i;
+
+    if (--vd->pause_depth)
+        return;
+    for (i = 0; i < vd->nr_groups; i++)
+        lock_release(&vd->groups[i].lock);
+}
+
+void virtio_queue_lock(struct virtio_dev *vd, unsigned qi)
+{
+    lock_take(queue_lock(&vd->queues[qi]));
+}
+
+/* 放开组锁和拿到 io_lock 之间驱动可能已经复位了设备，复位时 failure 一起清掉，这里就没有
+ * 要报的了 */
+static void report_failure(struct virtio_dev *vd)
+{
+    const char *why;
+
+    lock_take(&vd->vm->io_lock);
+    virtio_pause(vd);
+    why = atomic_exchange(&vd->failure, NULL);
+    if (why)
+        virtio_device_error(vd, why);
+    virtio_resume(vd);
+    lock_release(&vd->vm->io_lock);
+}
+
+void virtio_queue_unlock(struct virtio_dev *vd, unsigned qi)
+{
+    lock_release(queue_lock(&vd->queues[qi]));
+    if (atomic_load(&vd->failure))
+        report_failure(vd);
+}
+
+void virtio_data_error(struct virtio_dev *vd, const char *why)
+{
+    const char *none = NULL;
+
+    /* 只留第一个原因，后面的往往是它引起的 */
+    atomic_compare_exchange_strong(&vd->failure, &none, why);
+}
+
+void virtio_set_dma(struct virtio_dev *vd, bool allowed)
+{
+    virtio_pause(vd);
+    vd->dma_blocked = !allowed;
+    virtio_resume(vd);
 }
 
 /* ------------------------------------------------------------------ */
@@ -113,7 +191,9 @@ static void set_needs_reset(struct virtio_dev *vd)
 void virtio_device_error(struct virtio_dev *vd, const char *why)
 {
     virtio_guest_warn(vd, "device needs reset: %s", why);
+    virtio_pause(vd);
     set_needs_reset(vd);
+    virtio_resume(vd);
 }
 
 /* eventfd 是非阻塞的，计数加到上限时写会返回 EAGAIN。那时计数不为 0，I/O
@@ -141,15 +221,10 @@ static void start(struct virtio_dev *vd)
             queue_signal(&vd->queues[i]);
 }
 
-void virtio_set_status(struct virtio_dev *vd, uint8_t val)
+/* 驱动写了一个非 0 的 status。设备已暂停 */
+static void status_advance(struct virtio_dev *vd, uint8_t val)
 {
     uint8_t old = vd->status, add;
-
-    if (val == 0) {
-        virtio_reset(vd);
-        vmm_dbg("%s: status 0x%02x -> 0 (driver reset)", vd->name, old);
-        return;
-    }
 
     if (old & ~val & DRIVER_STATUS_BITS)
         virtio_guest_warn(vd, "status write 0x%02x would clear bits of 0x%02x, kept", val, old);
@@ -177,12 +252,25 @@ void virtio_set_status(struct virtio_dev *vd, uint8_t val)
     }
 }
 
-/* 本层和设备类型的状态，不含 transport */
+void virtio_set_status(struct virtio_dev *vd, uint8_t val)
+{
+    if (val == 0) {
+        vmm_dbg("%s: status 0x%02x -> 0 (driver reset)", vd->name, vd->status);
+        virtio_reset(vd);
+        return;
+    }
+    virtio_pause(vd);
+    status_advance(vd, val);
+    virtio_resume(vd);
+}
+
+/* 本层和设备类型的状态，不含 transport。设备已暂停 */
 static void device_reset(struct virtio_dev *vd)
 {
     unsigned i;
 
     vd->status = 0;
+    atomic_store(&vd->failure, NULL);
     vd->driver_features = 0;
     vd->driver_features_high = false;
     for (i = 0; i < vd->nr_queues; i++)
@@ -193,8 +281,10 @@ static void device_reset(struct virtio_dev *vd)
 
 void virtio_reset(struct virtio_dev *vd)
 {
+    virtio_pause(vd);
     device_reset(vd);
     vd->transport->reset(vd);
+    virtio_resume(vd);
 }
 
 /* ------------------------------------------------------------------ */
@@ -262,11 +352,13 @@ void virtio_queue_enable(struct virtio_dev *vd, unsigned qi)
         virtio_guest_warn(vd, "queue %u: enabled before FEATURES_OK, ignored", qi);
         return;
     }
-    if (vq_enable(&q->vq, &cfg, &vd->mem) != VMM_OK) {
+    virtio_pause(vd);
+    q->enabled = vq_enable(&q->vq, &cfg, &vd->mem) == VMM_OK;
+    virtio_resume(vd);
+    if (!q->enabled) {
         virtio_device_error(vd, "the driver enabled a queue with bad parameters");
         return;
     }
-    q->enabled = true;
     vmm_dbg("%s: queue %u enabled, size %u, desc 0x%llx avail 0x%llx used 0x%llx",
             vd->name, qi, cfg.num, (unsigned long long)cfg.desc_gpa,
             (unsigned long long)cfg.avail_gpa, (unsigned long long)cfg.used_gpa);
@@ -276,9 +368,11 @@ void virtio_queue_disable(struct virtio_dev *vd, unsigned qi)
 {
     struct virtio_queue *q = &vd->queues[qi];
 
+    virtio_pause(vd);
     vq_reset(&q->vq);
-    q->size    = q->max_size;
     q->enabled = false;
+    virtio_resume(vd);
+    q->size = q->max_size;
     memset(q->addr, 0, sizeof(q->addr));
     /* kick_fd 里可能还有没处理的计数，不必清：回调看到队列没启用就什么都不做，
      * 多一次空转不影响重新启用后的队列 */
@@ -358,11 +452,11 @@ bool virtio_queue_live(struct virtio_dev *vd, unsigned qi)
     const struct virtio_queue *q = &vd->queues[qi];
 
     return device_live(vd) && q->enabled && !vq_broken(&q->vq) &&
-           vd->transport->dma_enabled(vd);
+           !vd->dma_blocked;
 }
 
-/* 处理一批。持 io_lock */
-static void queue_run(struct virtio_queue *q)
+/* 处理一批，持 q 的锁。返回 true 表示还有请求，已经安排好下一轮 */
+static bool queue_run(struct virtio_queue *q)
 {
     struct virtio_dev *vd = q->vd;
     unsigned qi = (unsigned)(q - vd->queues);
@@ -372,35 +466,39 @@ static void queue_run(struct virtio_queue *q)
      * 可能刚交给进程外。这时吃掉的计数不影响处理方：它靠 eventfd 的唤醒
      * 得知 kick，不看计数 */
     if (!device_live(vd) || !q->enabled || q->offloaded)
-        return;
+        return false;
     /* 环是启用时映射的，Bus Master 之后被关掉时不能再用 */
-    if (!vd->transport->dma_enabled(vd)) {
+    if (vd->dma_blocked) {
         virtio_guest_warn(vd, "queue %u: notification with bus master disabled ignored", qi);
-        return;
+        return false;
     }
     more = vd->ops->handle_queue(vd, qi);
-    if (vq_broken(&q->vq))
-        virtio_device_error(vd, "a virtqueue is broken");
-    else if (more) {
-        queue_signal(q);
-        lock_yield(&vd->vm->io_lock);
+    if (vq_broken(&q->vq)) {
+        virtio_data_error(vd, "a virtqueue is broken");
+        return false;
     }
+    if (more)
+        queue_signal(q);
+    return more;
 }
 
 static void queue_on_kick(void *opaque, int fd, uint32_t events)
 {
     struct virtio_queue *q = opaque;
+    struct virtio_dev *vd = q->vd;
+    unsigned qi = (unsigned)(q - vd->queues);
     uint64_t n;
 
     (void)events;
     if (read(fd, &n, sizeof(n)) != sizeof(n)) {
         if (errno != EAGAIN)
-            vmm_err("%s: read(eventfd) failed: %s", q->vd->name, strerror(errno));
+            vmm_err("%s: read(eventfd) failed: %s", vd->name, strerror(errno));
         return;
     }
-    lock_take(&q->vd->vm->io_lock);
-    queue_run(q);
-    lock_release(&q->vd->vm->io_lock);
+    virtio_queue_lock(vd, qi);
+    if (queue_run(q))
+        lock_yield(queue_lock(q));
+    virtio_queue_unlock(vd, qi);
 }
 
 void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
@@ -409,8 +507,10 @@ void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
 
     if (q->offloaded == on)
         return;
+    virtio_pause(vd);
     q->offloaded = on;
-    evl_mod(vd->loop, q->kick_fd, on ? 0 : EPOLLIN);
+    virtio_resume(vd);
+    evl_mod(queue_loop(q), q->kick_fd, on ? 0 : EPOLLIN);
 }
 
 int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loop)
@@ -424,6 +524,8 @@ int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loo
     }
     vd->vm = vm;
     vd->loop = loop;
+    for (i = 0; i < vd->nr_groups; i++)
+        lock_init(&vd->groups[i].lock, LOCK_QUEUE + (int)i, vd->name);
     for (i = 0; i < vd->nr_queues; i++) {
         struct virtio_queue *q = &vd->queues[i];
 
@@ -436,7 +538,7 @@ int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loo
         }
         if (vd->offloaded)
             continue;
-        r = evl_add(loop, q->kick_fd, EPOLLIN, queue_on_kick, q);
+        r = evl_add(queue_loop(q), q->kick_fd, EPOLLIN, queue_on_kick, q);
         if (r != VMM_OK) {
             vmm_err("%s: cannot register the queue %u eventfd with the event loop: %d",
                     vd->name, i, r);

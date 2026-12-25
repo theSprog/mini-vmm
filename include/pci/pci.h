@@ -288,6 +288,10 @@ struct pci_device {
     /* 可选。某一项的 irqfd 挂上或摘下之后调用，持 io_lock、不持 irq_lock。把 irqfd 交给
      * 内核后端直接写的设备据此重新查 pci_msix_irqfd */
     void (*msix_irqfd_changed)(struct pci_device *dev);
+    /* 可选。guest 改了 command 的 Bus Master 位之后、整机复位关掉它之前调用，持 io_lock、不
+     * 持 irq_lock。数据面不持 io_lock 的设备不能直接读 cfg，据此把自己的那份状态改过来，
+     * 关掉时等正在进行的访问结束再返回 */
+    void (*bus_master_changed)(struct pci_device *dev, bool on);
     struct pci_vcap *vcaps;        /* 生命周期同设备；没有时 nr_vcaps 为 0 */
     unsigned nr_vcaps;
     /* 配置空间访问的回调，可以为 NULL，见文件头。持 io_lock 调用，reg 和

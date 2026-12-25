@@ -18,9 +18,12 @@
  * 所以顺序固定：插上时先改状态再通知；拔出时先改状态、通知，等所有监听者都放手之后才还页。
  *
  * 限制：guest 的 CPU 访问没有插上的块不会被拦住，只会得到新分配的零页，多占 host 内存。要拦
- * 住得让 memslot 跟着块增减，而改 memslot 会让别的 vCPU 短暂看不到相邻的内存。
+ * 住得让 memslot 跟着块增减，而改 memslot 会让别的 vCPU 短暂看不到相邻的内存。本进程里正在
+ * 执行的设备请求也是这样：驱动把它的 buffer 所在的块拔出时，它照常写完。HVA 一直有效，
+ * 所以两种情况都不会访问到别的内存。
  *
- * 除了 mem_plug_add 和 mem_add_listener（启动时），都在持 vm->io_lock 时调用。
+ * mem_plug_add 和 mem_add_listener 在启动时调用。之后改动插拔状态要持 vm->io_lock；
+ * mem_plug_run（也就是 gpa_to_hva）和 mem_next_range 在任意线程上都可以调用。
  */
 #ifndef VMM_MEM_PLUG_H
 #define VMM_MEM_PLUG_H

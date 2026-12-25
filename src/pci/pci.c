@@ -253,13 +253,14 @@ void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
 {
     struct pci_device *d = find_dev(bus, busno, devfn);
     unsigned i, end = reg + size;
-    bool cmd, msi, msix;
+    bool cmd, msi, msix, master;
 
     if (!d || !access_ok(reg, size))
         return;
     cmd  = hits(reg, end, PCI_COMMAND, 2);
     msi  = d->msi && hits(reg, end, MSI_CTRL(d), 2);
     msix = d->msix_vectors && hits(reg, end, MSIX_CTRL(d), 2);
+    master = pci_bus_master_enabled(d);
 
     lock_take(&d->irq_lock);
     for (i = 0; i < size; i++) {
@@ -284,6 +285,8 @@ void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
     }
     irq_release(d);
 
+    if (d->bus_master_changed && pci_bus_master_enabled(d) != master)
+        d->bus_master_changed(d, !master);
     /* command 或任一 BAR 被写到，decode 可能变了 */
     if (cmd || hits(reg, end, PCI_BASE_ADDRESS_0, 4 * PCI_NUM_BARS))
         bars_update(d);
@@ -574,6 +577,8 @@ void pci_bus_reset(void *opaque)
 
         if (!d)
             continue;
+        if (d->bus_master_changed && pci_bus_master_enabled(d))
+            d->bus_master_changed(d, false);
         lock_take(&d->irq_lock);
         memcpy(d->cfg, d->cfg_power_on, sizeof(d->cfg));
         d->intx_level         = false;

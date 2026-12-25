@@ -213,9 +213,10 @@ struct vmm_vm {
     struct vmm_io_stats pio_unhandled;
     struct vmm_io_stats mmio_unhandled;
 
-    /* 多个 vCPU 线程会同时陷出到用户态访问设备。设备模型本身不做
-     * 并发保护，统一由 exit 分发路径持有这把大锁串行化（和 QEMU 的
-     * BQL 同一个思路）。设备表在 guest 启动前注册完毕，之后表项个数
+    /* 多个 vCPU 线程会同时陷出到用户态访问设备。寄存器访问统一由 exit
+     * 分发路径持有这把大锁串行化（和 QEMU 的 BQL 同一个思路），设备模型
+     * 不必自己保护。两类事不等它，用各自的锁：设备的中断状态，和 virtio
+     * 设备里分了组的队列（struct virtio_queue_group）。设备表在 guest 启动前注册完毕，之后表项个数
      * 不再变；PCI BAR 表项的基址和长度会随 guest 编程改变，改动和查找
      * 都在这把锁下进行（见 vmm_io_move）。
      * 它在锁的层级里是最外层，见 lock.h。 */

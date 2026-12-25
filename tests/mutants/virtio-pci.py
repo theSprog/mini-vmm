@@ -108,8 +108,8 @@ MUTANTS = [
         name="batch-not-requeued",
         breaks="requests left after a batch are processed without another kick",
         file=VIO,
-        old="        queue_signal(q);\n        lock_yield(&vd->vm->io_lock);\n",
-        new="        lock_yield(&vd->vm->io_lock);\n",
+        old="    if (more)\n        queue_signal(q);\n",
+        new="",
         tests=T,
     ),
     dict(
@@ -125,15 +125,16 @@ MUTANTS = [
         tests=T,
     ),
 
-    # ---- 裸 payload ----
     dict(
         name="no-yield-between-batches",
         breaks="a vCPU waiting for the lock gets it between two batches",
         file=VIO,
-        old="        lock_yield(&vd->vm->io_lock);\n",
-        new="",
-        suite="virtio-pci",
+        old="        lock_yield(queue_lock(q));\n",
+        new="        ;\n",
+        tests=["virtio_threads_test"],
     ),
+
+    # ---- 裸 payload ----
     dict(
         name="features-not-checked",
         breaks="3.1.1: FEATURES_OK is refused when the driver accepted unoffered bits",
@@ -146,7 +147,7 @@ MUTANTS = [
         name="needs-reset-missing",
         breaks="a broken virtqueue puts the device into DEVICE_NEEDS_RESET",
         file=VIO,
-        old="        virtio_device_error(vd, \"a virtqueue is broken\");\n",
+        old="        virtio_data_error(vd, \"a virtqueue is broken\");\n",
         new="        (void)vd;\n",
         suite="virtio-pci",
     ),
@@ -154,7 +155,7 @@ MUTANTS = [
         name="bus-master-ignored",
         breaks="the device must not touch the rings while Bus Master is off",
         file=VIO,
-        old="    if (!vd->transport->dma_enabled(vd)) {\n",
+        old="    if (vd->dma_blocked) {\n",
         new="    if (0) {\n",
         suite="virtio-pci",
     ),
