@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/emu-net.sh — 里程碑 emu-net 的验收
+# tests/e2e/emu-net.sh — --netdev tap 后端的命令行约束
 #
 #   --netdev tap 后端的命令行约束；e1000 在真实 guest 里探测、连通、
 #   TCP 双向传输、INTx 计数，以及 --trace-mmio 记录的寄存器访问

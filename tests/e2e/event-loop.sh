@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/event-loop.sh — 里程碑 event-loop 的验收
+# tests/e2e/event-loop.sh — epoll I/O 线程：线程布局、串口输入、stdin EOF 与不可 poll
 #
 #   后端 fd 由一个 epoll I/O 线程负责，串口输入经它进入 guest；
 #   vCPU 线程只跑 KVM_RUN，进程里没有别的阻塞读线程

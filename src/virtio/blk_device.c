@@ -149,7 +149,7 @@ static const char *const blk_mmio_props[] = {
                     "(num-queues= defaults to the vCPU count), "             \
                     "iothreads=ID1[:ID2...] spreads the queues over --iothread threads"
 
-const struct vmm_device_type virtio_blk_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_blk_pci_device_type) = {
     .name   = "virtio-blk-pci",
     .desc   = "virtio disk (modern virtio-pci) " BLK_SOURCES ", ioeventfd=/irqfd= default on",
     .props  = blk_pci_props,
@@ -158,7 +158,7 @@ const struct vmm_device_type virtio_blk_pci_device_type = {
     .reset  = blk_reset,
 };
 
-const struct vmm_device_type virtio_blk_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_blk_mmio_device_type) = {
     .name   = "virtio-blk-mmio",
     .desc   = "virtio disk (virtio-mmio) " BLK_SOURCES
               ", discovery=acpi|cmdline (default acpi), ioeventfd= default on",

@@ -17,7 +17,7 @@
 #include "monitor.h"
 #include "monitor_cmds.h"
 #include "exit_stats.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 
 static double uptime(struct vmm_vm *vm)
 {

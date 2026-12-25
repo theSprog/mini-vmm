@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/kvm-basics.sh — 里程碑 kvm-basics 的验收
+# tests/e2e/kvm-basics.sh — 实模式、长模式页表、错误路径诊断
 #
 #   实模式 16 位汇编执行，KVM_EXIT_IO / KVM_EXIT_HLT
 #   4 级恒等映射页表 + GDT，64 位长模式写内存

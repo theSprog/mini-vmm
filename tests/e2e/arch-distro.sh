@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/arch-distro.sh — 里程碑 arch-distro 的验收：未经裁剪的 Arch Linux
+# tests/e2e/arch-distro.sh — Arch Linux：systemd running、本地仓库 pacman、reboot/poweroff 后文件系统干净（无镜像时 SKIP）
 #
 #   官方 linux 包的 vmlinuz + initramfs 直启，根文件系统在 AHCI 盘上；
 #   systemd 进入 running、没有失败的 unit、dmesg 没有探测超时；
@@ -103,7 +103,7 @@ DMESG_ALLOWED=(
     # 这两条和 VMM 有关，但是预期的：平台不实现可选的 RTC_STS/RTC_EN
     # （ACPI 6.5 4.8.2.4，只对睡眠唤醒有用，这台机器只有 S5），rtc-cmos 装
     # ACPI RTC 固定事件处理函数时 ACPICA 写 RTC_EN 读回 0，报一次 Error 一次
-    # Warning 后把这个事件当作不存在。理由见 include/devices/acpi_pm.h
+    # Warning 后把这个事件当作不存在。理由见 include/devices/platform/acpi_pm.h
     "ACPI Error: Could not enable RealTimeClock event"
     "ACPI Warning: Could not enable fixed event - RealTimeClock"
 )

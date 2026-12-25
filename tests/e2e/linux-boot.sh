@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/linux-boot.sh — 里程碑 linux-boot 的验收
+# tests/e2e/linux-boot.sh — 8250 UART、vmlinux/bzImage 直启、initramfs shell
 #
 #   8250 UART：THR 输出、SCR 读写、MCR.LOOP 回环
 #   vmlinux ELF 加载 + boot_params + MP/ACPI 表，内核打印横幅

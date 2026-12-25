@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/guest-memory.sh — 里程碑 guest-memory 的验收
+# tests/e2e/guest-memory.sh — 3GiB 以上 RAM：memslot 拆分、E820、MMIO hole
 #
 #   guest RAM 超过 3GiB：低段 [0, 3GiB) + 高段 [4GiB, ...) 两个 memslot，
 #   [3GiB, 4GiB) 留给 MMIO，E820 与 memslot 一一对应，guest 能用上全部 RAM

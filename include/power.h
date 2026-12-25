@@ -1,6 +1,6 @@
 /* include/power.h — 整机电源事件：PM1 寄存器接到主板上                 [acpi-events]
  *
- * devices/acpi_pm.h 只管寄存器语义，这里负责接线：
+ * devices/platform/acpi_pm.h 只管寄存器语义，这里负责接线：
  *   - PM1a 事件块、控制块和扩展睡眠寄存器注册在 [ACPI_PM1A_EVT_PORT,
  *     +ACPI_PM_IO_LEN)，地址与 FADT 里写的一致（boot/acpi.h）
  *   - SCI 接到 GSI ACPI_SCI_IRQ（9）。ISA IRQ 与 IOAPIC 引脚恒等映射，MADT

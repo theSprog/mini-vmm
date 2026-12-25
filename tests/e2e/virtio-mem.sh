@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-mem.sh — 里程碑 virtio-mem 的验收
+# tests/e2e/virtio-mem.sh — 内存热插拔：monitor 改目标后 guest 的 MemTotal 恰好跟着变，拔出的内存 host 收回；腾不出时只拔一部分；VMM 自己、vhost-user、vhost、vDPA 四种后端在插上、拔出、再插上之后都读写正确；匿名内存与 memfd，PCI 与 MMIO，整机复位
 #
 #   没改过的 Linux virtio_mem 驱动和内存热插拔：
 #     monitor 提高目标后，guest 的 MemTotal 恰好变大那么多，用得满；降低目标后变回去，host

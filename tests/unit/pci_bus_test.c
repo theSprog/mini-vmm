@@ -18,7 +18,7 @@
  *   - MSI：capability 链表是 PCI 3.0 第 6.7 节，MSI capability 的布局和
  *     读写属性是第 6.8.1 节（链表按 Linux pci_find_capability 的方式走），
  *     MSI Enable 打开时不得使用 INTx 是第 6.8.3.3 节，消息内容是第
- *     6.8.3.4 节；哪些消息不合法见 include/devices/irqchip.h（Intel SDM
+ *     6.8.3.4 节；哪些消息不合法见 include/devices/platform/irqchip.h（Intel SDM
  *     第 13.11 节），这里记录送进 KVM_SIGNAL_MSI 的每一条消息
  *   - MSI-X：capability 和 table/PBA 的布局与读写属性是 PCI 3.0 第 6.8.2 节，
  *     访问宽度和 8 字节写的拆分是同节的实现注记，Enable 与 INTx 互斥是
@@ -39,9 +39,9 @@
 #include "memory.h"
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
-#include "devices/irqchip.h"
-#include "devices/gsi_route.h"
-#include "devices/pci_test.h"
+#include "devices/platform/irqchip.h"
+#include "devices/platform/gsi_route.h"
+#include "devices/pci/pci_test.h"
 #include "pci/pci.h"
 #include "harness.h"
 

@@ -25,7 +25,7 @@ struct boot_virtio_mmio {
 };
 
 struct boot_devices {
-    bool pvpanic;          /* --device pvpanic，见 devices/pvpanic.h */
+    bool pvpanic;          /* --device pvpanic，见 devices/platform/pvpanic.h */
     struct boot_virtio_mmio virtio_mmio[BOOT_VIRTIO_MMIO_MAX];
     unsigned nr_virtio_mmio;
 };

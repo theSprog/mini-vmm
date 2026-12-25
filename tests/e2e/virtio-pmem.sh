@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-pmem.sh — 里程碑 virtio-pmem 的验收
+# tests/e2e/virtio-pmem.sh — 持久内存：-o dax 下一次 store 直接到 host 的文件，virtio-blk 作对照，fsync 等 host 落盘并报告失败，别的设备对它做 DMA，PCI 与 MMIO，从 /dev/pmem0 启动
 #
 #   没改过的 Linux virtio_pmem、nd_pmem 驱动和 ext4 的 DAX：
 #     以 -o dax 挂载后，对文件映射的一次 store 立刻出现在 host 的镜像文件里，host 改

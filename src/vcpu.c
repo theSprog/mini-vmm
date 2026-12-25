@@ -9,7 +9,7 @@
 #include "vmm.h"
 #include "lock.h"
 #include "kvm_wrappers.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "gdb/gdbstub.h"
 #include "smp.h"
 

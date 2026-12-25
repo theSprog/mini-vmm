@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tests/offline/fuzz.sh — libFuzzer 跑批（不需要 /dev/kvm）
+# tests/offline/fuzz.sh — 内核加载器与 virtqueue 的 libFuzzer 跑批（按时间计费）
+# suite: not in the default set
 #
 # 被测：src/boot/elf_loader.c、src/boot/bzimage.c 解析外部文件，偏移与长度
 # 完全由文件内容决定；src/virtio/virtqueue.c 解析 guest 写的环，偏移与长度

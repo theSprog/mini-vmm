@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/mem-backend.sh — 里程碑 mem-backend 的验收
+# tests/e2e/mem-backend.sh — guest RAM 承载内存：memfd 与 hugetlb memfd 由 host 进程共享、大页占用等于 RAM、大页不够时启动报错、预分配、锁定与 RLIMIT_MEMLOCK
 #
 #   guest RAM 可以由匿名内存、memfd 或 hugetlb memfd 承载；memfd 的 fd 能交给
 #   别的进程共享同一份 guest RAM；hugetlb 后端占用的大页数等于 guest RAM 的

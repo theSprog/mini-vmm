@@ -7,7 +7,7 @@
 #   tests/mutate.py edu-dev
 # 判据见 tests/TEST_DESIGN.md 的 E38。
 
-DEV = "src/devices/edu.c"
+DEV = "src/devices/pci/edu.c"
 DRV = "tools/guest/edu/edu.c"
 
 MUTANTS = [

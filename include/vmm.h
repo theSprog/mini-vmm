@@ -194,11 +194,11 @@ struct vmm_vm {
     const struct arch_cpu_ops *arch;   /* 运行时探测出的 CPU 厂商后端 */
 
     /* 中断控制器的放置方式，创建成功后才非 NULL；裸 payload 模式为 NULL。
-     * 非 NULL 就说明 KVM 里有 LAPIC、能投递 MSI，见 devices/irqchip.h */
+     * 非 NULL 就说明 KVM 里有 LAPIC、能投递 MSI，见 devices/platform/irqchip.h */
     const struct irqchip_ops *irqchip;
     /* irqchip_split_ops 的私有状态，只有 split_irqchip.c 使用 */
     struct split_irqchip *split;
-    /* KVM GSI 路由表，和 irqchip 一起创建，见 devices/gsi_route.h */
+    /* KVM GSI 路由表，和 irqchip 一起创建，见 devices/platform/gsi_route.h */
     struct gsi_router *gsi;
 
     struct vmm_io_dev pio_devs[VMM_MAX_PIO_DEVS];

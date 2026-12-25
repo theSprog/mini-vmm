@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/acpi-events.sh — 里程碑 acpi-events 的验收
+# tests/e2e/acpi-events.sh — ACPI 固定电源按钮：monitor 按键 → SCI → KEY_POWER，W1C 后 SCI 只触发一次，logind 经 S5 关机
 #
 #   monitor 的 system_powerdown 按下 ACPI 固定电源按钮：PM1_STS.PWRBTN_STS
 #   置位，guest 打开了 PWRBTN_EN 时 SCI（GSI 9，电平）拉高；guest 的 ACPI

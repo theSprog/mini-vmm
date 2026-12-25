@@ -249,7 +249,7 @@ def collect_refs(doc: str, lines: list[str]) -> list[Ref]:
                 ctx = context_idents(ctx_text) | set(IDENT_RE.findall(ctx_text))
             path = m.group(1)
             if "/" in path and is_repo_path(path):
-                continue   # 仓库自己的文件（含相对 src/、include/ 的写法，如 devices/acpi_pm.h）
+                continue   # 仓库自己的文件（含相对 src/、include/ 的写法，如 devices/platform/acpi_pm.h）
             first = int(m.group(2)) if m.group(2) else None
             last = int(m.group(3)) if m.group(3) else None
             refs.append(Ref(doc, i + 1, m.start(), m.end(), path, first, last, ctx))

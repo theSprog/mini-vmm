@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/pci-msix.sh — 里程碑 pci-msix 的验收
+# tests/e2e/pci-msix.sh — MSI-X：edu 的 4 个向量各自计数，单项屏蔽、Function Mask 与 PBA 补发在真实 guest 驱动里可观察（无镜像时 SKIP）
 #
 #   edu 驱动以 irq_mode=msix 加载：Linux 经 MSI-X capability 找到 BAR1 里的
 #     table，申请 4 个向量，/proc/interrupts 里出现 4 行 PCI-MSIX
@@ -180,7 +180,7 @@ end_case
 manual_guide() {
 guide "在 Arch guest 里用 MSI-X 加载驱动，观察屏蔽和补发" \
 "cp --sparse=always arch-image/disk.img /path/to/copy.img
-# 把 tools/guest/edu/ 下的文件和 include/devices/edu_regs.h 放进 guest 的同一个目录（例如 scp，或在 host 上用 debugfs -w 写进镜像副本）
+# 把 tools/guest/edu/ 下的文件和 include/devices/pci/edu_regs.h 放进 guest 的同一个目录（例如 scp，或在 host 上用 debugfs -w 写进镜像副本）
 ./build/vmm --mode linux --smp 2 --mem 1G --device edu \\
     --device ahci,drive=d0 --drive id=d0,file=/path/to/copy.img \\
     --initrd arch-image/initramfs-linux.img \\

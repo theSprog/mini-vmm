@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtqueue-packed.sh — 里程碑 virtqueue-packed 的验收
+# tests/e2e/virtqueue-packed.sh — packed=on 的 virtio-blk/net/rng 在 PCI 和 MMIO 上协商 packed ring：读写校验、环绕、split irqchip、重启后重新协商、网卡双向传输
 #
 #   packed=on 的 virtio 设备提供 VIRTIO_F_RING_PACKED，没改过的 Linux 驱动
 #   协商它，同一组设备代码在 packed ring 上照常工作：

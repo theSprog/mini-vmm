@@ -24,7 +24,7 @@
 #include <stdbool.h>
 
 #include "boot/boot_devices.h"
-#include "devices/serial8250.h"
+#include "devices/platform/serial8250.h"
 #include "pci/pci.h"
 
 struct vmm_vm;

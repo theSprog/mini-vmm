@@ -91,7 +91,7 @@ static const char *const hba_mmio_props[] = {
 #define HBA_DESC "SCSI controller for scsi-hd, num-queues=1..30 (default: the vCPU count), " \
                  "iothreads=ID executes the commands on an --iothread thread"
 
-const struct vmm_device_type virtio_scsi_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_scsi_pci_device_type) = {
     .name   = "virtio-scsi-pci",
     .desc   = "virtio (modern virtio-pci) " HBA_DESC,
     .props  = hba_pci_props,
@@ -100,7 +100,7 @@ const struct vmm_device_type virtio_scsi_pci_device_type = {
     .reset  = hba_reset,
 };
 
-const struct vmm_device_type virtio_scsi_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_scsi_mmio_device_type) = {
     .name   = "virtio-scsi-mmio",
     .desc   = "virtio (virtio-mmio) " HBA_DESC,
     .props  = hba_mmio_props,
@@ -200,7 +200,7 @@ static int hd_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *
 
 static const char *const hd_props[] = { "driver", "drive", "bus", "scsi-id", "lun", NULL };
 
-const struct vmm_device_type scsi_hd_device_type = {
+VMM_DEVICE_TYPE(scsi_hd_device_type) = {
     .name   = "scsi-hd",
     .desc   = "SCSI disk on drive=, attached to a SCSI controller before it; bus=ID.0, "
               "scsi-id=0..255, lun=0..16383",

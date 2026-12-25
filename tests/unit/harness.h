@@ -14,7 +14,7 @@
  *
  * 退出码：0 全过，1 有失败。摘要行格式固定为
  *   "<binary>: <N> checks in <C> cases, <M> failed"
- * shell 层断言 "0 failed"，和 boot_tables.sh 原有的约定保持一致。
+ * shell 层断言 "0 failed"，和 tables.sh 原有的约定保持一致。
  */
 #ifndef TEST_HARNESS_H
 #define TEST_HARNESS_H

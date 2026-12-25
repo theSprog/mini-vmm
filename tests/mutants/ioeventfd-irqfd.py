@@ -11,7 +11,7 @@
 # 用户态），这几个是 e2e mutant（suite=），只在点名运行或带 --e2e 时跑：
 #   tests/mutate.py ioeventfd-irqfd
 
-ROUTE = "src/devices/gsi_route.c"
+ROUTE = "src/devices/platform/gsi_route.c"
 PCI = "src/pci/pci.c"
 MSI = "src/pci/msi.c"
 VPCI = "src/virtio/pci_transport.c"

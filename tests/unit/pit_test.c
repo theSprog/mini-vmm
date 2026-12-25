@@ -20,7 +20,7 @@
 #include <string.h>
 
 #include "vmm.h"
-#include "devices/i8254.h"
+#include "devices/platform/i8254.h"
 #include "harness.h"
 
 int vmm_log_level = -1;

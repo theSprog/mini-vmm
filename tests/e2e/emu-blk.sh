@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/emu-blk.sh — 里程碑 emu-blk 的验收
+# tests/e2e/emu-blk.sh — --drive 磁盘后端，AHCI 控制器的探测与端口枚举
 #
 #   --drive 磁盘后端的命令行约束
 #   AHCI 控制器：Linux ahci 驱动探测、端口枚举、链路建立、INTx

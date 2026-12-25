@@ -85,7 +85,7 @@ static const char *const p9_mmio_props[] = {
                   "running vmm belong to owner=UID in the guest, default 0. "     \
                   "iothreads=ID serves it on an --iothread thread"
 
-const struct vmm_device_type virtio_9p_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_9p_pci_device_type) = {
     .name   = "virtio-9p-pci",
     .desc   = "virtio 9P file system (modern virtio-pci), " P9_SOURCE,
     .props  = p9_pci_props,
@@ -94,7 +94,7 @@ const struct vmm_device_type virtio_9p_pci_device_type = {
     .reset  = p9_reset,
 };
 
-const struct vmm_device_type virtio_9p_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_9p_mmio_device_type) = {
     .name   = "virtio-9p-mmio",
     .desc   = "virtio 9P file system (virtio-mmio), " P9_SOURCE,
     .props  = p9_mmio_props,

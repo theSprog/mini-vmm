@@ -50,7 +50,7 @@ edu_guest_prepare() {
     {
         echo "mkdir /root/edu"
         for f in "$EDU_SRC/edu.c" "$EDU_SRC/edu_ioctl.h" "$EDU_SRC/eductl.c" "$EDU_SRC/Makefile" \
-                 "$ROOT/include/devices/edu_regs.h" "$@"; do
+                 "$ROOT/include/devices/pci/edu_regs.h" "$@"; do
             echo "write $f /root/edu/$(basename "$f")"
         done
         [ -n "$extra" ] && cat "$extra"

@@ -10,7 +10,7 @@
 
 PCI = "src/pci/pci.c"
 MSI = "src/pci/msi.c"
-DEV = "src/devices/edu.c"
+DEV = "src/devices/pci/edu.c"
 
 MUTANTS = [
     # ---- PCI 核心：PCI 3.0 第 6.8.2、6.8.3 节 ----

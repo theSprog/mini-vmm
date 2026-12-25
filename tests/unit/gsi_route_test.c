@@ -4,7 +4,7 @@
  *   KVM_SET_GSI_ROUTING 用传入的表替换整张表，所以每次提交都必须带上
  *     全部条目，基础段（PIC/IOAPIC 引脚）和 MSI 段一条都不能少；
  *   KVM_IRQFD 的 flags 为 0 是挂上，KVM_IRQFD_FLAG_DEASSIGN 是摘下。
- * 另一条判据是表的约定（include/devices/gsi_route.h）：内存里的表就是 KVM
+ * 另一条判据是表的约定（include/devices/platform/gsi_route.h）：内存里的表就是 KVM
  * 手上的那张。内容没变不提交，提交失败时内存里的表也不变，否则下一次用
  * 同一条消息调进来会被当成“没变”，irqfd 挂到 KVM 从没收到过的路由上。
  *
@@ -20,7 +20,7 @@
 #include <linux/kvm.h>
 
 #include "vmm.h"
-#include "devices/gsi_route.h"
+#include "devices/platform/gsi_route.h"
 #include "harness.h"
 
 int vmm_log_level = 0;

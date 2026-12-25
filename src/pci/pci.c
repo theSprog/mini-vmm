@@ -9,7 +9,7 @@
 
 #include "vmm.h"
 #include "memory.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "pci/pci.h"
 #include "pci/pci_internal.h"
 

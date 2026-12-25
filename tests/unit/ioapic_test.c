@@ -17,7 +17,7 @@
 #include <string.h>
 
 #include "vmm.h"
-#include "devices/ioapic.h"
+#include "devices/platform/ioapic.h"
 #include "harness.h"
 
 int vmm_log_level = -1;

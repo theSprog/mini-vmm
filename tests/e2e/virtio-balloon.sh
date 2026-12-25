@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-balloon.sh — 里程碑 virtio-balloon 的验收
+# tests/e2e/virtio-balloon.sh — 内存气球：monitor 降低目标后 guest 内存变小、host 的 RSS 下降，恢复后 guest 重新用满；guest 现报的统计；空闲页上报；guest 内存耗尽时放不放气；匿名内存与 memfd，PCI 与 MMIO，整机复位
 #
 #   没改过的 Linux virtio_balloon 驱动和内存管理：
 #     monitor 降低目标后，guest 的 MemTotal 变小，host 上 VMM 进程的 RSS 下降；目标恢复后

@@ -55,12 +55,12 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 |---|---|---|
 | vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `blog/01`、`blog/02` |
 | guest 内存、memslot、MMIO hole、承载内存 | `src/mem.c`、`src/mem_backend.c` | `blog/13`、`blog/49` |
-| 中断控制器、中断注入 | `src/devices/irqchip.c`；split 模式另有 `src/devices/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/03`、`blog/04`、`blog/35`–`38` |
+| 中断控制器、中断注入 | `src/devices/platform/irqchip.c`；split 模式另有 `src/devices/platform/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/03`、`blog/04`、`blog/35`–`38` |
 | 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `blog/08`、`blog/09`、`blog/12` |
 | boot_params、E820、MP/ACPI 表 | `src/boot/` | `blog/08`、`blog/09` |
 | SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `blog/10`、`blog/11` |
-| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/irqchip.c`、split 模式的 `src/devices/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/38` |
-| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/06`、`blog/07`、`blog/39`、`blog/40` |
+| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/platform/irqchip.c`、split 模式的 `src/devices/platform/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/38` |
+| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/platform/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/06`、`blog/07`、`blog/39`、`blog/40` |
 | I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/chardev/stdio.c` | `blog/14` |
 | exit 统计、KVM 二进制统计 | `src/exit_stats.c`、`src/kvm_stats.c`、`src/vcpu.c` 和 `src/io_bus.c` 的分发路径 | `blog/15` |
 | PCI 总线、BAR 路由、PCI0 的 `_CRS`/`_PRT`、AML 编码 | `src/pci/`、`src/boot/aml.c`、`src/boot/acpi.c`、`src/boot/mptable.c` | `blog/16`、`blog/17` |
@@ -71,7 +71,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | virtio-blk 的请求处理、落盘语义、discard、分批与通知 | `src/virtio/blk.c`、`src/block/blockdev.c`、`tests/blk_fio.py` | `blog/46` |
 | virtio-net 的收发、offload 修正、接收过滤、控制队列与环满流控 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c`、`tests/net_iperf.py` | `blog/47` |
 | virtio-net 多队列：收发对与 TAP 队列的对应、控制队列位置、VQ_PAIRS_SET 与 TAP 队列的挂摘 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c` | `blog/54` |
-| ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/48` |
+| ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/platform/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/48` |
 | virtio MMIO transport、设备类型和 transport 的绑定、ACPI 与内核命令行两种发现方式及各自的中断线 | `src/virtio/mmio_transport.c`、`src/virtio/bind.c`、`include/boot/boot_devices.h`、`src/boot/acpi.c` 和 `src/boot/linux_boot.c` 里描述 virtio-mmio 的部分 | `blog/51` |
 | vhost 前端、vhost-vdpa 后端、offloaded virtio 设备、call eventfd 在 irqfd 与中转之间切换 | `src/vhost/`、`src/virtio/virtio.c` 的 offloaded 分支、`src/pci/msi.c` 的 `msix_irqfd_changed` | `blog/50` |
 | vhost-net 后端、按队列 offload、改对数和 offload 时停接收的次序 | `src/vhost/net.c`、`src/virtio/net.c`、`src/net/netdev.c` 的 vhost 分支 | `blog/55` |

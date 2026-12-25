@@ -8,7 +8,7 @@
 #   tests/mutate.py acpi-events
 # 判据见 tests/TEST_DESIGN.md 的 E34。
 
-PM = "src/devices/acpi_pm.c"
+PM = "src/devices/platform/acpi_pm.c"
 POWER = "src/power.c"
 ACPI = "src/boot/acpi.c"
 MPTABLE = "src/boot/mptable.c"

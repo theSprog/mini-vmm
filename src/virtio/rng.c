@@ -138,7 +138,7 @@ static void rng_reset(void *dev)
 static const char *const rng_pci_props[] = { "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL };
 static const char *const rng_mmio_props[] = { "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL };
 
-const struct vmm_device_type virtio_rng_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_rng_pci_device_type) = {
     .name   = "virtio-rng-pci",
     .desc   = "virtio entropy device (modern virtio-pci), fed by the host's getrandom, ioeventfd=/irqfd= default on",
     .props  = rng_pci_props,
@@ -147,7 +147,7 @@ const struct vmm_device_type virtio_rng_pci_device_type = {
     .reset  = rng_reset,
 };
 
-const struct vmm_device_type virtio_rng_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_rng_mmio_device_type) = {
     .name   = "virtio-rng-mmio",
     .desc   = "virtio entropy device (virtio-mmio), fed by the host's getrandom, discovery=acpi|cmdline (default acpi), ioeventfd= default on",
     .props  = rng_mmio_props,

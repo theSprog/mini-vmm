@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/vhost-vdpa.sh — 里程碑 vhost-vdpa 的验收
+# tests/e2e/vhost-vdpa.sh — vhost-vdpa 后端的 virtio-net/blk：feature 与配置取自 vDPA 设备、数据环回与读写校验、kick 与中断不经用户态、重启后重新协商
 #
 #   virtio-net-pci / virtio-blk-pci 加 vdpa=/dev/vhost-vdpa-N 时，设备的
 #   feature、配置空间和数据路径都来自 vDPA 设备：guest 的驱动和它直接对话，

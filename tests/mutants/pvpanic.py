@@ -7,7 +7,7 @@
 #   tests/mutate.py pvpanic
 # 判据见 tests/TEST_DESIGN.md 的 E35。
 
-DEV = "src/devices/pvpanic.c"
+DEV = "src/devices/platform/pvpanic.c"
 ACPI = "src/boot/acpi.c"
 AML = "src/boot/aml.c"
 
@@ -86,7 +86,7 @@ MUTANTS = [
     ),
     dict(
         name="shutdown-before-panicked",
-        breaks="PANICKED takes precedence over SHUTDOWN (devices/pvpanic.h)",
+        breaks="PANICKED takes precedence over SHUTDOWN (devices/platform/pvpanic.h)",
         file=DEV,
         old="    if (ev & PVPANIC_PANICKED) {\n",
         new="    if ((ev & PVPANIC_PANICKED) && !(ev & PVPANIC_SHUTDOWN)) {\n",

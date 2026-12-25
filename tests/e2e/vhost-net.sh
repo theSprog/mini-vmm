@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/vhost-net.sh — 里程碑 vhost-net 的验收
+# tests/e2e/vhost-net.sh — vhost-net 后端的 virtio-net：feature 与用户态后端相同、每对队列一个内核线程、收发不唤醒 I/O 线程、控制命令改 TAP、收包时复位、MMIO transport
 #
 # 用法：
 #   ./tests/e2e/vhost-net.sh       全部

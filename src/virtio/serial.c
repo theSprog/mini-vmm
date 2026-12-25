@@ -744,7 +744,7 @@ static const char *const ser_pci_props[] = {
 static const char *const ser_mmio_props[] = {
     "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, SER_PROPS, NULL };
 
-const struct vmm_device_type virtio_serial_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_serial_pci_device_type) = {
     .name   = "virtio-serial-pci",
     .desc   = "virtio console device (modern virtio-pci) for virtconsole/virtserialport, "
               "max_ports=1..15 (default 15), multiport=on|off (default on)",
@@ -754,7 +754,7 @@ const struct vmm_device_type virtio_serial_pci_device_type = {
     .reset  = ser_dev_reset,
 };
 
-const struct vmm_device_type virtio_serial_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_serial_mmio_device_type) = {
     .name   = "virtio-serial-mmio",
     .desc   = "virtio console device (virtio-mmio) for virtconsole/virtserialport, "
               "max_ports=1..15 (default 15), multiport=on|off (default on)",
@@ -874,7 +874,7 @@ static void port_unplug(const struct vmm_device *d)
 #define PORT_PROPS "driver", "bus", "nr", "name", "chardev"
 static const char *const port_props[] = { PORT_PROPS, NULL };
 
-const struct vmm_device_type virtconsole_device_type = {
+VMM_DEVICE_TYPE(virtconsole_device_type) = {
     .name   = "virtconsole",
     .desc   = "console port (guest /dev/hvcN) on a virtio-serial device; "
               "bus=ID.0, nr=, name=, chardev=; hot-pluggable",
@@ -884,7 +884,7 @@ const struct vmm_device_type virtconsole_device_type = {
     .unplug = port_unplug,
 };
 
-const struct vmm_device_type virtserialport_device_type = {
+VMM_DEVICE_TYPE(virtserialport_device_type) = {
     .name   = "virtserialport",
     .desc   = "named port (guest /dev/vportNpM) on a virtio-serial device; "
               "bus=ID.0, nr=1.., name=, chardev=; hot-pluggable",

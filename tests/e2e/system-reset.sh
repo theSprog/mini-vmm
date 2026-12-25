@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/system-reset.sh — system-reset 里程碑：guest 请求复位时整机回到上电状态再启动
+# tests/e2e/system-reset.sh — 整机复位：连续 reboot、sysrq-b 时 AP 全部重新上线，设备回到上电值，--no-reboot
 #
 # 判据：
 #   - 每次启动都重新进入 shell，所有 AP 都重新上线（/sys/devices/system/cpu/online

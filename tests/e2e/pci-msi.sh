@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/pci-msi.sh — 里程碑 pci-msi 的验收
+# tests/e2e/pci-msi.sh — AHCI 的 MSI：PCI-MSI、运行中回退 INTx、非法消息的诊断
 #
 #   AHCI 打开 MSI 后 guest 走 PCI-MSI，读盘的每次完成都经 MSI 送达
 #   guest 运行中关掉 MSI 回到 INTx、再打开切回 MSI，两种方式下读盘都正确

@@ -970,7 +970,7 @@ static const char *const net_mmio_props[] = {
     "driver", "netdev", "mac", "vdpa", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
-const struct vmm_device_type virtio_net_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_net_pci_device_type) = {
     .name   = "virtio-net-pci",
     .desc   = "virtio NIC (modern virtio-pci) on netdev= (optional mac=, iothreads=ID1[:ID2...] spreads the queue pairs over --iothread threads) or vdpa=/dev/vhost-vdpa-N, ioeventfd=/irqfd= default on",
     .props  = net_pci_props,
@@ -979,7 +979,7 @@ const struct vmm_device_type virtio_net_pci_device_type = {
     .reset  = net_glue_reset,
 };
 
-const struct vmm_device_type virtio_net_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_net_mmio_device_type) = {
     .name   = "virtio-net-mmio",
     .desc   = "virtio NIC (virtio-mmio) on netdev= (optional mac=, iothreads=ID1[:ID2...] spreads the queue pairs over --iothread threads) or vdpa=/dev/vhost-vdpa-N, discovery=acpi|cmdline (default acpi), ioeventfd= default on",
     .props  = net_mmio_props,

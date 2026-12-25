@@ -10,7 +10,7 @@
  *     acpi_rsdp_addr）以及命令行长度上限
  * 可选 --dump DIR：把每张 ACPI 表写成 DIR/<sig>.dat，交给 iasl -d 反汇编。
  *
- * 用法：tests/boot_tables.sh（负责编译和调用 iasl），也可以单独运行。
+ * 用法：tests/offline/tables.sh（负责编译和调用 iasl），也可以单独运行。
  */
 #define _GNU_SOURCE
 #include <stdarg.h>
@@ -846,7 +846,7 @@ static void dump_tables(const char *dir, uint64_t rsdp_gpa)
     }
 }
 
-/* --device pvpanic（devices/pvpanic.h）：DSDT 里有 Name(_HID, "QEMU0001")
+/* --device pvpanic（devices/platform/pvpanic.h）：DSDT 里有 Name(_HID, "QEMU0001")
  * 和 IO 端口描述符 IO(Decode16, 0x505, 0x505, 1, 1)。期望字节按规范逐个写出：
  * NameOp 0x08、StringPrefix 0x0D 加 NUL 结尾（ACPI 6.5 20.2.3、20.2.5.1）；
  * IO 描述符 0x47、_DEC=1、_MIN/_MAX 小端、_ALN、_LEN（6.4.2.5 Table 6.33），
@@ -915,7 +915,7 @@ static void check_pvpanic(const struct platform *acpi, bool want)
     }
 }
 
-/* COM1（devices/serial8250.h）：DSDT 里固定有一个 Device (COM1)，_HID 是
+/* COM1（devices/platform/serial8250.h）：DSDT 里固定有一个 Device (COM1)，_HID 是
  * EisaId("PNP0501")，_CRS 是 IO(Decode16, 0x3f8, 0x3ff, 1, 8) 加 2 字节的
  * IRQ 描述符（0x22 加 16 位位图，第 4 位），后面跟 End Tag。缺了它，guest
  * 的 8250 驱动只能自己探中断号（autoconfig_irq），会在串口上写出探测字节

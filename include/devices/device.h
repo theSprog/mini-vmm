@@ -59,6 +59,18 @@ struct vmm_device_type {
     void (*unplug)(const struct vmm_device *d);
 };
 
+/* 定义一个设备类型并登记，写在设备自己的 .c 里：
+ *
+ *     VMM_DEVICE_TYPE(edu_device_type) = { .name = "edu", ... };
+ *
+ * 每个类型在 vmm_device_types 段里放一个指针，链接器把所有对象文件的这个段拼成一个数组，就是
+ * 类型表。没有一份要手工维护的清单，加一个设备只需要加它自己的文件 */
+#define VMM_DEVICE_TYPE(var)                                                    \
+    extern const struct vmm_device_type var;                                    \
+    static const struct vmm_device_type *const var##_entry                      \
+        __attribute__((used, section("vmm_device_types"))) = &var;              \
+    const struct vmm_device_type var
+
 struct vmm_device {
     const struct vmm_device_type *type;
     void *dev;

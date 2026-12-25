@@ -77,7 +77,7 @@
  * Vector Control 只有 Mask 位，保留位读 0；PBA 只读，写被丢弃。
  *
  * MSI-X 经 irqfd（设备置 msix_irqfd）：每个表项配一个 eventfd 和一个 GSI
- * （devices/gsi_route.h 的 MSI 段），GSI 的路由就是这一项的地址和数据，
+ * （devices/platform/gsi_route.h 的 MSI 段），GSI 的路由就是这一项的地址和数据，
  * eventfd 用 KVM_IRQFD 挂在这个 GSI 上。发一条消息变成写一次 eventfd，KVM
  * 在写的那一刻按路由注入（virt/kvm/eventfd.c irqfd_wakeup），不再经
  * KVM_SIGNAL_MSI。核心让 irqfd 的状态始终跟着 table 走：
@@ -194,7 +194,7 @@ static inline int pci_intx_gsi(int slot, int pin)
  * 唯一按 0x1234 匹配 vendor 的驱动是 bochs（device 0x1111），本项目的
  * device ID 都避开了它，所以按 vendor/device 匹配的驱动不会绑上来。按类代码
  * 匹配的驱动不看 vendor ID：ahci 设备（类代码 01/06/01）靠 Linux ahci 驱动的
- * 通用类匹配表项绑定，见 include/devices/ahci.h。 */
+ * 通用类匹配表项绑定，见 include/devices/pci/ahci.h。 */
 #define PCI_VENDOR_ID_MINIVMM      0x1234
 #define PCI_DEVICE_ID_HOST_BRIDGE  0x0001
 

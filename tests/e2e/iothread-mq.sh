@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/iothread-mq.sh — 里程碑 iothread-mq 的验收
+# tests/e2e/iothread-mq.sh — 多个 I/O 线程：每个队列的读写出自分给它的线程（按线程统计的字节数），多个 CPU 同时写两块盘，共享目录、SCSI、持久内存整个搬到别的线程；都忙时整机复位、插拔内存、改变网卡队列对数
 #
 #   --iothread 多创建的线程处理设备分给它们的队列：
 #     host 按线程统计写入的字节数，guest 从哪个队列写，字节就出现在哪个线程上

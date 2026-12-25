@@ -68,5 +68,5 @@
 
   <rect x="504" y="631" width="300" height="60" rx="8" class="teal"/>
   <text x="654" y="656" font-size="17" font-weight="700" text-anchor="middle" class="ink">pci-test 的寄存器回调</text>
-  <text x="654" y="677" font-size="14" text-anchor="middle" class="tealText mono">src/devices/pci_test.c</text>
+  <text x="654" y="677" font-size="14" text-anchor="middle" class="tealText mono">src/devices/pci/pci_test.c</text>
 </svg>

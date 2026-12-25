@@ -30,7 +30,7 @@
 #include "io/event_loop.h"
 #include "boot/boot_devices.h"
 #include "devices/device.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "virtio/mmio_transport.h"
 #include "virtio/rng.h"
 #include "harness.h"

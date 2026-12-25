@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-mmio.sh — 里程碑 virtio-mmio 的验收
+# tests/e2e/virtio-mmio.sh — virtio-blk/net/rng 挂到 MMIO transport：经 DSDT 或内核命令行发现、读写校验、电平与边沿中断、ioeventfd、split irqchip、重启
 #
 #   virtio-blk / virtio-net / virtio-rng 的设备代码不变，挂到 MMIO transport
 #   上（--device virtio-*-mmio），没改过的 Linux virtio_mmio 驱动经 DSDT 或

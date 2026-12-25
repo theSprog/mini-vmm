@@ -20,7 +20,7 @@
 #include <unistd.h>
 
 #include "vmm.h"
-#include "devices/serial8250.h"
+#include "devices/platform/serial8250.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

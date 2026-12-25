@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/smp.sh — 里程碑 smp 的验收
+# tests/e2e/smp.sh — SMP：多 vCPU 启动、CPUID 拓扑、停机
 #
 #   SMP：每 vCPU 一个线程、CPUID 拓扑、AP 经 INIT/SIPI 启动、
 #   任一 vCPU 触发的停机能让所有 vCPU 线程退出

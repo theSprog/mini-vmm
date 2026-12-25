@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-console.sh — 里程碑 virtio-console 的验收
+# tests/e2e/virtio-console.sh — virtio-serial 上的 virtconsole 和命名端口：hvc0 控制台与终端尺寸、unix socket 双向传输和断开、monitor 热插拔、Arch 的 getty 与 udev 链接
 #
 #   virtio-serial 设备（PCI 和 MMIO）上挂 virtconsole / virtserialport，
 #   没改过的 Linux virtio_console 驱动：

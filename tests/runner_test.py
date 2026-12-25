@@ -168,7 +168,7 @@ class Runner(Dir):
         for name, (body, alone) in scripts.items():
             f = self.dir / f"{name}.sh"
             f.write_text(f'source "{TESTS}/lib.sh"\nFAIL_DIR={self.dir}/failures\ncd {self.dir}\nauto_tests() {{\n{body}\n}}\noffline_main "$@"\n')
-            made.append(run.Suite(name, "", script=str(f), alone=alone))
+            made.append(run.Suite(f, "", False, alone=alone))
         return made
 
     def run_all(self, suites, jobs=4, hang_after=30):
@@ -211,14 +211,25 @@ class Runner(Dir):
         self.assertEqual(rc, 0, out)
         self.assertEqual(list(status)[-1], "quiet")
 
-    def test_the_table_names_existing_scripts_once(self):
+    def test_a_suite_describes_itself(self):
+        def suite(text):
+            f = self.dir / "e2e" / "x.sh"
+            f.parent.mkdir(exist_ok=True)
+            f.write_text("#!/usr/bin/env bash\n" + text)
+            return run.read_suite(f, True)
+
+        s = suite("# tests/e2e/x.sh — what it checks\n#\nset -u\n")
+        self.assertEqual((s.name, s.desc, s.e2e, s.alone, s.default), ("x", "what it checks", True, False, True))
+        self.assertTrue(suite("# tests/e2e/x.sh — d\n# suite: alone\n").alone)
+        self.assertFalse(suite("# tests/e2e/x.sh — d\n# suite: not in the default set\n").default)
+        # 写错时要报出来：漏掉的 alone 只会表现成偶尔失败
+        for bad in ("# tests/e2e/y.sh — d\n", "# x\n", "# tests/e2e/x.sh — d\n# suite: alnoe\n"):
+            with self.assertRaisesRegex(SystemExit, "x.sh: "):
+                suite(bad)
+
+    def test_names_are_unique(self):
         self.assertEqual(len(run.BY_NAME), len(run.SUITES))
-        for s in run.SUITES:
-            self.assertTrue(s.path.is_file(), s.path)
-        listed = {s.path for s in run.SUITES}
-        for kind in ("e2e", "offline"):
-            for f in (TESTS / kind).glob("*.sh"):
-                self.assertIn(f, listed, f"{f} is in no suite")
+        self.assertFalse(run.BY_NAME.keys() & run.GROUPS.keys())
 
 
 if __name__ == "__main__":

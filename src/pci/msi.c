@@ -10,8 +10,8 @@
 #include <linux/pci_regs.h>
 
 #include "vmm.h"
-#include "devices/irqchip.h"
-#include "devices/gsi_route.h"
+#include "devices/platform/irqchip.h"
+#include "devices/platform/gsi_route.h"
 #include "pci/pci.h"
 #include "pci/pci_internal.h"
 

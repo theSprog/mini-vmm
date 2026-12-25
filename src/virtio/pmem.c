@@ -164,7 +164,7 @@ static const char *const pmem_mmio_props[] = {
 #define PMEM_DESC "persistent memory: maps the whole drive= into guest memory, /dev/pmemN. " \
                   "iothreads=ID flushes it on an --iothread thread"
 
-const struct vmm_device_type virtio_pmem_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_pmem_pci_device_type) = {
     .name   = "virtio-pmem-pci",
     .desc   = "virtio (modern virtio-pci) " PMEM_DESC,
     .props  = pmem_pci_props,
@@ -173,7 +173,7 @@ const struct vmm_device_type virtio_pmem_pci_device_type = {
     .reset  = pmem_reset,
 };
 
-const struct vmm_device_type virtio_pmem_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_pmem_mmio_device_type) = {
     .name   = "virtio-pmem-mmio",
     .desc   = "virtio (virtio-mmio) " PMEM_DESC,
     .props  = pmem_mmio_props,

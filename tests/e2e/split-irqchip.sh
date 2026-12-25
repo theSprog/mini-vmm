@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tests/e2e/split-irqchip.sh — 里程碑 split-irqchip 的验收
+# tests/e2e/split-irqchip.sh — split irqchip：用户态 PIC/IOAPIC/PIT、level EOI 退出、XT-PIC、PIT 补发策略与内核态对照
+# suite: alone
 #
 #   --kernel-irqchip split 时 PIC、IOAPIC、PIT 在用户态，LAPIC 留在 KVM；
 #   level 中断的 EOI 经 KVM_EXIT_IOAPIC_EOI 回到用户态 IOAPIC；PIT 的补发

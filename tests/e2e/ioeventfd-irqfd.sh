@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/ioeventfd-irqfd.sh — 里程碑 ioeventfd-irqfd 的验收
+# tests/e2e/ioeventfd-irqfd.sh — ioeventfd 与 irqfd：virtio 队列通知不进用户态、MSI-X 经 GSI 路由注入，改目标 CPU 时路由跟上，与关闭快路的对照组比较 exit
 #
 #   virtio-*-pci 的队列通知走 ioeventfd：guest 写 notify 地址由 KVM 直接唤醒
 #   设备线程，不再以 MMIO exit 回到用户态

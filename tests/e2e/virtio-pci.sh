@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-pci.sh — 里程碑 virtio-pci 的验收
+# tests/e2e/virtio-pci.sh — virtio-pci 与 virtio-rng：Linux 经 MSI-X 或 INTx 读 /dev/hwrng，裸 payload 扮演犯错的驱动，ASan/UBSan 构建的 VMM 上跑 guest 侧 fuzz
 #
 #   没改过的 Linux 驱动绑上 virtio-rng-pci，从 /dev/hwrng 读数据：有 MSI-X 时
 #     队列用自己的向量，pci=nomsi 时退回 INTx；重新绑定驱动后照常工作

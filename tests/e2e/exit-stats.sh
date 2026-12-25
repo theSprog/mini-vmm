@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/exit-stats.sh — 里程碑 exit-stats 的验收
+# tests/e2e/exit-stats.sh — 按 exit_reason、按设备的 exit 计数，KVM 二进制统计
 #
 #   --exit-stats 在 VM 停下后按 exit_reason、按设备统计回到用户态的 exit，
 #   并附上 KVM 自己的计数器（KVM_GET_STATS_FD）；统计不改变 guest 的行为

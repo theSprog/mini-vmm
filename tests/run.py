@@ -2,8 +2,8 @@
 """Run test suites, several at a time, and stop the ones that hang."""
 
 # `make test [suite...]` 的入口。一个 suite 一个脚本，自成一体，也可以单独跑；这里只负责
-# 选 suite、排顺序、看住卡死、汇总。suite 的一切属性都在下面的 SUITES 表里，加一个 suite
-# 只加一行。
+# 选 suite、排顺序、看住卡死、汇总。没有 suite 清单：e2e/ 和 offline/ 下的每个 .sh 都是一个
+# suite，名字就是文件名，说明和属性写在它自己的开头，见 read_suite。
 
 import argparse
 import concurrent.futures
@@ -63,76 +63,42 @@ EXIT CODE
 """
 
 
+FLAGS = {"alone": ("alone", True), "not in the default set": ("default", False)}
+
+
 @dataclasses.dataclass(frozen=True)
 class Suite:
-    name: str
+    path: Path
     desc: str
-    script: str = ""        # 缺省是 e2e/<name>.sh
+    e2e: bool
     alone: bool = False     # 不和别的 suite 同时跑：占满所有 CPU，或者按时间判定
     default: bool = True
 
     @property
-    def e2e(self):
-        return not self.script
-
-    @property
-    def path(self):
-        return TESTS / (self.script or f"e2e/{self.name}.sh")
+    def name(self):
+        return self.path.stem
 
 
-# e2e suite 以 MILESTONES.md 里的里程碑 ID 命名
-SUITES = [
-    Suite("unit", "C 单元测试：内存模型、IO 总线、固件表字段、事件循环、网络后端（ASan+UBSan）", script="offline/unit.sh"),
-    Suite("negctl", "negative control：接口层和源码层（tests/mutate.py）的每个 mutant 都必须让单元测试变红", script="offline/negctl.sh", alone=True),
-    Suite("tables", "ACPI 表交给 iasl 反汇编（外部 oracle）", script="offline/boot_tables.sh"),
-    Suite("gshell", "e2e 驱动脚本 guest_shell.py 自测（假 guest）", script="offline/guest_shell.sh"),
-    Suite("milestones", "MILESTONES.md 依赖关系与层级表一致", script="offline/milestones.sh"),
-    Suite("kbump", "换内核时核对文档引用的 tools/kernel_bump.py 自测（假内核树）", script="offline/kernel_bump.sh"),
-    Suite("runner", "测试入口自测：卡死的 suite 被停下并留下现场，不误报；机器锁；汇总", script="offline/runner.sh"),
-    Suite("fuzz", "内核加载器与 virtqueue 的 libFuzzer 跑批（按时间计费）", script="offline/fuzz.sh", default=False),
-    Suite("kvm-basics", "实模式、长模式页表、错误路径诊断"),
-    Suite("linux-boot", "8250 UART、vmlinux/bzImage 直启、initramfs shell"),
-    Suite("smp", "SMP：多 vCPU 启动、CPUID 拓扑、停机"),
-    Suite("legacy-devices", "传统设备探测、PIO trace 结构、退出路径"),
-    Suite("guest-memory", "3GiB 以上 RAM：memslot 拆分、E820、MMIO hole"),
-    Suite("event-loop", "epoll I/O 线程：线程布局、串口输入、stdin EOF 与不可 poll"),
-    Suite("exit-stats", "按 exit_reason、按设备的 exit 计数，KVM 二进制统计"),
-    Suite("pci-bus", "conf1 配置空间、BAR 探测与路由、PCI0 窗口、INTx 路由"),
-    Suite("emu-net", "--netdev tap 后端的命令行约束"),
-    Suite("emu-blk", "--drive 磁盘后端，AHCI 控制器的探测与端口枚举"),
-    Suite("pci-msi", "AHCI 的 MSI：PCI-MSI、运行中回退 INTx、非法消息的诊断"),
-    Suite("gdbstub", "真实 gdb 调试 guest 内核：断点、单步、寄存器与内存、整机暂停"),
-    Suite("system-reset", "整机复位：连续 reboot、sysrq-b 时 AP 全部重新上线，设备回到上电值，--no-reboot"),
-    Suite("monitor", "unix socket 上的 HMP 风格命令：状态、vCPU、寄存器、实时 exit 统计、quit，错误输入不影响 guest"),
-    Suite("split-irqchip", "split irqchip：用户态 PIC/IOAPIC/PIT、level EOI 退出、XT-PIC、PIT 补发策略与内核态对照", alone=True),
-    Suite("acpi-events", "ACPI 固定电源按钮：monitor 按键 → SCI → KEY_POWER，W1C 后 SCI 只触发一次，logind 经 S5 关机"),
-    Suite("pvpanic", "pvpanic：DSDT 描述的 QEMU0001 被驱动绑定，guest panic 时 VMM 以退出码 3 退出，对照组走复位路径"),
-    Suite("edu-dev", "edu 教学设备：Arch guest 里编译自己的驱动，DMA 与 INTx/MSI 闭环，加载卸载 100 次资源配平（无镜像时 SKIP）"),
-    Suite("pci-msix", "MSI-X：edu 的 4 个向量各自计数，单项屏蔽、Function Mask 与 PBA 补发在真实 guest 驱动里可观察（无镜像时 SKIP）"),
-    Suite("virtio-pci", "virtio-pci 与 virtio-rng：Linux 经 MSI-X 或 INTx 读 /dev/hwrng，裸 payload 扮演犯错的驱动，ASan/UBSan 构建的 VMM 上跑 guest 侧 fuzz"),
-    Suite("virtio-blk", "virtio-blk：多队列各自中断，读写、fstrim、write zeroes 由 host 核对镜像，后端出错后恢复，从 /dev/vda 启动，整机复位"),
-    Suite("virtio-net", "virtio-net：协商、双向 ping 和 TCP（GSO、校验和）、接收过滤、改 MAC、环满暂停恢复、关 rx-gro-hw、整机复位"),
-    Suite("virtio-net-mq", "virtio-net 多队列：协商 MQ、绑定 CPU 的流回到同号接收队列、多条流分到各队列、改对数与设备复位时 TAP 队列挂上摘下、queues=1 设备不变"),
-    Suite("ioeventfd-irqfd", "ioeventfd 与 irqfd：virtio 队列通知不进用户态、MSI-X 经 GSI 路由注入，改目标 CPU 时路由跟上，与关闭快路的对照组比较 exit"),
-    Suite("mem-backend", "guest RAM 承载内存：memfd 与 hugetlb memfd 由 host 进程共享、大页占用等于 RAM、大页不够时启动报错、预分配、锁定与 RLIMIT_MEMLOCK"),
-    Suite("vhost-vdpa", "vhost-vdpa 后端的 virtio-net/blk：feature 与配置取自 vDPA 设备、数据环回与读写校验、kick 与中断不经用户态、重启后重新协商"),
-    Suite("vhost-net", "vhost-net 后端的 virtio-net：feature 与用户态后端相同、每对队列一个内核线程、收发不唤醒 I/O 线程、控制命令改 TAP、收包时复位、MMIO transport"),
-    Suite("vhost-vsock", "收发队列交给 host 内核的 virtio-vsock：同样的 guest 命令、host 一侧换成 AF_VSOCK、传输不唤醒 I/O 线程、SEQPACKET 边界、CID 冲突、连着时复位后对端看到断开、MMIO transport"),
-    Suite("vhost-user-blk", "另一个进程提供的 virtio-blk：自己的后端、qemu-storage-daemon、QEMU 交叉对照，数据路径不经过 VMM，带着在途请求重启，后端崩溃时指名报错"),
-    Suite("virtio-fs", "virtiofsd 导出的 host 目录：创建、删除、重命名、权限、链接、mmap 在 guest 和 host 两侧一致，重启后重新挂载，virtiofsd 崩溃时指名报错"),
-    Suite("virtio-fs-server", "VMM 自己执行 guest 的文件请求：同一组文件操作不经 virtiofsd 也两侧一致，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件"),
-    Suite("virtio-9p", "9P2000.L 共享目录：与 virtio-fs 相同的一组文件操作两侧一致，多个实例各自导出，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件"),
-    Suite("virtio-scsi", "SCSI 控制器：多个 target 和 LUN 与命令行一致，读写由 host 核对，出错时 guest 收到 sense，复位后报告 unit attention，PCI 与 MMIO，从 /dev/sda 启动"),
-    Suite("virtio-pmem", "持久内存：-o dax 下一次 store 直接到 host 的文件，virtio-blk 作对照，fsync 等 host 落盘并报告失败，别的设备对它做 DMA，PCI 与 MMIO，从 /dev/pmem0 启动"),
-    Suite("virtio-balloon", "内存气球：monitor 降低目标后 guest 内存变小、host 的 RSS 下降，恢复后 guest 重新用满；guest 现报的统计；空闲页上报；guest 内存耗尽时放不放气；匿名内存与 memfd，PCI 与 MMIO，整机复位"),
-    Suite("virtio-mem", "内存热插拔：monitor 改目标后 guest 的 MemTotal 恰好跟着变，拔出的内存 host 收回；腾不出时只拔一部分；VMM 自己、vhost-user、vhost、vDPA 四种后端在插上、拔出、再插上之后都读写正确；匿名内存与 memfd，PCI 与 MMIO，整机复位"),
-    Suite("virtio-vsock", "AF_VSOCK：guest 与 host 互相发起连接、双向传输，一个连接停住不影响别的，几百个连接、进程被杀、连着时复位之后不剩连接和 fd，PCI 与 MMIO"),
-    Suite("virtio-mmio", "virtio-blk/net/rng 挂到 MMIO transport：经 DSDT 或内核命令行发现、读写校验、电平与边沿中断、ioeventfd、split irqchip、重启"),
-    Suite("virtqueue-packed", "packed=on 的 virtio-blk/net/rng 在 PCI 和 MMIO 上协商 packed ring：读写校验、环绕、split irqchip、重启后重新协商、网卡双向传输"),
-    Suite("virtio-console", "virtio-serial 上的 virtconsole 和命名端口：hvc0 控制台与终端尺寸、unix socket 双向传输和断开、monitor 热插拔、Arch 的 getty 与 udev 链接"),
-    Suite("iothread-mq", "多个 I/O 线程：每个队列的读写出自分给它的线程（按线程统计的字节数），多个 CPU 同时写两块盘，共享目录、SCSI、持久内存整个搬到别的线程；都忙时整机复位、插拔内存、改变网卡队列对数"),
-    Suite("arch-distro", "Arch Linux：systemd running、本地仓库 pacman、reboot/poweroff 后文件系统干净（无镜像时 SKIP）"),
-]
+def read_suite(path, e2e):
+    """The first lines of a suite describe it:
+
+        #!/usr/bin/env bash
+        # tests/e2e/NAME.sh — what it checks
+        # suite: alone                      (optional, one of FLAGS)
+    """
+    lines = path.read_text().split("\n", 3)
+    head = re.fullmatch(rf"# tests/{path.parent.name}/{re.escape(path.name)} — (.+)", lines[1])
+    if not head:
+        sys.exit(f"{path}: the second line must be '# tests/{path.parent.name}/{path.name} — description'")
+    flags = {}
+    if m := re.match(r"# suite: (.*)", lines[2]):
+        if m[1] not in FLAGS:
+            sys.exit(f"{path}: unknown flag '{m[1]}', one of: {', '.join(FLAGS)}")
+        flags = dict([FLAGS[m[1]]])
+    return Suite(path, head[1], e2e, **flags)
+
+
+SUITES = [read_suite(p, kind == "e2e") for kind in ("offline", "e2e") for p in sorted((TESTS / kind).glob("*.sh"))]
 BY_NAME = {s.name: s for s in SUITES}
 GROUPS = {
     "all": SUITES,

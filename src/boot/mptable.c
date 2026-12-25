@@ -21,7 +21,7 @@
  *
  * ISA IRQ i 直接接 IOAPIC pin i，是因为 KVM 内核态 irqchip 的默认 GSI
  * 路由就是这样（包括 PIT 的 GSI 0 -> pin 0），split irqchip 的用户态接线
- * （devices/split_irqchip.c）也按这个关系。和 qemu 那种
+ * （devices/platform/split_irqchip.c）也按这个关系。和 qemu 那种
  * "IRQ0 -> pin2 + 中断源覆盖" 的做法不同，照抄 qemu 的表会让时钟中断丢失。
  */
 #include <string.h>

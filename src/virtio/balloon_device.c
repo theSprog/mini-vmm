@@ -157,7 +157,7 @@ static const char *const balloon_mmio_props[] = {
                      "take pages back when it runs out, free-page-reporting=on returns free "   \
                      "pages all the time"
 
-const struct vmm_device_type virtio_balloon_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_balloon_pci_device_type) = {
     .name   = "virtio-balloon-pci",
     .desc   = "virtio (modern virtio-pci) " BALLOON_DESC,
     .props  = balloon_pci_props,
@@ -166,7 +166,7 @@ const struct vmm_device_type virtio_balloon_pci_device_type = {
     .reset  = balloon_dev_reset,
 };
 
-const struct vmm_device_type virtio_balloon_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_balloon_mmio_device_type) = {
     .name   = "virtio-balloon-mmio",
     .desc   = "virtio (virtio-mmio) " BALLOON_DESC,
     .props  = balloon_mmio_props,

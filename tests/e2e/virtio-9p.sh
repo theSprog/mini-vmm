@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-9p.sh — 里程碑 virtio-9p 的验收
+# tests/e2e/virtio-9p.sh — 9P2000.L 共享目录：与 virtio-fs 相同的一组文件操作两侧一致，多个实例各自导出，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件
 #
 #   --device virtio-9p-pci,shared-dir=PATH,tag=NAME 让 guest 用 9P2000.L 挂载一个 host 目
 #   录。文件操作的结果和错误码与 host 一致；共享目录之外的东西碰不到；几个共享目录互不

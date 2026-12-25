@@ -174,7 +174,7 @@ static const char *const vsock_mmio_props[] = {
                    "connect there, guest connections go to PATH_<port>) or vhost=on (host "        \
                    "programs use AF_VSOCK)"
 
-const struct vmm_device_type virtio_vsock_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_vsock_pci_device_type) = {
     .name   = "virtio-vsock-pci",
     .desc   = "virtio (modern virtio-pci) " VSOCK_DESC,
     .props  = vsock_pci_props,
@@ -183,7 +183,7 @@ const struct vmm_device_type virtio_vsock_pci_device_type = {
     .reset  = vsock_dev_reset,
 };
 
-const struct vmm_device_type virtio_vsock_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_vsock_mmio_device_type) = {
     .name   = "virtio-vsock-mmio",
     .desc   = "virtio (virtio-mmio) " VSOCK_DESC,
     .props  = vsock_mmio_props,

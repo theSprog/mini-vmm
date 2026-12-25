@@ -104,7 +104,7 @@ struct vmm_config {
 
     /* --pit-reinject：PIT 通道 0 的 tick 因为 guest 没及时确认而积压时，
      * true 逐个补发（KVM 内核 PIT 的默认），false 合并成一次。两种 irqchip
-     * 模式语义相同，见 devices/split_irqchip.h */
+     * 模式语义相同，见 devices/platform/split_irqchip.h */
     bool pit_reinject;
 };
 

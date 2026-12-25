@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/edu-dev.sh — 里程碑 edu-dev 的验收
+# tests/e2e/edu-dev.sh — edu 教学设备：Arch guest 里编译自己的驱动，DMA 与 INTx/MSI 闭环，加载卸载 100 次资源配平（无镜像时 SKIP）
 #
 #   Arch guest 用镜像里的 linux-headers 编译 tools/guest/edu 的驱动和 eductl
 #   驱动探测 edu 设备：映射 BAR0、申请中断、注册 /dev/edu0
@@ -101,7 +101,7 @@ EOF
 make_leaky_copy() {
     local dst="$1"
     mkdir -p "$dst"
-    cp "$EDU_SRC/Makefile" "$EDU_SRC/edu_ioctl.h" "$ROOT/include/devices/edu_regs.h" "$dst/"
+    cp "$EDU_SRC/Makefile" "$EDU_SRC/edu_ioctl.h" "$ROOT/include/devices/pci/edu_regs.h" "$dst/"
     python3 - "$EDU_SRC/edu.c" "$dst/edu.c" <<'EOF'
 import sys
 s = open(sys.argv[1]).read()
@@ -224,7 +224,7 @@ end_case
 manual_guide() {
 guide "在 Arch guest 里自己编译、加载驱动并跑 selftest" \
 "cp --sparse=always arch-image/disk.img /path/to/copy.img
-# 把 tools/guest/edu/ 下的文件和 include/devices/edu_regs.h 放进 guest 的同一个目录（例如 scp，或在 host 上用 debugfs -w 写进镜像副本）
+# 把 tools/guest/edu/ 下的文件和 include/devices/pci/edu_regs.h 放进 guest 的同一个目录（例如 scp，或在 host 上用 debugfs -w 写进镜像副本）
 ./build/vmm --mode linux --smp 2 --mem 1G --device edu \\
     --device ahci,drive=d0 --drive id=d0,file=/path/to/copy.img \\
     --initrd arch-image/initramfs-linux.img \\

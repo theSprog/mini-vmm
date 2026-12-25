@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-fs-server.sh — 里程碑 virtio-fs-server 的验收
+# tests/e2e/virtio-fs-server.sh — VMM 自己执行 guest 的文件请求：同一组文件操作不经 virtiofsd 也两侧一致，碰不到共享目录之外的东西，卸载或重启后不留下打开的 host 文件
 #
 #   --device virtio-fs-pci,shared-dir=PATH 由 VMM 自己执行 guest 的 FUSE 请求，不需要
 #   virtiofsd，也不需要共享的 guest 内存。guest 看到的文件系统和 virtiofsd 提供的一

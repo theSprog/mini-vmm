@@ -1,10 +1,10 @@
 /* tests/unit/edu_test.c — edu 教学设备的设备模型
  *
- * 链接真实的 src/devices/edu.c，PCI 核心和事件循环换成桩：DMA 落在一块假
+ * 链接真实的 src/devices/pci/edu.c，PCI 核心和事件循环换成桩：DMA 落在一块假
  * 的 guest 内存上，INTx 电平和 MSI 消息被记录下来，事件循环只记下设备登记
  * 的回调，由用例在想要的时刻调用它，模拟 I/O 线程开始执行。
  *
- * 判据全部来自 include/devices/edu_regs.h 写下的规范：寄存器的访问语义、
+ * 判据全部来自 include/devices/pci/edu_regs.h 写下的规范：寄存器的访问语义、
  * DMA 的三种结果和完成时的状态变化、INTx 电平等于 INT_STATUS != 0、MSI 在
  * INT_STATUS 每多出一个原来为 0 的位时发一条、MSI-X 按字节分项各自发、
  * 字节清 0 时清对应项的 pending、复位丢弃执行中的命令。屏蔽和补发本身是
@@ -22,7 +22,7 @@
 #include "vmm.h"
 #include "opts.h"
 #include "io/event_loop.h"
-#include "devices/edu.h"
+#include "devices/pci/edu.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

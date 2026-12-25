@@ -5,65 +5,53 @@
 #include "vmm.h"
 #include "opts.h"
 #include "devices/device.h"
-#include "devices/ahci.h"
-#include "devices/e1000.h"
-#include "devices/edu.h"
-#include "devices/pci_test.h"
-#include "devices/pvpanic.h"
-#include "virtio/balloon.h"
-#include "virtio/mem.h"
-#include "virtio/blk_device.h"
-#include "virtio/fs_device.h"
-#include "virtio/net.h"
-#include "virtio/p9_device.h"
-#include "virtio/rng.h"
-#include "virtio/pmem.h"
-#include "virtio/scsi_device.h"
-#include "virtio/serial.h"
-#include "virtio/vsock.h"
 
-static const struct vmm_device_type *const device_types[] = {
-    &ahci_device_type,
-    &e1000_device_type,
-    &edu_device_type,
-    &pci_test_device_type,
-    &pvpanic_device_type,
-    &scsi_hd_device_type,
-    &virtio_9p_pci_device_type,
-    &virtio_9p_mmio_device_type,
-    &virtio_balloon_pci_device_type,
-    &virtio_balloon_mmio_device_type,
-    &virtio_mem_pci_device_type,
-    &virtio_mem_mmio_device_type,
-    &virtio_blk_pci_device_type,
-    &virtio_blk_mmio_device_type,
-    &virtio_fs_pci_device_type,
-    &virtio_fs_mmio_device_type,
-    &virtio_net_pci_device_type,
-    &virtio_net_mmio_device_type,
-    &virtio_rng_pci_device_type,
-    &virtio_rng_mmio_device_type,
-    &virtio_scsi_pci_device_type,
-    &virtio_scsi_mmio_device_type,
-    &virtio_pmem_pci_device_type,
-    &virtio_pmem_mmio_device_type,
-    &virtio_serial_pci_device_type,
-    &virtio_serial_mmio_device_type,
-    &virtio_vsock_pci_device_type,
-    &virtio_vsock_mmio_device_type,
-    &virtconsole_device_type,
-    &virtserialport_device_type,
-};
+/* 链接器给名字是合法标识符的段生成的两个边界符号，见 VMM_DEVICE_TYPE */
+extern const struct vmm_device_type *const __start_vmm_device_types[];
+extern const struct vmm_device_type *const __stop_vmm_device_types[];
 
-#define NR_DEVICE_TYPES  (sizeof(device_types) / sizeof(device_types[0]))
+#define NR_DEVICE_TYPES  ((size_t)(__stop_vmm_device_types - __start_vmm_device_types))
 
-void vmm_device_list_types(FILE *f)
+/* 类型各自登记，两个设备用了同一个名字时编译和链接都不会报错，所以在这里检查。不检查的话用到
+ * 的是哪一个取决于链接次序 */
+static const struct vmm_device_type *find_type(const char *arg, const char *name)
 {
+    const struct vmm_device_type *found = NULL;
     size_t i;
 
+    for (i = 0; i < NR_DEVICE_TYPES; i++) {
+        if (strcmp(__start_vmm_device_types[i]->name, name))
+            continue;
+        if (found) {
+            vmm_err("--device %s: two device types are named '%s' (\"%s\" and \"%s\")",
+                    arg, name, found->desc, __start_vmm_device_types[i]->desc);
+            return NULL;
+        }
+        found = __start_vmm_device_types[i];
+    }
+    if (!found)
+        vmm_err("--device %s: unknown driver '%s' (see --device help)", arg, name);
+    return found;
+}
+
+static int by_name(const void *a, const void *b)
+{
+    const struct vmm_device_type *const *x = a, *const *y = b;
+
+    return strcmp((*x)->name, (*y)->name);
+}
+
+/* 段里的次序是链接次序，没有意义，所以按名字排序 */
+void vmm_device_list_types(FILE *f)
+{
+    const struct vmm_device_type *sorted[NR_DEVICE_TYPES];
+    size_t i;
+
+    memcpy(sorted, __start_vmm_device_types, sizeof(sorted));
+    qsort(sorted, NR_DEVICE_TYPES, sizeof(sorted[0]), by_name);
     fprintf(f, "Available --device drivers:\n");
     for (i = 0; i < NR_DEVICE_TYPES; i++)
-        fprintf(f, "  %-14s %s\n", device_types[i]->name, device_types[i]->desc);
+        fprintf(f, "  %-18s %s\n", sorted[i]->name, sorted[i]->desc);
 }
 
 /* 类型自己的属性，加上每种设备都有的 id */
@@ -98,7 +86,6 @@ int vmm_device_parse(const char *arg, struct vmm_device *out, bool hotplug)
     const struct vmm_device_type *t = NULL;
     struct opts o;
     const char *driver;
-    size_t i;
     int r;
 
     r = opts_parse(&o, "--device", arg, "driver");
@@ -111,12 +98,8 @@ int vmm_device_parse(const char *arg, struct vmm_device *out, bool hotplug)
         r = VMM_ERR_INVAL;
         goto out;
     }
-    for (i = 0; i < NR_DEVICE_TYPES; i++)
-        if (!strcmp(device_types[i]->name, driver))
-            t = device_types[i];
+    t = find_type(arg, driver);
     if (!t) {
-        vmm_err("--device %s: unknown driver '%s' (see --device help)",
-                arg, driver);
         r = VMM_ERR_INVAL;
         goto out;
     }

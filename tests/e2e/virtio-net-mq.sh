@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-net-mq.sh — 里程碑 virtio-net-mq 的验收
+# tests/e2e/virtio-net-mq.sh — virtio-net 多队列：协商 MQ、绑定 CPU 的流回到同号接收队列、多条流分到各队列、改对数与设备复位时 TAP 队列挂上摘下、queues=1 设备不变
 #
 # 用法：
 #   ./tests/e2e/virtio-net-mq.sh       全部

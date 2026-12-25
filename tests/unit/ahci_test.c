@@ -1,6 +1,6 @@
 /* tests/unit/ahci_test.c — AHCI HBA 设备模型
  *
- * 链接真实的 src/devices/ahci.c，外部依赖全换成桩：PCI 的 DMA 落在一块
+ * 链接真实的 src/devices/pci/ahci.c，外部依赖全换成桩：PCI 的 DMA 落在一块
  * 假的 guest 内存上，INTx 电平记录下来。寄存器按 Linux libahci 的访问
  * 顺序驱动，命令列表、命令表、FIS 接收区由测试按规范的布局在假内存里
  * 摆好。
@@ -45,7 +45,7 @@
 #include "vmm.h"
 #include "opts.h"
 #include "block/blockdev.h"
-#include "devices/ahci.h"
+#include "devices/pci/ahci.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

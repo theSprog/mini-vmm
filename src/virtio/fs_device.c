@@ -112,7 +112,7 @@ static const char *const fs_mmio_props[] = {
                   "the user running vmm belong to owner=UID in the guest, default 0, " \
                   "and iothreads=ID serves them on an --iothread thread"
 
-const struct vmm_device_type virtio_fs_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_fs_pci_device_type) = {
     .name   = "virtio-fs-pci",
     .desc   = "virtio file system (modern virtio-pci), " FS_SOURCE,
     .props  = fs_pci_props,
@@ -121,7 +121,7 @@ const struct vmm_device_type virtio_fs_pci_device_type = {
     .reset  = fs_reset,
 };
 
-const struct vmm_device_type virtio_fs_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_fs_mmio_device_type) = {
     .name   = "virtio-fs-mmio",
     .desc   = "virtio file system (virtio-mmio), " FS_SOURCE,
     .props  = fs_mmio_props,

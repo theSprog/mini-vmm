@@ -34,7 +34,7 @@
 #include "memory.h"
 #include "lock.h"
 #include "io/event_loop.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "pci/pci.h"
 #include "virtio/pci_transport.h"
 #include "vhost/vdpa.h"

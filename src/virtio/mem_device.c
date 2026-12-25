@@ -127,7 +127,7 @@ static const char *const mem_mmio_props[] = {
                  "most it can hold) are required, requested-size= is plugged from the start, "    \
                  "see the monitor command virtio-mem"
 
-const struct vmm_device_type virtio_mem_pci_device_type = {
+VMM_DEVICE_TYPE(virtio_mem_pci_device_type) = {
     .name   = "virtio-mem-pci",
     .desc   = "virtio (modern virtio-pci) " MEM_DESC,
     .props  = mem_pci_props,
@@ -136,7 +136,7 @@ const struct vmm_device_type virtio_mem_pci_device_type = {
     .reset  = mem_dev_reset,
 };
 
-const struct vmm_device_type virtio_mem_mmio_device_type = {
+VMM_DEVICE_TYPE(virtio_mem_mmio_device_type) = {
     .name   = "virtio-mem-mmio",
     .desc   = "virtio (virtio-mmio) " MEM_DESC,
     .props  = mem_mmio_props,

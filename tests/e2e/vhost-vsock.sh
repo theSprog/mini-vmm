@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/vhost-vsock.sh — 里程碑 vhost-vsock 的验收
+# tests/e2e/vhost-vsock.sh — 收发队列交给 host 内核的 virtio-vsock：同样的 guest 命令、host 一侧换成 AF_VSOCK、传输不唤醒 I/O 线程、SEQPACKET 边界、CID 冲突、连着时复位后对端看到断开、MMIO transport
 #
 #   同一组步骤分别用 vhost=off（本进程处理，host 一侧是 unix socket）和 vhost=on（host 内核
 #   处理，host 一侧是 AF_VSOCK socket）跑：guest 里的命令一个字都不改，看到的设备相同，数

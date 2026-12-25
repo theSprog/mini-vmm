@@ -8,10 +8,10 @@
 #   tests/mutate.py split-irqchip
 # 判据见 tests/TEST_DESIGN.md 的 E33。
 
-IOAPIC = "src/devices/ioapic.c"
-PIC = "src/devices/i8259.c"
-PIT = "src/devices/i8254.c"
-BOARD = "src/devices/split_irqchip.c"
+IOAPIC = "src/devices/platform/ioapic.c"
+PIC = "src/devices/platform/i8259.c"
+PIT = "src/devices/platform/i8254.c"
+BOARD = "src/devices/platform/split_irqchip.c"
 
 MUTANTS = [
     dict(
@@ -468,7 +468,7 @@ MUTANTS = [
         name="kernel-reinject-always-on",
         breaks="irqchip.c: --pit-reinject off reaches the in-kernel PIT via "
                "KVM_REINJECT_CONTROL",
-        file="src/devices/irqchip.c",
+        file="src/devices/platform/irqchip.c",
         old="    reinject.pit_reinject = vm->cfg.pit_reinject;\n",
         new="    reinject.pit_reinject = 1;\n",
         suite="split-irqchip",

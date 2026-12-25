@@ -20,7 +20,7 @@
 #include "memory.h"
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

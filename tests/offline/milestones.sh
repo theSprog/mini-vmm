@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/offline/milestones.sh — MILESTONES.md 依赖关系与层级表的一致性
+# tests/offline/milestones.sh — MILESTONES.md 依赖关系与层级表一致
 #
 # 先检查仓库里真正的路线图和 workloads/ 下各项目自己的清单。后面几条是 negative control：
 # 把它复制一份、各注入一种错误，要求 tools/check_milestones.py 必须报错。

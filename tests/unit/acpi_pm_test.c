@@ -20,7 +20,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#include "devices/acpi_pm.h"
+#include "devices/platform/acpi_pm.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

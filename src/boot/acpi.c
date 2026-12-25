@@ -5,7 +5,7 @@
  *
  * 参考 ACPI 6.5 spec（ref/ACPI_Spec_6_5_Aug29.pdf）：5.2.5 RSDP, 5.2.8 XSDT,
  * 5.2.9 FADT, 5.2.10 FACS, 5.2.11.1 DSDT, 5.2.12 MADT。FADT 指向的 PM1 寄存器由
- * power.c 和 devices/acpi_pm.c 实现。
+ * power.c 和 devices/platform/acpi_pm.c 实现。
  */
 #include <stddef.h>
 #include <stdio.h>
@@ -16,11 +16,11 @@
 #include "boot/acpi.h"
 #include "boot/boot_devices.h"
 #include "boot/mptable.h"
-#include "devices/i8042.h"
-#include "devices/acpi_pm.h"
-#include "devices/pvpanic.h"
-#include "devices/rtc.h"
-#include "devices/serial8250.h"
+#include "devices/platform/i8042.h"
+#include "devices/platform/acpi_pm.h"
+#include "devices/platform/pvpanic.h"
+#include "devices/platform/rtc.h"
+#include "devices/platform/serial8250.h"
 #include "boot/aml.h"
 #include "pci/pci.h"
 
@@ -189,7 +189,7 @@ _Static_assert(sizeof(struct madt_lapic_nmi) == 6, "madt_lapic_nmi size");
 /* FACS（ACPI 6.5 5.2.10，Table 5.13）。非硬件精简平台必须有它（5.2.10 第一
  * 段），全局锁的锁字就在这里（5.2.10.1）。没有固件会来抢锁，所以锁字从 0
  * 开始、只有 OSPM 自己用；ACPICA 还要看到 PM1_EN.GBL_EN 能写进去才认为锁
- * 存在，见 devices/acpi_pm.h。唤醒向量和 S4BIOS 只对睡眠状态有意义，这台
+ * 存在，见 devices/platform/acpi_pm.h。唤醒向量和 S4BIOS 只对睡眠状态有意义，这台
  * 机器只有 S5，flags 为 0。FACS 没有校验和。 */
 struct acpi_facs {
     char     signature[4];
@@ -210,7 +210,7 @@ _Static_assert(sizeof(struct acpi_facs) == 64, "facs size");
 #define FADT_F_WBINVD        (1u << 0)
 /* PWR_BUTTON / SLP_BUTTON 置 1 表示按钮是控制方法设备或者没有，清 0 表示
  * 固定功能按钮（ACPI 6.5 Table 5.10、4.8.2.2.1 Table 4.8）。电源按钮用固定
- * 功能的（PM1 的 PWRBTN_STS/EN，见 devices/acpi_pm.h），所以 flags 里不置
+ * 功能的（PM1 的 PWRBTN_STS/EN，见 devices/platform/acpi_pm.h），所以 flags 里不置
  * PWR_BUTTON；没有睡眠按钮，SLP_BUTTON 置 1。 */
 #define FADT_F_PWR_BUTTON    (1u << 4)
 #define FADT_F_SLP_BUTTON    (1u << 5)
@@ -338,7 +338,7 @@ static void build_pci0_prt(struct aml *a)
     aml_close(a, prt);
 }
 
-/* pvpanic（devices/pvpanic.h）：
+/* pvpanic（devices/platform/pvpanic.h）：
  *   Device (PEVT) {
  *     Name (_HID, "QEMU0001")
  *     Name (_CRS, ResourceTemplate () { IO (Decode16, 0x505, 0x505, 1, 1) })
@@ -372,7 +372,7 @@ static void build_pvpanic(struct aml *a)
     aml_close(a, dev);
 }
 
-/* COM1（devices/serial8250.c）：
+/* COM1（devices/platform/serial8250.c）：
  *   Device (COM1) {
  *     Name (_HID, EisaId ("PNP0501"))
  *     Name (_UID, 0)

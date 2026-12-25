@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/pvpanic.sh — 里程碑 pvpanic 的验收
+# tests/e2e/pvpanic.sh — pvpanic：DSDT 描述的 QEMU0001 被驱动绑定，guest panic 时 VMM 以退出码 3 退出，对照组走复位路径
 #
 #   --device pvpanic 在端口 0x505 挂上 panic 通知设备，DSDT 里用 _HID
 #   "QEMU0001" 描述它；guest 的 pvpanic-mmio 驱动绑定后，panic 时往端口写

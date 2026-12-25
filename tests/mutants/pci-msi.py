@@ -15,7 +15,7 @@ MUTANTS = [
     dict(
         name="ahci-new-bit-only",
         breaks="AHCI 10.7.2.1: a partial clear by software that leaves bits set must send",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="(sw_change || (s->is & ~before))",
         new="(s->is & ~before)",
         tests=["ahci_test"],
@@ -24,7 +24,7 @@ MUTANTS = [
     dict(
         name="ahci-intx-rising-edge",
         breaks="AHCI 10.7.2.1: every change of IS that leaves it non-zero sends, not only the line's rising edge",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="    if (active && pci_msi_enabled(&s->pci) && (sw_change || (s->is & ~before)))\n"
             "        pci_msi_notify(&s->pci);",
         new="    { static bool last; (void)before; (void)sw_change;\n"
@@ -35,7 +35,7 @@ MUTANTS = [
     dict(
         name="ahci-send-every-sync",
         breaks="AHCI 10.7.2.1: no message when IS did not change",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="(sw_change || (s->is & ~before))",
         new="(1)",
         tests=["ahci_test"],
@@ -43,7 +43,7 @@ MUTANTS = [
     dict(
         name="ahci-send-with-ie-off",
         breaks="AHCI 3.1.2: GHC.IE=0 masks all interrupts, MSI included",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="if (active && pci_msi_enabled",
         new="if (pci_msi_enabled",
         tests=["ahci_test"],
@@ -51,7 +51,7 @@ MUTANTS = [
     dict(
         name="ahci-ie-rewrite-sends",
         breaks="rewriting GHC.IE=1 is not an enable edge and must not send",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="ie_on = (val & AHCI_GHC_IE) && !(s->ghc & AHCI_GHC_IE);",
         new="ie_on = (val & AHCI_GHC_IE);",
         tests=["ahci_test"],
@@ -59,7 +59,7 @@ MUTANTS = [
     dict(
         name="ahci-ie-on-no-resend",
         breaks="GHC.IE 0->1 with pending IS bits must send one message",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="irq_sync(s, ie_on);",
         new="irq_sync(s, false);",
         tests=["ahci_test"],
@@ -67,7 +67,7 @@ MUTANTS = [
     dict(
         name="ahci-is-write-always-sends",
         breaks="AHCI 10.7.2.1: an IS write that clears nothing is not a change",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="irq_sync(s, cleared != 0);",
         new="irq_sync(s, true);",
         tests=["ahci_test"],
@@ -75,7 +75,7 @@ MUTANTS = [
     dict(
         name="ahci-no-msi-cap",
         breaks="the AHCI controller exposes an MSI capability",
-        file="src/devices/ahci.c",
+        file="src/devices/pci/ahci.c",
         old="p->msi        = true;",
         new=";",
         tests=["ahci_test"],
@@ -135,7 +135,7 @@ MUTANTS = [
     dict(
         name="msi-high-dword-ignored",
         breaks="SDM 13.11: a non-zero upper address dword is outside the interrupt window",
-        file="include/devices/irqchip.h",
+        file="include/devices/platform/irqchip.h",
         old="if ((addr >> 32) || ",
         new="if (",
         tests=["pci_bus_test"],
@@ -143,7 +143,7 @@ MUTANTS = [
     dict(
         name="msi-window-ignored",
         breaks="SDM 13.11.1: the address must be in 0xFEE00000-0xFEEFFFFF",
-        file="include/devices/irqchip.h",
+        file="include/devices/platform/irqchip.h",
         old="|| ((uint32_t)addr & MSI_ADDR_WINDOW_MASK) != MSI_ADDR_WINDOW)",
         new=")",
         tests=["pci_bus_test"],
@@ -151,7 +151,7 @@ MUTANTS = [
     dict(
         name="msi-reserved-mode-ok",
         breaks="SDM 13.11.2: delivery modes 011b and 110b are reserved",
-        file="include/devices/irqchip.h",
+        file="include/devices/platform/irqchip.h",
         old="if (dm == 3 || dm == 6)",
         new="if (0)",
         tests=["pci_bus_test"],
@@ -159,7 +159,7 @@ MUTANTS = [
     dict(
         name="msi-low-vector-ok",
         breaks="SDM 13.11.2: fixed and lowest-priority vectors are 0x10-0xFE",
-        file="include/devices/irqchip.h",
+        file="include/devices/platform/irqchip.h",
         old="vec < 0x10 || ",
         new="",
         tests=["pci_bus_test"],

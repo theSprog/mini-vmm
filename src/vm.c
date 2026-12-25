@@ -12,8 +12,8 @@
 #include "lock.h"
 #include "kvm_wrappers.h"
 #include "arch/arch.h"
-#include "devices/irqchip.h"
-#include "devices/gsi_route.h"
+#include "devices/platform/irqchip.h"
+#include "devices/platform/gsi_route.h"
 
 /* ------------------------------------------------------------------ */
 /* 生命周期                                                            */

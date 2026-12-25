@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/gdbstub.sh — 里程碑 gdbstub 的验收
+# tests/e2e/gdbstub.sh — 真实 gdb 调试 guest 内核：断点、单步、寄存器与内存、整机暂停
 #
 #   没改过的 gdb 经 TCP 连上 VMM，按 vmlinux 的符号在 start_kernel 停下
 #   硬件断点、软件断点、单步、继续、Ctrl-C；读写寄存器和内核虚拟地址的内存

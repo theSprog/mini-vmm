@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/pci-bus.sh — 里程碑 pci-bus 的验收
+# tests/e2e/pci-bus.sh — conf1 配置空间、BAR 探测与路由、PCI0 窗口、INTx 路由
 #
 #   0xCF8/0xCFC 配置空间、host bridge、BAR 探测与路由、DSDT 的 PCI0 窗口、
 #   INTx 路由（ACPI _PRT 与 MP table 一致）
@@ -9,7 +9,7 @@
 #   ./tests/e2e/pci-bus.sh -a    只跑自动用例
 #   ./tests/e2e/pci-bus.sh -m    只看人工指引
 #
-# 被测设备是 --device pci-test 挂上的 pci-test（1234:0002，src/devices/pci_test.c）：
+# 被测设备是 --device pci-test 挂上的 pci-test（1234:0002，src/devices/pci/pci_test.c）：
 # BAR0 是 4KiB MEM32，BAR1 是 16 字节 IO，寄存器 0x0 是魔数 0x74736574，
 # 0x4 是两个 BAR 共用的 scratch，0x8 读出访问走的是哪个 BAR。
 #
@@ -46,7 +46,7 @@ head1 "ACPI 启动：枚举、BAR、中断"
 # 标记串（IRQ-、MAGIC- 等）由 guest 的命令替换展开生成，回显的命令行里
 # 只有 $(...)，不会误匹配。ACPI Error 计数排除 RTC 闹钟那一条：平台不实现
 # 可选的 RTC_STS/RTC_EN（ACPI 6.5 4.8.2.4），rtc-cmos 装 ACPI 固定事件处理
-# 函数时 ACPICA 写 RTC_EN 读回 0，必然报一次，理由见 include/devices/acpi_pm.h
+# 函数时 ACPICA 写 RTC_EN 读回 0，必然报一次，理由见 include/devices/platform/acpi_pm.h
 boot \
     --cmd "dmesg | grep -aE 'PCI|pci |PCI0|root bus|BAR|GSI'" \
     --cmd "echo ACPI-ERRORS-\$(dmesg | grep -a 'ACPI Error' | grep -vc 'enable RealTimeClock')" \

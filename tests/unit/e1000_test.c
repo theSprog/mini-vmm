@@ -1,6 +1,6 @@
 /* tests/unit/e1000_test.c — e1000（82540EM）设备模型
  *
- * 链接真实的 src/devices/e1000.c，外部依赖全换成桩：PCI 的 DMA 落在一块
+ * 链接真实的 src/devices/pci/e1000.c，外部依赖全换成桩：PCI 的 DMA 落在一块
  * 假的 guest 内存上、INTx 电平记录成序列、后端发出的帧收进缓冲。RX 回调
  * 从 attach 登记给后端的函数指针拿到，走的是 I/O 线程会走的同一个入口。
  *
@@ -24,7 +24,7 @@
 #include "vmm.h"
 #include "opts.h"
 #include "net/netdev.h"
-#include "devices/e1000.h"
+#include "devices/pci/e1000.h"
 #include "harness.h"
 
 /* ------------------------------------------------------------------ */

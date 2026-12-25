@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-scsi.sh — 里程碑 virtio-scsi 的验收
+# tests/e2e/virtio-scsi.sh — SCSI 控制器：多个 target 和 LUN 与命令行一致，读写由 host 核对，出错时 guest 收到 sense，复位后报告 unit attention，PCI 与 MMIO，从 /dev/sda 启动
 #
 #   没改过的 Linux virtio_scsi 和 sd 驱动，一个控制器带多块磁盘：
 #     扫描出的 target、LUN 与命令行一致，INQUIRY、容量、写缓存、序列号都由 guest 读回

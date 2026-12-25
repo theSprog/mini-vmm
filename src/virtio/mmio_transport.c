@@ -10,7 +10,7 @@
 #include "opts.h"
 #include "boot/boot_devices.h"
 #include "devices/device.h"
-#include "devices/irqchip.h"
+#include "devices/platform/irqchip.h"
 #include "pci/pci.h"
 #include "virtio/mmio_transport.h"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-blk.sh — 里程碑 virtio-blk 的验收
+# tests/e2e/virtio-blk.sh — virtio-blk：多队列各自中断，读写、fstrim、write zeroes 由 host 核对镜像，后端出错后恢复，从 /dev/vda 启动，整机复位
 #
 #   没改过的 Linux virtio_blk 驱动绑上 virtio-blk-pci：
 #     --smp 4 时 4 个队列，各用自己的中断向量，各自的计数在涨

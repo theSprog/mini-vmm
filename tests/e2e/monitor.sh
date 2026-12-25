@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/monitor.sh — 里程碑 monitor 的验收
+# tests/e2e/monitor.sh — unix socket 上的 HMP 风格命令：状态、vCPU、寄存器、实时 exit 统计、quit，错误输入不影响 guest
 #
 #   --monitor PATH 在 unix socket 上提供 HMP 风格的按行文本命令：
 #   info status、info cpus、info registers、info exit-stats、cpu、help、quit

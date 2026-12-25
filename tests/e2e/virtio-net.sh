@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-net.sh — 里程碑 virtio-net 的验收
+# tests/e2e/virtio-net.sh — virtio-net：协商、双向 ping 和 TCP（GSO、校验和）、接收过滤、改 MAC、环满暂停恢复、关 rx-gro-hw、整机复位
 #
 #   没改过的 Linux virtio_net 驱动绑上 virtio-net-pci（后端是带 IFF_VNET_HDR
 #   的 TAP）：协商出的 feature、双向 ping、TCP 双向传输（哈希一致、GSO 帧

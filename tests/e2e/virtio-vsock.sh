@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-vsock.sh — 里程碑 virtio-vsock 的验收
+# tests/e2e/virtio-vsock.sh — AF_VSOCK：guest 与 host 互相发起连接、双向传输，一个连接停住不影响别的，几百个连接、进程被杀、连着时复位之后不剩连接和 fd，PCI 与 MMIO
 #
 #   没改过的 Linux AF_VSOCK 和 virtio transport，guest 里用普通的 socket API：
 #     guest 和 host 互相发起连接，两个方向同时传随机数据，比对哈希；没有人监听时被拒绝

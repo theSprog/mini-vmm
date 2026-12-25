@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/offline/runner.sh — tests/run.py、tests/watch.py、tests/machine_lock.py 的自测
+# tests/offline/runner.sh — 测试入口自测：卡死的 suite 被停下并留下现场，不误报；机器锁；汇总
 #
 # 用例在 tests/runner_test.py。卡死报警平时从不触发，坏了也没有人会发现，所以用几个故意卡住的
 # 小程序检查它。

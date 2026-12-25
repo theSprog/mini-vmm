@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/legacy-devices.sh — 里程碑 legacy-devices 的验收：传统设备的驱动探测
+# tests/e2e/legacy-devices.sh — 传统设备探测、PIO trace 结构、退出路径
 #
 #   - 四个传统设备都被探测出来，而且一次超时都没有；guest 自报的
 #     串口型号与中断计数也对得上

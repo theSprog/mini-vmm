@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/vhost-user-blk.sh — 里程碑 vhost-user-blk 的验收
+# tests/e2e/vhost-user-blk.sh — 另一个进程提供的 virtio-blk：自己的后端、qemu-storage-daemon、QEMU 交叉对照，数据路径不经过 VMM，带着在途请求重启，后端崩溃时指名报错
 #
 #   virtio-blk-pci / virtio-blk-mmio 加 vhost-user=SOCKET 时，磁盘由另一个进程
 #   提供：它映射同一块 guest 内存，自己处理队列；kick 经 ioeventfd、中断经 irqfd

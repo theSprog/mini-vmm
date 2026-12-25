@@ -8,8 +8,8 @@
 #include "reset.h"
 #include "monitor.h"
 #include "boot/acpi.h"
-#include "devices/acpi_pm.h"
-#include "devices/irqchip.h"
+#include "devices/platform/acpi_pm.h"
+#include "devices/platform/irqchip.h"
 
 _Static_assert(ACPI_PM_IO_LEN == ACPI_PM_REG_LEN,
                "FADT port block and the PM1 register file differ in size");

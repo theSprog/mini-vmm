@@ -13,7 +13,7 @@
 NET = "src/virtio/net.c"
 NETDEV = "src/net/netdev.c"
 TAP = "src/net/tap.c"
-E1000 = "src/devices/e1000.c"
+E1000 = "src/devices/pci/e1000.c"
 TN = ["virtio_net_test"]
 TD = ["netdev_test"]
 

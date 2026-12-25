@@ -6,7 +6,7 @@
 # （suite=），要跑它们：
 #   tests/mutate.py legacy-devices
 
-DEV = "src/devices/serial8250.c"
+DEV = "src/devices/platform/serial8250.c"
 MACHINE = "src/machine.c"
 
 MUTANTS = [

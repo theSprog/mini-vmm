@@ -106,7 +106,7 @@ void say(const char *f, ...)
     va_end(ap);
 }
 
-/* VMM 的退出端口，见 include/devices/debug_port.h */
+/* VMM 的退出端口，见 include/devices/platform/debug_port.h */
 void payload_exit(uint8_t code)
 {
     outb(0xF4, code);

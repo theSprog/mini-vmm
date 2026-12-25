@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/offline/unit.sh — C 单元测试（不需要 /dev/kvm，不需要 guest 内核）
+# tests/offline/unit.sh — C 单元测试：内存模型、IO 总线、固件表字段、事件循环、网络后端（ASan+UBSan）
 #
 # 二进制由 Makefile 构建（make build/tests/xxx_test），带
 # AddressSanitizer + UndefinedBehaviorSanitizer，且 -fno-sanitize-recover=all，
@@ -14,7 +14,7 @@ set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 BIN_DIR="$ROOT/build/tests"
-# 清单取自 Makefile 的 UNIT_BINS（make print-unit-bins），新测试只要加进 UNIT_BINS
+# 要跑哪些由 Makefile 从 tests/unit/ 收集，build/ 里可能还留着已经删掉的测试的程序
 UNITS="$(make -s --no-print-directory -C "$ROOT" print-unit-bins)"
 if [ -z "$UNITS" ]; then
     printf 'make print-unit-bins returned no unit tests\n' >&2
@@ -46,7 +46,7 @@ for u in $UNITS; do
 done
 
 
-# suite 名只在 tests/run.py 里维护；make 要知道哪些 goal 是 suite 名才会把
+# make 要知道哪些 goal 是 suite 名才会把
 # 它们转给 run.py，认错时 run.py 收不到参数，就跑全部 suite
 head1 "make test 把每个 suite 名转给 tests/run.py"
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tests/e2e/virtio-fs.sh — 里程碑 virtio-fs 的验收
+# tests/e2e/virtio-fs.sh — virtiofsd 导出的 host 目录：创建、删除、重命名、权限、链接、mmap 在 guest 和 host 两侧一致，重启后重新挂载，virtiofsd 崩溃时指名报错
 #
 #   virtio-fs-pci / virtio-fs-mmio 把 virtiofsd 导出的 host 目录交给 guest，guest
 #   用 mount -t virtiofs 挂载。创建、删除、重命名、权限、链接和 mmap 的结果在两侧

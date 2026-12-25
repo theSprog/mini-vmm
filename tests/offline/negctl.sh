@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# tests/offline/negctl.sh — negative control：证明单元测试有能力报警
+# tests/offline/negctl.sh — negative control：接口层和源码层（tests/mutate.py）的每个 mutant 都必须让单元测试变红
+# suite: alone
 #
 # 一套断言全绿，只说明它在当前实现上没报警，不说明它有能力报警。
 # 这里把被测代码换成故意写错的版本，再跑同一套用例，**要求每一个 mutant 都让测试非零退出**。
