@@ -158,50 +158,97 @@ bool pci_bus_master_enabled(const struct pci_device *d)
     return cfg_get(d, PCI_COMMAND, 2) & PCI_COMMAND_MASTER;
 }
 
-static bool dma_allowed(struct pci_device *d, uint64_t gpa, size_t len,
+int pci_set_iommu(struct pci_bus *bus, struct pci_iommu *iommu)
+{
+    if (bus->iommu) {
+        vmm_err("pci: the bus already has an IOMMU");
+        return VMM_ERR_INVAL;
+    }
+    bus->iommu = iommu;
+    return VMM_OK;
+}
+
+static bool dma_allowed(struct pci_device *d, uint64_t addr, size_t len,
                         const char *dir)
 {
     if (pci_bus_master_enabled(d))
         return true;
     if (!d->dma_blocked_logged) {
         d->dma_blocked_logged = true;
-        vmm_warn("pci 00:%02x.0 %s: DMA %s gpa 0x%llx len %zu with bus "
+        vmm_warn("pci 00:%02x.0 %s: DMA %s addr 0x%llx len %zu with bus "
                  "master disabled, dropped (logged once)", d->slot, d->name,
-                 dir, (unsigned long long)gpa, len);
+                 dir, (unsigned long long)addr, len);
     }
     return false;
 }
 
-int pci_dma_read(struct pci_device *d, uint64_t gpa, void *dst, size_t len)
+/* 设备看到的地址翻译成 GPA，约定同 struct pci_iommu 的 translate */
+static bool dma_translate(struct pci_device *d, uint64_t addr, size_t len, bool write,
+                          uint64_t *gpa, uint64_t *run)
 {
-    if (!dma_allowed(d, gpa, len, "read"))
-        return VMM_ERR_GUEST;
-    return mem_read(d->bus->vm, gpa, dst, len);
+    struct pci_iommu *m = d->bus->iommu;
+
+    if (m)
+        return m->translate(m, pci_bdf(d), addr, len, write, gpa, run);
+    *gpa = addr;
+    *run = len;
+    return true;
 }
 
-int pci_dma_write(struct pci_device *d, uint64_t gpa, const void *src,
+int pci_dma_read(struct pci_device *d, uint64_t addr, void *dst, size_t len)
+{
+    uint64_t gpa, run;
+    int r;
+
+    if (!dma_allowed(d, addr, len, "read"))
+        return VMM_ERR_GUEST;
+    for (; len; len -= run, addr += run, dst = (char *)dst + run) {
+        if (!dma_translate(d, addr, len, false, &gpa, &run))
+            return VMM_ERR_GUEST;
+        r = mem_read(d->bus->vm, gpa, dst, run);
+        if (r != VMM_OK)
+            return r;
+    }
+    return VMM_OK;
+}
+
+int pci_dma_write(struct pci_device *d, uint64_t addr, const void *src,
                   size_t len)
 {
-    if (!dma_allowed(d, gpa, len, "write"))
+    uint64_t gpa, run;
+    int r;
+
+    if (!dma_allowed(d, addr, len, "write"))
         return VMM_ERR_GUEST;
-    return mem_write(d->bus->vm, gpa, src, len);
+    for (; len; len -= run, addr += run, src = (const char *)src + run) {
+        if (!dma_translate(d, addr, len, true, &gpa, &run))
+            return VMM_ERR_GUEST;
+        r = mem_write(d->bus->vm, gpa, src, run);
+        if (r != VMM_OK)
+            return r;
+    }
+    return VMM_OK;
 }
 
-int pci_dma_map(struct pci_device *d, uint64_t gpa, size_t len, void **hva)
+int pci_dma_map(struct pci_device *d, uint64_t addr, size_t len, bool write, void **hva,
+                size_t *run)
 {
+    uint64_t gpa, bytes;
     enum gpa_status st;
     void *p;
 
-    if (!dma_allowed(d, gpa, len, "map"))
+    if (!dma_allowed(d, addr, len, "map") ||
+        !dma_translate(d, addr, len, write, &gpa, &bytes))
         return VMM_ERR_GUEST;
-    st = gpa_to_hva(d->bus->vm, gpa, len, &p);
+    st = gpa_to_hva(d->bus->vm, gpa, bytes, &p);
     if (st != GPA_OK) {
-        vmm_guest_warn("pci 00:%02x.0 %s: DMA map GPA [0x%llx,+0x%zx): %s",
-                       d->slot, d->name, (unsigned long long)gpa, len,
+        vmm_guest_warn("pci 00:%02x.0 %s: DMA map GPA [0x%llx,+0x%llx): %s",
+                       d->slot, d->name, (unsigned long long)gpa, (unsigned long long)bytes,
                        gpa_status_str(st));
         return VMM_ERR_GUEST;
     }
     *hva = p;
+    *run = bytes;
     return VMM_OK;
 }
 
@@ -217,6 +264,11 @@ static struct pci_device *find_dev(struct pci_bus *bus, uint8_t busno,
     if (busno != 0 || PCI_FUNC_OF(devfn) != 0)
         return NULL;
     return bus->devs[PCI_SLOT_OF(devfn)];
+}
+
+struct pci_device *pci_find_device(struct pci_bus *bus, uint16_t bdf)
+{
+    return find_dev(bus, bdf >> 8, bdf & 0xFF);
 }
 
 static bool access_ok(uint16_t reg, uint32_t size)

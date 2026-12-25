@@ -72,31 +72,62 @@ static uint8_t g_ram[RAM_SIZE];
 static bool    g_master = true;
 static unsigned g_dma_writes;
 
+/* 设备看到的地址到 g_ram 里的位置，*run 是从那里起连续多少字节。从 SG_IOVA 起的几页像经过 IOMMU
+ * 一样是反着放的：设备看来连续，在内存里每页都不挨着；SG_READ_ONLY 页设备只能读 */
+#define SG_IOVA      0x40000000u
+#define SG_PAGES     4u
+#define SG_RAM       0x60000u
+#define SG_READ_ONLY 3u
+
+static bool dma_at(uint64_t addr, size_t len, bool write, uint64_t *at, size_t *run)
+{
+    uint64_t page = (addr - SG_IOVA) >> 12;
+
+    *run = len;
+    *at  = addr;
+    if (addr >= SG_IOVA && page < SG_PAGES) {
+        *at = SG_RAM + ((SG_PAGES - 1 - page) << 13) + (addr & 0xFFF);
+        if (len > 0x1000 - (addr & 0xFFF))
+            *run = 0x1000 - (addr & 0xFFF);
+        return g_master && !(write && page == SG_READ_ONLY);
+    }
+    return g_master && len && addr <= RAM_SIZE && len <= RAM_SIZE - addr;
+}
+
 int pci_dma_read(struct pci_device *dev, uint64_t gpa, void *dst, size_t len)
 {
+    uint64_t at;
+    size_t run;
+
     (void)dev;
-    if (!g_master || gpa > RAM_SIZE || len > RAM_SIZE - gpa)
+    if (!dma_at(gpa, len, false, &at, &run) || run < len)
         return VMM_ERR_GUEST;
-    memcpy(dst, g_ram + gpa, len);
+    memcpy(dst, g_ram + at, len);
     return VMM_OK;
 }
 
 int pci_dma_write(struct pci_device *dev, uint64_t gpa, const void *src, size_t len)
 {
+    uint64_t at;
+    size_t run;
+
     (void)dev;
-    if (!g_master || gpa > RAM_SIZE || len > RAM_SIZE - gpa)
+    if (!dma_at(gpa, len, true, &at, &run) || run < len)
         return VMM_ERR_GUEST;
-    memcpy(g_ram + gpa, src, len);
+    memcpy(g_ram + at, src, len);
     g_dma_writes++;
     return VMM_OK;
 }
 
-int pci_dma_map(struct pci_device *dev, uint64_t gpa, size_t len, void **hva)
+int pci_dma_map(struct pci_device *dev, uint64_t gpa, size_t len, bool write, void **hva,
+                size_t *run)
 {
+    uint64_t at;
+
     (void)dev;
-    if (!g_master || len == 0 || gpa > RAM_SIZE || len > RAM_SIZE - gpa)
+    if (!dma_at(gpa, len, write, &at, run))
         return VMM_ERR_GUEST;
-    *hva = g_ram + gpa;
+    *hva = g_ram + at;
     return VMM_OK;
 }
 
@@ -1025,6 +1056,34 @@ static void case_prdt(void)
     put32(hdr(0) + 8, RAM_SIZE - 0x80);
     run(0);
     CHECK(prd(0, AHCI_PxIS) & AHCI_PxIS_HBFS, "unreadable PRDT -> HBFS");
+
+    T_CASE("一个 PRD 在 guest 内存里分成几段，读写都按段搬，段内的权限按方向查");
+    fresh();
+    port0_start();
+    fill(g_ram + DATA2, 0x3000, 9);
+    CHECK(pwrite(g_img, g_ram + DATA2, 0x3000, 300 * 512) == 0x3000, "seed image");
+    memset(g_ram + SG_RAM, 0xEE, SG_PAGES << 13);
+    put_rw(0, ATA_CMD_READ_DMA_EXT, 300, 16, 1);
+    put_prd(0, SG_IOVA + 0x800, 0x2000 - 1);
+    run(0);
+    CHECK_U64(prd(0, AHCI_PxTFD), 0x40, "read completed");
+    CHECK(!memcmp(g_ram + SG_RAM + 0x6800, g_ram + DATA2, 0x800), "first half page");
+    CHECK(!memcmp(g_ram + SG_RAM + 0x4000, g_ram + DATA2 + 0x800, 0x1000), "whole page");
+    CHECK(!memcmp(g_ram + SG_RAM + 0x2000, g_ram + DATA2 + 0x1800, 0x800), "last half page");
+    CHECK_U64(g_ram[SG_RAM + 0x67FF] + g_ram[SG_RAM + 0x7000] + g_ram[SG_RAM + 0x2800], 3 * 0xEE,
+              "nothing around it");
+    put_rw(0, ATA_CMD_WRITE_DMA_EXT, 400, 16, 1);
+    put_prd(0, SG_IOVA + 0x800, 0x2000 - 1);
+    run(0);
+    CHECK(image_is(g_img, 400 * 512, g_ram + DATA2, 0x2000), "written back in the same order");
+    put_rw(0, ATA_CMD_WRITE_DMA_EXT, 500, 8, 1);
+    put_prd(0, SG_IOVA + (SG_READ_ONLY << 12), 0xFFF);
+    run(0);
+    CHECK_U64(prd(0, AHCI_PxTFD), 0x40, "the disk may read a read only page");
+    put_rw(0, ATA_CMD_READ_DMA_EXT, 300, 8, 1);
+    put_prd(0, SG_IOVA + (SG_READ_ONLY << 12), 0xFFF);
+    run(0);
+    CHECK(prd(0, AHCI_PxIS) & AHCI_PxIS_HBFS, "but not write to it");
 
     T_CASE("PRDT 描述的字节数少于命令要传的：置 OFS 并停下");
     fresh();

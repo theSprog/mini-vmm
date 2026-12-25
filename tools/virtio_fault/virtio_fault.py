@@ -147,6 +147,9 @@ KINDS = {
     "vsock": Kind(("--vsock-path", "{dir}/vsock"), "vsock", dut="grunvsock", unordered=False,
                   start=lambda d: echo.serve_unix(os.path.join(d, "vsock_5000"))),
     "kv": Kind(("--device", "virtio-kv-pci,id=dut"), "kv", build=build_kv),
+    # 驱动没有挂起回调；解绑它等于抽掉别的设备正在用的 IOMMU，新的内核不再允许
+    "iommu": Kind(DRIVE + ("--device", "ahci,drive=disk", "--device", "virtio-iommu-pci,id=dut"),
+                  "iommu", ("none", "cpus")),
     "rng": Kind(("--device", "virtio-rng-pci,id=dut"), "rng"),
     "fs": Kind(("--device", "virtio-fs-pci,shared-dir={dir}/share,tag=dut,id=dut"),
                "fs", OPS_WITHOUT_PM, start=make_share),

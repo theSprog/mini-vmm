@@ -24,10 +24,17 @@ struct boot_virtio_mmio {
     bool     cmdline;
 };
 
+/* virtio-iommu 自己是 PCI 设备，会被枚举到，但它管哪些设备只能从固件表（ACPI 的 VIOT）得知 */
+struct boot_viot {
+    bool     present;
+    uint16_t iommu_bdf;
+};
+
 struct boot_devices {
     bool pvpanic;          /* --device pvpanic，见 devices/platform/pvpanic.h */
     struct boot_virtio_mmio virtio_mmio[BOOT_VIRTIO_MMIO_MAX];
     unsigned nr_virtio_mmio;
+    struct boot_viot viot;
 };
 
 #endif /* BOOT_BOOT_DEVICES_H */

@@ -329,8 +329,19 @@ struct pci_device {
     struct pci_msix_irqfd msix_irqfds[PCI_MSIX_MAX_VECTORS];
 };
 
+/* 总线上的 IOMMU：设备发出的地址先经它翻译成 GPA。实现它的设备用 pci_set_iommu 登记，总线不
+ * 知道映射从哪来。 */
+struct pci_iommu {
+    /* 设备 bdf 要访问 [addr, addr+len)，len 大于 0。允许时返回 true，*gpa 是 addr 对应的 GPA，
+     * *run 是从 addr 起有多少字节在 guest 内存里连续，至少为 1、不超过 len，其余部分由调用方接
+     * 着问。拒绝时返回 false，记录和报告由实现者负责 */
+    bool (*translate)(struct pci_iommu *iommu, uint16_t bdf, uint64_t addr, uint64_t len,
+                      bool write, uint64_t *gpa, uint64_t *run);
+};
+
 struct pci_bus {
     struct vmm_vm     *vm;
+    struct pci_iommu  *iommu;         /* NULL：设备用的地址就是 GPA */
     struct pci_device *devs[PCI_MAX_SLOTS];
     struct pci_device  host_bridge;
     uint32_t           conf1_addr;    /* CONFIG_ADDRESS 当前值 */
@@ -352,6 +363,19 @@ void pci_bus_reset(void *opaque);
 /* 把设备放进下一个空 slot：生成配置空间，为每个 BAR 占一个 I/O 表项，
  * 分配地址并打开 decode。dev 的生命周期必须覆盖整个 VM 运行期。 */
 int  pci_register_device(struct pci_bus *bus, struct pci_device *dev);
+
+/* 设备在总线上的编号：bus 8 位、device 5 位、function 3 位。只有 bus 0，设备都是单功能的 */
+static inline uint16_t pci_bdf(const struct pci_device *dev)
+{
+    return (uint16_t)(dev->slot << 3);
+}
+
+/* 编号 bdf 处的设备，没有就返回 NULL */
+struct pci_device *pci_find_device(struct pci_bus *bus, uint16_t bdf);
+
+/* 让 iommu 翻译这条总线上所有设备的 DMA，在 guest 开始运行之前调用。已经有一个时返回
+ * VMM_ERR_INVAL：两个都管同一批设备的话，一个地址该按谁的映射翻译就没有定义 */
+int  pci_set_iommu(struct pci_bus *bus, struct pci_iommu *iommu);
 
 /* 配置空间访问。conf1 端口在内部调用它们，以后的 ECAM 也会用；单元测试
  * 直接驱动这两个函数。不存在的设备读回全 1（master abort），写被丢弃。
@@ -407,18 +431,20 @@ int  pci_monitor_register(struct monitor *m, struct pci_bus *bus);
  * 用它查一遍，因为映射时是开着的不代表现在还开着 */
 bool pci_bus_master_enabled(const struct pci_device *dev);
 
-/* 设备发起的 DMA。Bus Master 关闭返回 VMM_ERR_GUEST；地址范围的检查和
- * 失败原因同 mem_read/mem_write。 */
-int  pci_dma_read(struct pci_device *dev, uint64_t gpa, void *dst, size_t len);
-int  pci_dma_write(struct pci_device *dev, uint64_t gpa, const void *src,
+/* 设备发起的 DMA。addr 是设备看到的地址：总线上有 IOMMU 时由它翻译，没有时就是 GPA。Bus Master
+ * 关闭、IOMMU 拒绝或者翻译出来的 GPA 不是 RAM 都返回 VMM_ERR_GUEST。范围跨几页时可能前面的部分
+ * 已经传完才遇到拒绝，和真实总线上一次传输半路中止一样。持 io_lock 调用，IOMMU 的映射靠它保护。 */
+int  pci_dma_read(struct pci_device *dev, uint64_t addr, void *dst, size_t len);
+int  pci_dma_write(struct pci_device *dev, uint64_t addr, const void *src,
                    size_t len);
 
-/* 把 [gpa, gpa+len) 映射成 host 指针，给设备直接读写（例如拼成 iovec
- * 交给 preadv），省掉一次经中间缓冲的拷贝。检查同上：Bus Master 关闭或
- * 范围没有完整落在一个 RAM slot 里时返回 VMM_ERR_GUEST，*hva 不变，失败
- * 原因记进日志。guest 内存布局在 VM 运行期间不变，所以指针一直有效；但
- * 调用方只在处理这一次请求时使用，不把它保存下来，免得 guest 改写描述符
- * 之后设备还在按旧地址访问。 */
-int  pci_dma_map(struct pci_device *dev, uint64_t gpa, size_t len, void **hva);
+/* 把 [addr, addr+len) 的开头部分映射成 host 指针，给设备直接读写（例如拼成 iovec 交给 preadv），
+ * 省掉一次经中间缓冲的拷贝。*run 是这个指针后面有多少字节可用：设备看来连续的地址经 IOMMU 翻译
+ * 之后可以散落在 guest 内存各处，所以它可能小于 len，调用方从 addr + *run 接着映射。write 说明设
+ * 备是不是要往里写。检查同上，失败时返回 VMM_ERR_GUEST，*hva 和 *run 不变，原因记进日志。guest
+ * 内存布局在 VM 运行期间不变，所以指针一直有效；但调用方只在处理这一次请求时使用，不把它保存下
+ * 来，免得 guest 改写描述符或撤销映射之后设备还在按旧地址访问。 */
+int  pci_dma_map(struct pci_device *dev, uint64_t addr, size_t len, bool write, void **hva,
+                 size_t *run);
 
 #endif /* PCI_PCI_H */

@@ -1,7 +1,7 @@
 /* src/boot/acpi.c — 最小 ACPI 表                                  [linux-boot]
  *
  * 内存布局（ACPI_TABLES_GPA 起，每张表 16 字节对齐，FACS 64 字节对齐）：
- *   RSDP  -> XSDT -> { FADT -> { DSDT, FACS }, MADT }
+ *   RSDP  -> XSDT -> { FADT -> { DSDT, FACS }, MADT, VIOT（有 virtio-iommu 时） }
  *
  * 参考 ACPI 6.5 spec（ref/ACPI_Spec_6_5_Aug29.pdf）：5.2.5 RSDP, 5.2.8 XSDT,
  * 5.2.9 FADT, 5.2.10 FACS, 5.2.11.1 DSDT, 5.2.12 MADT。FADT 指向的 PM1 寄存器由
@@ -62,8 +62,9 @@ struct acpi_rsdp {
 #define RSDP_REVISION 2         /* ACPI 2.0+，有 XSDT */
 #define RSDP_V1_LEN   offsetof(struct acpi_rsdp, length)
 
-/* XSDT 列出的表。DSDT 不在其中：它由 FADT 的 DSDT/X_DSDT 字段引用 */
-enum { XSDT_FADT, XSDT_MADT, XSDT_NR_ENTRIES };
+/* XSDT 列出的表。DSDT 不在其中：它由 FADT 的 DSDT/X_DSDT 字段引用。VIOT 不一定有，放在最后，没
+ * 有时 XSDT 短一项 */
+enum { XSDT_FADT, XSDT_MADT, XSDT_VIOT, XSDT_MAX_ENTRIES };
 
 /* 条目紧跟在 36 字节的表头之后，所以这些 64 位字段只有 4 字节对齐，ACPI
  * 规范就是这么定的（ACPICA 为此专门有 ACPI_MOVE_64_TO_64）。packed 让编译器
@@ -71,8 +72,39 @@ enum { XSDT_FADT, XSDT_MADT, XSDT_NR_ENTRIES };
  * misaligned store。 */
 struct acpi_xsdt {
     struct acpi_header h;
-    uint64_t entry[XSDT_NR_ENTRIES];
+    uint64_t entry[XSDT_MAX_ENTRIES];
 } __attribute__((packed));
+
+/* Virtual I/O Translation Table：哪些设备的地址由哪个 IOMMU 翻译。表头之后是一串节点，PCI
+ * Range 节点用 output_node（目标节点在表里的偏移）指向管它的 IOMMU 节点，端点号是
+ * endpoint_start + (bdf - bdf_start)。布局见 ACPI spec 的 “Virtual I/O Translation Table” */
+#define VIOT_REVISION              0
+#define VIOT_NODE_PCI_RANGE        1
+#define VIOT_NODE_VIRTIO_IOMMU_PCI 3
+
+struct acpi_viot {
+    struct acpi_header h;
+    uint16_t node_count;
+    uint16_t node_offset;
+    uint8_t  reserved[8];
+    struct {
+        uint8_t  type, reserved;
+        uint16_t length;
+        uint32_t endpoint_start;
+        uint16_t segment_start, segment_end;
+        uint16_t bdf_start, bdf_end;
+        uint16_t output_node;
+        uint8_t  reserved2[6];
+    } __attribute__((packed)) range;
+    struct {
+        uint8_t  type, reserved;
+        uint16_t length;
+        uint16_t segment;
+        uint16_t bdf;
+        uint8_t  reserved2[8];
+    } __attribute__((packed)) iommu;
+} __attribute__((packed));
+_Static_assert(sizeof(struct acpi_viot) == 36 + 12 + 24 + 16, "viot size");
 
 /* Generic Address Structure（5.2.3.2）：FADT 用它描述寄存器的位置 */
 struct acpi_gas {
@@ -179,7 +211,7 @@ struct madt_lapic_nmi {
 _Static_assert(sizeof(struct acpi_header) == 36, "acpi_header size");
 _Static_assert(sizeof(struct acpi_rsdp) == 36, "rsdp size");
 _Static_assert(RSDP_V1_LEN == 20, "rsdp v1 length");
-_Static_assert(sizeof(struct acpi_xsdt) == 36 + 8 * XSDT_NR_ENTRIES, "xsdt size");
+_Static_assert(sizeof(struct acpi_xsdt) == 36 + 8 * XSDT_MAX_ENTRIES, "xsdt size");
 _Static_assert(sizeof(struct acpi_gas) == 12, "gas size");
 _Static_assert(sizeof(struct acpi_fadt) == 276, "fadt size");
 _Static_assert(sizeof(struct madt_lapic) == 8, "madt_lapic size");
@@ -660,12 +692,32 @@ static void build_fadt(struct acpi_fadt *fadt, uint64_t dsdt_gpa,
     fill_header(&fadt->h, "FACP", sizeof(*fadt), FADT_REVISION);
 }
 
-static void build_xsdt(struct acpi_xsdt *xsdt, uint64_t fadt_gpa,
-                       uint64_t madt_gpa)
+/* 总线 0 上的设备经 iommu_bdf 这个 IOMMU 访问内存，端点号就是 BDF。范围写成整条总线，不用随设备
+ * 的多少变化；IOMMU 自己也落在范围里，guest 知道它不归自己管 */
+static void build_viot(struct acpi_viot *v, uint16_t iommu_bdf)
 {
+    v->node_count         = 2;
+    v->node_offset        = offsetof(struct acpi_viot, range);
+    v->range.type         = VIOT_NODE_PCI_RANGE;
+    v->range.length       = sizeof(v->range);
+    v->range.bdf_end      = 0xFF;
+    v->range.output_node  = offsetof(struct acpi_viot, iommu);
+    v->iommu.type         = VIOT_NODE_VIRTIO_IOMMU_PCI;
+    v->iommu.length       = sizeof(v->iommu);
+    v->iommu.bdf          = iommu_bdf;
+    fill_header(&v->h, "VIOT", sizeof(*v), VIOT_REVISION);
+}
+
+static void build_xsdt(struct acpi_xsdt *xsdt, uint64_t fadt_gpa,
+                       uint64_t madt_gpa, uint64_t viot_gpa)
+{
+    int n = XSDT_VIOT;
+
     xsdt->entry[XSDT_FADT] = fadt_gpa;
     xsdt->entry[XSDT_MADT] = madt_gpa;
-    fill_header(&xsdt->h, "XSDT", sizeof(*xsdt), XSDT_REVISION);
+    if (viot_gpa)
+        xsdt->entry[n++] = viot_gpa;
+    fill_header(&xsdt->h, "XSDT", (uint32_t)offsetof(struct acpi_xsdt, entry[n]), XSDT_REVISION);
 }
 
 static void build_rsdp(struct acpi_rsdp *rsdp, uint64_t xsdt_gpa)
@@ -706,7 +758,7 @@ static void build_facs(struct acpi_facs *facs, uint32_t hw_signature)
 
 /* 每张表在 ACPI_TABLES_GPA 区域内的偏移 */
 struct acpi_layout {
-    uint64_t rsdp, xsdt, fadt, dsdt, madt, facs;
+    uint64_t rsdp, xsdt, fadt, viot, dsdt, madt, facs;
 };
 
 int acpi_setup(struct vmm_vm *vm, int nr_cpus,
@@ -731,7 +783,8 @@ int acpi_setup(struct vmm_vm *vm, int nr_cpus,
     at.rsdp = 0;
     at.xsdt = ALIGN16(at.rsdp + sizeof(struct acpi_rsdp));
     at.fadt = ALIGN16(at.xsdt + sizeof(struct acpi_xsdt));
-    at.dsdt = ALIGN16(at.fadt + sizeof(struct acpi_fadt));
+    at.viot = ALIGN16(at.fadt + sizeof(struct acpi_fadt));
+    at.dsdt = ALIGN16(at.viot + (devs->viot.present ? sizeof(struct acpi_viot) : 0));
     r = build_dsdt((struct acpi_header *)(base + at.dsdt),
                    ACPI_TABLES_MAX - at.dsdt, devs, &dsdt_len);
     if (r != VMM_OK)
@@ -746,8 +799,11 @@ int acpi_setup(struct vmm_vm *vm, int nr_cpus,
     build_madt((struct acpi_madt *)(base + at.madt), nr_cpus);
     build_fadt((struct acpi_fadt *)(base + at.fadt),
                ACPI_TABLES_GPA + at.dsdt, ACPI_TABLES_GPA + at.facs);
+    if (devs->viot.present)
+        build_viot((struct acpi_viot *)(base + at.viot), devs->viot.iommu_bdf);
     build_xsdt((struct acpi_xsdt *)(base + at.xsdt),
-               ACPI_TABLES_GPA + at.fadt, ACPI_TABLES_GPA + at.madt);
+               ACPI_TABLES_GPA + at.fadt, ACPI_TABLES_GPA + at.madt,
+               devs->viot.present ? ACPI_TABLES_GPA + at.viot : 0);
     build_rsdp((struct acpi_rsdp *)(base + at.rsdp), ACPI_TABLES_GPA + at.xsdt);
     build_facs((struct acpi_facs *)(base + at.facs),
                tables_signature(base, at.facs));

@@ -1,4 +1,4 @@
-/* include/boot/acpi.h — 最小 ACPI 表：RSDP / XSDT / FADT / DSDT / MADT
+/* include/boot/acpi.h — 最小 ACPI 表：RSDP / XSDT / FADT / DSDT / MADT，有 virtio-iommu 时加上 VIOT
  *
  * 和 MP table 是同一份信息的两种表达。两者都提供：
  *   - 内核开了 CONFIG_X86_MPPARSE 的，能用 MP table

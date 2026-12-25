@@ -154,7 +154,7 @@ int gsi_route_irqfd(struct vmm_vm *vm, int gsi, int fd, bool assign)
 }
 
 /* guest RAM 只要能区分“读写发生了”和“被拦下了”：[0, sizeof(g_ram)) */
-static uint8_t g_ram[4096];
+static uint8_t g_ram[0x4000];
 
 int mem_read(struct vmm_vm *vm, uint64_t gpa, void *dst, size_t len)
 {
@@ -683,6 +683,7 @@ static void case_bus_master(void)
     struct pci_device dma;
     uint8_t buf[4];
     void *hva;
+    size_t run;
     int slot;
 
     T_CASE("Bus Master：有 DMA 能力的设备该位可写、默认关闭，关闭时 DMA 被拒");
@@ -712,19 +713,107 @@ static void case_bus_master(void)
     CHECK_U64(pci_dma_read(&dma, sizeof(g_ram) - 2, buf, 4), VMM_ERR_GUEST,
               "out-of-range DMA still fails in the memory layer");
     hva = NULL;
-    CHECK_U64(pci_dma_map(&dma, 0x100, 4, &hva), VMM_OK, "DMA map allowed");
+    CHECK_U64(pci_dma_map(&dma, 0x100, 4, true, &hva, &run), VMM_OK, "DMA map allowed");
+    CHECK_U64(run, 4, "all of it");
     CHECK(hva == (void *)(g_ram + 0x100), "map points at the guest page");
     hva = &dma;
-    CHECK_U64(pci_dma_map(&dma, sizeof(g_ram) - 2, 4, &hva), VMM_ERR_GUEST,
+    CHECK_U64(pci_dma_map(&dma, sizeof(g_ram) - 2, 4, true, &hva, &run), VMM_ERR_GUEST,
               "out-of-range map fails in the memory layer");
     CHECK(hva == (void *)&dma, "failed map leaves *hva untouched");
 
     cfg_w(slot, PCI_COMMAND, 2, 0);
     CHECK_U64(pci_dma_read(&dma, 0x100, buf, 4), VMM_ERR_GUEST,
               "turning bus master off stops DMA again");
-    CHECK_U64(pci_dma_map(&dma, 0x100, 4, &hva), VMM_ERR_GUEST,
+    CHECK_U64(pci_dma_map(&dma, 0x100, 4, true, &hva, &run), VMM_ERR_GUEST,
               "map refused with bus master off");
     CHECK(hva == (void *)&dma, "refused map leaves *hva untouched");
+}
+
+/* ---- IOMMU ---- */
+
+/* 每页映射到 g_ram 里的另一页，页的次序是反的；第 3 页只读，第 4 页映射到 RAM 之外，再往后没有映
+ * 射。calls 记下每次被问到什么 */
+static char g_iommu_calls[512];
+
+static bool fake_translate(struct pci_iommu *m, uint16_t bdf, uint64_t addr, uint64_t len,
+                           bool write, uint64_t *gpa, uint64_t *run)
+{
+    uint64_t page = addr >> 12, off = addr & 0xFFF;
+    size_t n = strlen(g_iommu_calls);
+
+    (void)m;
+    snprintf(g_iommu_calls + n, sizeof(g_iommu_calls) - n, "%x:%c%llx+%llx ", bdf,
+             write ? 'w' : 'r', (unsigned long long)addr, (unsigned long long)len);
+    if (page > 4 || (page == 3 && write))
+        return false;
+    *gpa = page == 4 ? sizeof(g_ram) + off : ((3 - page) << 12) + off;
+    *run = len < 0x1000 - off ? len : 0x1000 - off;
+    return true;
+}
+
+#define CALLS(want) do {                                                              \
+        CHECK(!strcmp(g_iommu_calls, want), "translations: %s", g_iommu_calls);       \
+        g_iommu_calls[0] = 0;                                                         \
+    } while (0)
+
+static void case_iommu(void)
+{
+    static uint8_t data[0x2000], back[0x2000];
+    struct pci_iommu iommu = { fake_translate }, other = { fake_translate };
+    struct pci_device dma;
+    char want[80];
+    unsigned i, id;
+    size_t run = 77;
+    void *hva;
+
+    T_CASE("IOMMU：DMA 的每一段先翻译，设备号是 BDF");
+    setup();
+    memset(&dma, 0, sizeof(dma));
+    dma.name       = "dma";
+    dma.bus_master = true;
+    CHECK_U64(pci_register_device(&g_bus, &dma), VMM_OK, "register");
+    CHECK_U64(pci_set_iommu(&g_bus, &iommu), VMM_OK, "set the IOMMU");
+    CHECK(pci_set_iommu(&g_bus, &other) != VMM_OK, "a second IOMMU is accepted");
+    CHECK(g_bus.iommu == &iommu, "the first one stays");
+    id = (unsigned)dma.slot << 3;
+    CHECK_U64(pci_bdf(&dma), id, "BDF");
+    CHECK(pci_find_device(&g_bus, (uint16_t)id) == &dma, "found by its BDF");
+    CHECK(!pci_find_device(&g_bus, (uint16_t)(id + 1)), "function 1");
+    CHECK(!pci_find_device(&g_bus, (uint16_t)(id + 0x100)), "bus 1");
+    CHECK_U64(pci_dma_write(&dma, 0x100, data, 4), VMM_ERR_GUEST, "bus master is off");
+    CALLS("");
+
+    cfg_w(dma.slot, PCI_COMMAND, 2, PCI_COMMAND_MASTER);
+    for (i = 0; i < sizeof(data); i++)
+        data[i] = (uint8_t)(i * 7 + (i >> 8));
+    memset(g_ram, 0, 0x4000);
+    CHECK_U64(pci_dma_write(&dma, 0x800, data, 0x2000), VMM_OK, "write over three pages");
+    snprintf(want, sizeof(want), "%x:w800+2000 %x:w1000+1800 %x:w2000+800 ", id, id, id);
+    CALLS(want);
+    CHECK(!memcmp(g_ram + 0x3800, data, 0x800), "first part");
+    CHECK(!memcmp(g_ram + 0x2000, data + 0x800, 0x1000), "second part");
+    CHECK(!memcmp(g_ram + 0x1000, data + 0x1800, 0x800), "third part");
+    CHECK_U64(pci_dma_read(&dma, 0x800, back, 0x2000), VMM_OK, "read it back");
+    CHECK(!memcmp(back, data, sizeof(back)), "the same bytes");
+    g_iommu_calls[0] = 0;
+
+    T_CASE("IOMMU 拒绝或者翻译到 RAM 之外：DMA 失败");
+    CHECK_U64(pci_dma_read(&dma, 0x3000, back, 4), VMM_OK, "a read only page can be read");
+    CHECK_U64(pci_dma_write(&dma, 0x3000, data, 4), VMM_ERR_GUEST, "but not written");
+    CHECK_U64(pci_dma_write(&dma, 0x2FF0, data, 0x20), VMM_ERR_GUEST, "nor the end of a write");
+    CHECK_U64(pci_dma_read(&dma, 0x4000, back, 4), VMM_ERR_GUEST, "mapped to no RAM");
+    CHECK_U64(pci_dma_write(&dma, 0x4000, data, 4), VMM_ERR_GUEST, "write to no RAM");
+    CHECK_U64(pci_dma_read(&dma, 0x5000, back, 4), VMM_ERR_GUEST, "not mapped");
+
+    T_CASE("映射成指针：只到 GPA 连续的地方为止");
+    CHECK_U64(pci_dma_map(&dma, 0xF00, 0x800, true, &hva, &run), VMM_OK, "map");
+    CHECK(hva == (void *)(g_ram + 0x3F00), "pointer");
+    CHECK_U64(run, 0x100, "up to the end of the page");
+    hva = &dma;
+    CHECK_U64(pci_dma_map(&dma, 0x3000, 4, true, &hva, &run), VMM_ERR_GUEST, "read only");
+    CHECK_U64(pci_dma_map(&dma, 0x4000, 4, false, &hva, &run), VMM_ERR_GUEST, "no RAM");
+    CHECK(hva == (void *)&dma && run == 0x100, "a failed map changes nothing");
+    CHECK_U64(pci_dma_map(&dma, 0x3000, 4, false, &hva, &run), VMM_OK, "to read from it");
 }
 
 /* ---- MSI ---- */
@@ -1469,6 +1558,7 @@ int main(int argc, char **argv)
     case_intx_shared();
     case_intx_disable();
     case_bus_master();
+    case_iommu();
     case_msi_cap();
     case_msi_intx();
     case_msi_send();

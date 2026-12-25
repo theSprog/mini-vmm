@@ -89,6 +89,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | guest-runner：在指定内核上跑一个测试，内核报告、崩溃、卡死的判定，同步点事件，基线对比 | `tools/guest_run/`（`--help`）、`tools/guest_run/guest/proto.h`、`tools/debug-kernel.config` | `blog/67` |
 | virtio 故障注入：规范允许的坏时机，逐个寄存器访问定点，和 guest 管理操作组合，改几处重编内核、驱动的行覆盖 | `include/virtio/faults.h`、`include/virtio/virtio.h` 的 `struct virtio_hooks`、`tools/virtio_fault/`（`--help`） | `blog/68` |
 | 自定义 virtio 设备与驱动：规范，等待与取消，设备拿走时在途的请求，驱动的锁和生命周期 | `include/virtio/kv_abi.h`、`src/virtio/kv.c`、`tools/guest/kv/virtio_kv.c` | `blog/69` |
+| virtio-iommu：端点、域、映射的规则，总线上的翻译点，跨页的 DMA，VIOT，bypass 与两种复位 | `include/virtio/iommu_space.h`、`src/virtio/iommu.c`、`include/pci/pci.h` 的 `struct pci_iommu` 和 `pci_dma_map`、`src/boot/acpi.c` 的 `build_viot` | `blog/70` |
 | chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/53` |
 
 ## 已知的小缺口

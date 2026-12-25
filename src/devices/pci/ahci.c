@@ -428,36 +428,72 @@ enum prdt_result {
     PRDT_OVERFLOW,      /* PRDT 描述的字节数少于命令要传的，已记日志 */
 };
 
-/* 读 PRDT（第 4.2.3 节）并把前 len 字节映射成 iovec。每一项单独检查：
- * DBA 和 DBC 都由 guest 填写，[DBA, DBA + 字节数) 必须整个落在一个 RAM
- * slot 里（pci_dma_map），否则按主机总线错误停下端口，不读写任何数据。
- * DBA bit 0、DBC bit 0 是规定值（字对齐、偶数字节，第 4.2.3.3 节），
- * 按硬件的做法强制成规定值，不当作错误。
- * 多出 len 的 PRD 项不读也不检查；PRD 项的 I 位通过 *dps 返回，数据传完
- * 之后置 PxIS.DPS。成功时 *iovp 由调用方 free。 */
+/* 一次命令的数据在 host 内存里的各段 */
+struct sg {
+    struct iovec *iov;
+    int           n, cap;
+};
+
+static int sg_add(struct sg *sg, void *base, size_t len)
+{
+    struct iovec *bigger;
+    int cap = sg->cap ? sg->cap * 2 : 32;
+
+    if (sg->n == sg->cap) {
+        bigger = realloc(sg->iov, (size_t)cap * sizeof(*bigger));
+        if (!bigger) {
+            vmm_err("ahci: out of memory for %d segments", cap);
+            return VMM_ERR_NOMEM;
+        }
+        sg->iov = bigger;
+        sg->cap = cap;
+    }
+    sg->iov[sg->n].iov_base = base;
+    sg->iov[sg->n].iov_len  = len;
+    sg->n++;
+    return VMM_OK;
+}
+
+/* 把一个 PRD 描述的内存加进 sg。对设备来说连续的一段，在 guest 内存里可能是几段（pci_dma_map） */
+static int sg_add_prd(struct ahci *s, struct sg *sg, uint64_t dba, uint64_t bytes, bool write)
+{
+    size_t run;
+    void *hva;
+    int r;
+
+    for (; bytes; dba += run, bytes -= run) {
+        r = pci_dma_map(&s->pci, dba, bytes, write, &hva, &run);
+        if (r == VMM_OK)
+            r = sg_add(sg, hva, run);
+        if (r != VMM_OK)
+            return r;
+    }
+    return VMM_OK;
+}
+
+/* 读 PRDT（第 4.2.3 节）并把前 len 字节映射成 iovec，to_guest 说明传输方向。每一项单独检查：
+ * DBA 和 DBC 都由 guest 填写，[DBA, DBA + 字节数) 必须是设备能访问的 RAM（pci_dma_map），否则
+ * 按主机总线错误停下端口，不读写任何数据。
+ * DBA bit 0、DBC bit 0 是规定值（字对齐、偶数字节，第 4.2.3.3 节），按硬件的做法强制成规定值，
+ * 不当作错误。
+ * 多出 len 的 PRD 项不读也不检查；PRD 项的 I 位通过 *dps 返回，数据传完之后置 PxIS.DPS。成功时
+ * *iovp 由调用方 free。 */
 static enum prdt_result prdt_map(struct ahci *s, struct ahci_port *p, int slot,
-                                 uint64_t ctba, uint32_t prdtl, uint64_t len,
+                                 uint64_t ctba, uint32_t prdtl, uint64_t len, bool to_guest,
                                  struct iovec **iovp, int *niovp, bool *dps)
 {
     enum { BATCH = 32 };
     uint32_t prd[BATCH][4];
-    struct iovec *iov;
+    struct sg sg = { 0 };
     uint64_t left = len, dba, bytes;
     uint32_t i, k, nb;
-    void *hva;
-    int n = 0;
 
     *dps = false;
-    iov = calloc(prdtl ? prdtl : 1, sizeof(*iov));
-    if (!iov) {
-        vmm_err("ahci: port %d slot %d: out of memory for %u PRD entries", port_no(s, p), slot, prdtl);
-        return PRDT_HOST_BUS;
-    }
     for (i = 0; i < prdtl && left; i += nb) {
         nb = prdtl - i < BATCH ? prdtl - i : BATCH;
         if (pci_dma_read(&s->pci, ctba + AHCI_CT_PRDT + (uint64_t)i * AHCI_PRD_SIZE,
                          prd, (size_t)nb * AHCI_PRD_SIZE) != VMM_OK) {
-            vmm_warn("ahci: port %d slot %d: PRDT entries %u..%u at gpa=0x%llx unreadable",
+            vmm_warn("ahci: port %d slot %d: PRDT entries %u..%u at 0x%llx unreadable",
                      port_no(s, p), slot, i, i + nb - 1,
                      (unsigned long long)(ctba + AHCI_CT_PRDT + (uint64_t)i * AHCI_PRD_SIZE));
             goto fail;
@@ -467,17 +503,15 @@ static enum prdt_result prdt_map(struct ahci *s, struct ahci_port *p, int slot,
             bytes = (uint64_t)((prd[k][3] & AHCI_PRD_DBC_MASK) | 1u) + 1;
             if (bytes > left)
                 bytes = left;
-            if (pci_dma_map(&s->pci, dba, bytes, &hva) != VMM_OK) {
-                vmm_warn("ahci: port %d slot %d: PRD %u dba=0x%llx dbc=0x%x (%llu bytes used) is not guest RAM",
-                         port_no(s, p), slot, i + k, (unsigned long long)dba,
-                         prd[k][3] & AHCI_PRD_DBC_MASK, (unsigned long long)bytes);
+            if (sg_add_prd(s, &sg, dba, bytes, to_guest) != VMM_OK) {
+                vmm_warn("ahci: port %d slot %d: PRD %u dba=0x%llx dbc=0x%x (%llu bytes used) "
+                         "cannot be used for DMA", port_no(s, p), slot, i + k,
+                         (unsigned long long)dba, prd[k][3] & AHCI_PRD_DBC_MASK,
+                         (unsigned long long)bytes);
                 goto fail;
             }
             if (prd[k][3] & (1u << 31))
                 *dps = true;
-            iov[n].iov_base = hva;
-            iov[n].iov_len = bytes;
-            n++;
             left -= bytes;
         }
     }
@@ -485,15 +519,15 @@ static enum prdt_result prdt_map(struct ahci *s, struct ahci_port *p, int slot,
         vmm_warn("ahci: port %d slot %d: PRDT has %u entries for %llu bytes, command transfers %llu",
                  port_no(s, p), slot, prdtl, (unsigned long long)(len - left),
                  (unsigned long long)len);
-        free(iov);
+        free(sg.iov);
         return PRDT_OVERFLOW;
     }
-    *iovp = iov;
-    *niovp = n;
+    *iovp = sg.iov;
+    *niovp = sg.n;
     return PRDT_OK;
 
 fail:
-    free(iov);
+    free(sg.iov);
     return PRDT_HOST_BUS;
 }
 
@@ -560,7 +594,7 @@ static void pio_in(struct ahci *s, struct ahci_port *p, int slot, uint64_t hdr_g
     bool dps;
     int n, i;
 
-    r = prdt_map(s, p, slot, ctba, prdtl, len, &iov, &n, &dps);
+    r = prdt_map(s, p, slot, ctba, prdtl, len, true, &iov, &n, &dps);
     if (r != PRDT_OK) {
         prdt_fail(s, p, slot, r);
         return;
@@ -604,7 +638,7 @@ static int pio_out(struct ahci *s, struct ahci_port *p, int slot, uint64_t hdr_g
     bool dps;
     int n, i;
 
-    r = prdt_map(s, p, slot, ctba, prdtl, len, &iov, &n, &dps);
+    r = prdt_map(s, p, slot, ctba, prdtl, len, false, &iov, &n, &dps);
     if (r != PRDT_OK) {
         prdt_fail(s, p, slot, r);
         return VMM_ERR_GUEST;
@@ -779,7 +813,7 @@ static void cmd_rw(struct ahci *s, struct ahci_port *p, int slot, uint64_t hdr_g
         return;
     }
     len = count * ATA_SECTOR_SIZE;
-    r = prdt_map(s, p, slot, ctba, prdtl, len, &iov, &n, &dps);
+    r = prdt_map(s, p, slot, ctba, prdtl, len, !write, &iov, &n, &dps);
     if (r != PRDT_OK) {
         prdt_fail(s, p, slot, r);
         return;
@@ -886,7 +920,7 @@ static void cmd_fpdma(struct ahci *s, struct ahci_port *p, int slot,
     p->ci &= ~(1u << slot);
 
     len = count * ATA_SECTOR_SIZE;
-    r = prdt_map(s, p, slot, ctba, prdtl, len, &iov, &n, &dps);
+    r = prdt_map(s, p, slot, ctba, prdtl, len, !write, &iov, &n, &dps);
     if (r != PRDT_OK) {
         prdt_fail(s, p, slot, r);
         return;

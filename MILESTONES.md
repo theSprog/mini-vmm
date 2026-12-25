@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. viommu → virtio-net-rss → vduse
+1. virtio-net-rss → vduse
 2. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
 3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 4. pcie-ecam → sriov-emu → virtio-admin-vq
@@ -952,9 +952,9 @@ VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才
 
 依赖: virtio-pci, edu-dev · 参考: OASIS VirtIO Spec（IOMMU Device）、ACPI VIOT
 
-- [ ] 提供 virtio-iommu 和 VIOT 表，guest 识别出 IOMMU 和 IOMMU group
-- [ ] edu-dev 的 DMA 按 guest 建立的映射翻译，驱动拿到的是 IOVA 而不是 GPA
-- [ ] 访问未映射的 IOVA 时 DMA 被拒绝，fault 事件报告给 guest
+- [x] 提供 virtio-iommu 和 VIOT 表，guest 识别出 IOMMU 和 IOMMU group
+- [x] edu-dev 的 DMA 按 guest 建立的映射翻译，驱动拿到的是 IOVA 而不是 GPA
+- [x] 访问未映射的 IOVA 时 DMA 被拒绝，fault 事件报告给 guest
 
 ### vtd-emu — 模拟 Intel VT-d
 

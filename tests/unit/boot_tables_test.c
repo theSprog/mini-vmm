@@ -109,6 +109,7 @@ struct platform {
     struct { uint8_t slot, pin, gsi; } pci_irqs[PCI_MAX_SLOTS];
     const uint8_t *dsdt_aml;
     uint32_t dsdt_aml_len;
+    const uint8_t *viot;            /* 没有就是 NULL */
 };
 
 /* 假的 PCI 总线：MP table 只看 devs[] 和每个设备的 intx_pin。
@@ -317,6 +318,8 @@ static void check_acpi(uint64_t rsdp_gpa, int nr_cpus, struct platform *pf)
             fadt = acpi_table(a, "FACP");
         else if (!memcmp(t, "APIC", 4))
             madt = acpi_table(a, "APIC");
+        else if (!memcmp(t, "VIOT", 4))
+            pf->viot = acpi_table(a, "VIOT");
         else
             CHECK(memcmp(t, "DSDT", 4) && memcmp(t, "FACS", 4),
                   "%.4s must be referenced from the FADT, not the XSDT",
@@ -920,6 +923,41 @@ static void check_pvpanic(const struct platform *acpi, bool want)
  * IRQ 描述符（0x22 加 16 位位图，第 4 位），后面跟 End Tag。缺了它，guest
  * 的 8250 驱动只能自己探中断号（autoconfig_irq），会在串口上写出探测字节
  * 0xff；_CRS 里的端口和中断必须和 VMM 挂的 serial8250 一致。 */
+/* ACPI spec 的 “Virtual I/O Translation Table”。节点的偏移和长度从表里读，一路走到表尾；PCI Range
+ * 节点的 output_node 必须指向一个 IOMMU 节点 */
+static void check_viot(const struct platform *acpi, const struct boot_devices *devs)
+{
+    const uint8_t *t = acpi->viot;
+    uint32_t len, off, n, range = 0, iommu = 0;
+
+    CHECK((t != NULL) == devs->viot.present, "VIOT %s", t ? "without an IOMMU" : "missing");
+    if (!t || !devs->viot.present)
+        return;
+    len = rd32(t + 4);
+    CHECK(t[8] == 0, "VIOT revision %u", t[8]);
+    for (off = rd16(t + 38), n = 0; off + 4 <= len && rd16(t + off + 2); off += rd16(t + off + 2)) {
+        n++;
+        if (t[off] == 1)
+            range = off;
+        else if (t[off] == 3)
+            iommu = off;
+    }
+    CHECK(off == len, "the nodes end at %u, the table at %u", off, len);
+    CHECK(n == rd16(t + 36) && n == 2, "%u nodes, node_count %u", n, rd16(t + 36));
+    if (!range || !iommu) {
+        CHECK(0, "no PCI range or no virtio-iommu node");
+        return;
+    }
+    CHECK(rd16(t + range + 2) == 24, "PCI range node length");
+    CHECK(rd32(t + range + 4) == 0, "endpoint_start: the endpoint is the BDF");
+    CHECK(rd16(t + range + 8) == 0 && rd16(t + range + 10) == 0, "segment 0");
+    CHECK(rd16(t + range + 12) == 0 && rd16(t + range + 14) == 0xFF, "all of bus 0");
+    CHECK(rd16(t + range + 16) == iommu, "output_node");
+    CHECK(rd16(t + iommu + 2) == 16, "virtio-iommu node length");
+    CHECK(rd16(t + iommu + 4) == 0, "IOMMU segment");
+    CHECK(rd16(t + iommu + 6) == devs->viot.iommu_bdf, "IOMMU BDF 0x%x", rd16(t + iommu + 6));
+}
+
 static void check_com1(const struct platform *acpi)
 {
     static const uint8_t hid[] = {
@@ -979,12 +1017,14 @@ int main(int argc, char **argv)
         g_acpi.nr_virtio_mmio = n > 1 ? 2 : 0;
         g_acpi.virtio_mmio[0] = (struct boot_virtio_mmio){ 0xFEB00000, 0x1000, 20, false };
         g_acpi.virtio_mmio[1] = (struct boot_virtio_mmio){ 0xFEB01000, 0x1000, 6, true };
+        g_acpi.viot = (struct boot_viot){ n > 1, 0x28 };
         CHECK(build_all(&vm, n, cmdline, &rsdp) == 0, "builders failed");
         check_mptable(n, &mp);
         check_acpi(rsdp, n, &acpi);
         check_consistency(&mp, &acpi, n);
         check_pvpanic(&acpi, g_acpi.pvpanic);
         check_com1(&acpi);
+        check_viot(&acpi, &g_acpi);
         check_virtio_mmio(&acpi, &g_acpi);
         check_boot_params(&vm, rsdp, cmdline);
         if (dump_dir && n == 4)
