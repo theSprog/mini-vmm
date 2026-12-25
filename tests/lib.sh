@@ -1,11 +1,12 @@
 # tests/lib.sh — 验收脚本公共函数
 #
-# 被 tests/stepN.sh source。不直接执行。
+# 由各个 suite source，不直接执行。
 #
 # 约定：
-#   - 每个 Step 一个 tests/stepN.sh，自成一体，可单独跑
-#   - 能自动断言的做成 case_*，断言不了的（需要 root、需要看波形、
-#     需要人眼判断串口输出）写进 guide_* 里，只打印指导命令和期望现象
+#   - 一个 suite 一个脚本，自成一体，可单独跑；最后一行是 suite_main "$@"
+#     （不启动 guest 的是 offline_main）
+#   - 能自动断言的放进 auto_tests，断言不了的（需要 root、需要看波形、需要人眼判断
+#     串口输出）用 guide 写进 manual_guide，只打印命令和期望现象
 #   - 退出码：0 = 全过，1 = 有 FAIL
 
 set -u
@@ -24,6 +25,8 @@ if [ -n "${IRQCHIP:-}" ]; then
 fi
 # 启动 VMM 并在 guest shell 里按提示符逐条执行命令，用法见脚本头注释
 GUEST_SHELL="$ROOT/tests/guest_shell.py"
+# 大多数用例的 guest 用它启动，由 guest_ready 按需重新打包
+INITRD="$ROOT/build/initramfs.cpio.gz"
 
 # guest 内核：没设 VMLINUX / BZIMAGE 时用 tools/build_guest_kernel.sh 默认构建
 # 目录里的产物；文件不存在时保持为空，需要 guest 内核的用例照常 SKIP
@@ -35,7 +38,8 @@ if [ -z "${BZIMAGE:-}" ] && [ -f "$GUEST_KERNEL_DIR/arch/x86/boot/bzImage" ]; th
     BZIMAGE="$GUEST_KERNEL_DIR/arch/x86/boot/bzImage"
 fi
 
-if [ -t 1 ]; then
+# TEST_COLOR=1：输出经管道转给一个终端，见 tests/run.py
+if [ -t 1 ] || [ "${TEST_COLOR:-0}" = 1 ]; then
     C_RED=$'\e[31m'; C_GRN=$'\e[32m'; C_YEL=$'\e[33m'
     C_CYA=$'\e[36m'; C_BLD=$'\e[1m';  C_RST=$'\e[0m'
 else
@@ -76,10 +80,16 @@ need_kvm() {
     fi
 }
 
+# 执行一条会写 build/ 的命令。几个 suite 同时跑时，第二个要等第一个写完，否则两边各写一半
+build_lock() {
+    ( flock 9; "$@" 9>&- ) 9> "$ROOT/build/.on-demand.lock"
+}
+
 need_build() {
     if [ ! -x "$VMM_BIN" ]; then
         log "${C_YEL}build/vmm 不存在，先编译${C_RST}"
-        ( cd "$ROOT" && make ) || exit 1
+        mkdir -p "$ROOT/build"
+        build_lock make -C "$ROOT" || exit 1
     fi
 }
 
@@ -97,11 +107,16 @@ need_build() {
 # run_case 的命令最多跑多久（秒）。suite 可以改小，只跑立刻结束的命令时不必等这么久
 CASE_TIMEOUT=400
 
-run_case() {
-    local t0=$SECONDS
-    CUR_NAME="$1"; shift
+# 开始名为 $1 的用例
+begin_case() {
+    CUR_NAME="$1"
     CUR_BAD=0
     printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
+}
+
+run_case() {
+    local t0=$SECONDS
+    begin_case "$1"; shift
     printf '   $ %s\n' "$*"
     # stderr 合并进来一起断言：VMM 的日志走 stderr，
     # 调试端口的输出走 stdout，两边都要检查
@@ -116,6 +131,69 @@ run_case() {
         printf '   %sFAIL%s still running after %s s\n' "$C_RED" "$C_RST" "$CASE_TIMEOUT"
         CUR_BAD=1
     fi
+}
+
+# ---- 启动 guest ----
+#
+# boot 启动一次，输出留在 BOOT_OUT，随后的几个用例各用 check_case 开始，每个只看自己
+# 关心的那几行。一次启动只供一个用例断言时用 boot_case。
+# 参数是 guest_shell.py 的步骤加上 -- 和 VMM 命令行。
+
+# 一次启动从 VMM 起来到退出最多多少秒，兜的是 guest 卡住。步骤多的 suite 自己改大
+BOOT_TIMEOUT=90
+BOOT_OUT=""
+BOOT_RC=0
+
+boot() {
+    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout "$BOOT_TIMEOUT" "$@" 2>&1 </dev/null)"
+    BOOT_RC=$?
+}
+
+check_case() {
+    begin_case "$1"
+    CUR_OUT="$BOOT_OUT"
+    CUR_RC=$BOOT_RC
+}
+
+boot_case() {
+    begin_case "$1"; shift
+    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout "$BOOT_TIMEOUT" "$@" 2>&1 </dev/null)"
+    CUR_RC=$?
+}
+
+# ---- 断言 ----
+
+# 条件 $2... 不成立时记 FAIL，$1 是说明。expect_* 表达不了的判据用
+check() {
+    local what="$1"; shift
+    if ! "$@"; then
+        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
+        CUR_BAD=1
+    fi
+}
+
+# 同 check，但条件是 test 的参数。取不到的数是空串，test 报的语法错也算不成立
+expect_test() {
+    local why="$1"; shift
+    if ! [ "$@" ] 2>/dev/null; then
+        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$why"
+        CUR_BAD=1
+    fi
+}
+
+# $2 和 $3 非空且相等，$1 是说明
+expect_same() {
+    if [ -z "$2" ] || [ "$2" != "$3" ]; then
+        printf '   %sFAIL%s %s: "%s" != "%s"\n' "$C_RED" "$C_RST" "$1" "$2" "$3"
+        CUR_BAD=1
+    fi
+}
+
+sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
+
+# exit-stats 报告文件 $1 里第一列等于 $2 的行的第 $3 列，没有这一行时输出空串
+stat_col() {
+    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
 }
 
 expect_rc() {
@@ -185,11 +263,27 @@ expect_any() {
 # 复制源码树和 initramfs 时都保留 mtime，副本里的判断结果和原树一致。
 # 打包失败（例如缺静态 busybox）返回非 0，由调用方 SKIP。
 initrd_ready() {
+    build_lock pack_initrd "$1"
+}
+
+pack_initrd() {
     local out="$1"
     if [ -f "$out" ] && [ -z "$(find "$ROOT/tools/build_initramfs.sh" "$ROOT"/tools/guest/*.c -newer "$out" 2>/dev/null)" ]; then
         return 0
     fi
     "$ROOT/tools/build_initramfs.sh" "$out" >/dev/null
+}
+
+# 跑 guest 用例的前提：guest 内核和 initramfs。缺一个就记一次 SKIP（名字是 $1）并返回非 0
+guest_ready() {
+    if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
+        skip_case "${1:-guest 内核用例}" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
+        return 1
+    fi
+    initrd_ready "$INITRD" || {
+        skip_case "initramfs" "tools/build_initramfs.sh failed"
+        return 1
+    }
 }
 
 # TSC 频率已经确定，且路径与 guest 内核配置相符。
@@ -282,4 +376,33 @@ summary() {
     rm -rf "$FAIL_DIR"
     printf '%s全部通过%s\n' "$C_GRN" "$C_RST"
     return 0
+}
+
+# ---- suite 的入口 ----
+#
+# -a 只跑自动用例，-m 只打印人工验收指引，不带参数时两者都有。人工指引放在汇总之后，
+# 否则失败列表会被它顶出屏幕。
+suite_main() {
+    local rc=0
+
+    case "${1:-all}" in
+    -m|--manual)   manual_guide; return 0 ;;
+    -a|--auto|all) ;;
+    *) echo "usage: $0 [-a (automatic cases only) | -m (manual guide only)]"; return 2 ;;
+    esac
+    need_kvm
+    need_build
+    auto_tests
+    summary || rc=1
+    [ "${1:-all}" != all ] || manual_guide
+    return $rc
+}
+
+# 不需要 /dev/kvm、也没有人工指引的 suite 用它
+offline_main() {
+    case "${1:-all}" in
+    -m|--manual) return 0 ;;
+    esac
+    auto_tests
+    summary
 }

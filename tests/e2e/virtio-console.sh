@@ -28,8 +28,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=150
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 PEER="python3 $ROOT/tests/vport_peer.py --timeout 60"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 IMG="${ARCH_IMAGE:-$ROOT/arch-image}"
@@ -40,30 +40,12 @@ HVC_CMDLINE="console=hvc0 reboot=k panic=-1"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 150 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
-
 # guest 输出里 TAG-<64 位十六进制> 的那个哈希；取不到时返回一个必然对不上的词
 sha_tag() {
     local v
     v="$(printf '%s\n' "$CUR_OUT" | tr -d '\r' | sed -n "s/^$1-\([0-9a-f]\{64\}\).*/\1/p" | head -1)"
     echo "${v:-guest-reported-no-sha}"
 }
-
-sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
 
 # 列出 guest 看到的端口：PORT<$1>-<节点>-<名字>
 ports_cmd() {
@@ -358,27 +340,4 @@ stty size; vi /etc/profile" \
 vi 按新尺寸重画。Ctrl-A x 退出。"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

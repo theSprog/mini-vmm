@@ -24,8 +24,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=120
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 WORK="$(mktemp -d)"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 PEER="python3 $ROOT/tests/vsock_peer.py"
@@ -35,22 +35,6 @@ trap '[ -n "$BLK_PID" ] && kill "$BLK_PID" 2>/dev/null; rm -rf "$WORK"' EXIT
 
 # CID 整台 host 共用，按进程号取
 CID=$((2000000 + $$))
-
-BOOT_OUT=""
-BOOT_RC=0
-
-boot() {
-    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout 120 "$@" 2>&1)"
-    BOOT_RC=$?
-}
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
 
 # 输出里标记 $1 后面的内容，没有时是空
 val() { printf '%s' "$BOOT_OUT" | tr -d '\r' | sed -n "s/^$1-\([0-9a-f][0-9a-f]*\)\$/\1/p" | tail -n 1; }
@@ -307,17 +291,6 @@ expect_not "needs reset"
 end_case
 }
 
-guest_ready() {
-    if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-        skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-        return 1
-    fi
-    initrd_ready "$INITRD" || {
-        skip_case "initramfs" "tools/build_initramfs.sh failed"
-        return 1
-    }
-}
-
 auto_tests() {
 guest_ready || return
 cmdline_tests
@@ -337,27 +310,4 @@ guide "看着 guest 的内存变多变少" \
 "total 先多 2048，再回到原来的值"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

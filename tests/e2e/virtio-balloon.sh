@@ -22,26 +22,9 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
-
-BOOT_OUT=""
-BOOT_RC=0
-
-boot() {
-    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout 90 "$@" 2>&1)"
-    BOOT_RC=$?
-}
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
 
 # 输出里标记 $1 后面的数字，没有时是空
 val() { printf '%s' "$BOOT_OUT" | tr -d '\r' | sed -n "s/^$1-\([0-9][0-9]*\)\$/\1/p" | tail -n 1; }
@@ -288,17 +271,6 @@ expect_re 'target 160 MiB, actual [23][0-9][0-9] MiB'
 end_case
 }
 
-guest_ready() {
-    if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-        skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-        return 1
-    fi
-    initrd_ready "$INITRD" || {
-        skip_case "initramfs" "tools/build_initramfs.sh failed"
-        return 1
-    }
-}
-
 auto_tests() {
 cmdline_tests
 guest_ready || return
@@ -317,27 +289,4 @@ guide "看着 guest 的内存在 host 上出现和消失" \
 "写文件时 RSS 涨 1000 MiB，删掉之后几秒内降回去"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

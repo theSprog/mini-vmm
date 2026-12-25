@@ -17,29 +17,12 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
 PCIDEV=/sys/bus/pci/devices/0000:00:01.0
 DRV=/sys/bus/pci/drivers/ahci
 SDATTR=/sys/class/scsi_disk/0:0:0:0
-
-BOOT_OUT=""
-BOOT_RC=0
-
-boot() {
-    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout 90 "$@" 2>&1)"
-    BOOT_RC=$?
-}
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
 
 # 一轮读盘：前后各读一次 ahci 那一行的中断计数，中间按 4 KiB 直读 1 MiB
 # （256 条命令，每条完成至少一次中断）。打印 <P>-SHA（读到的内容）、
@@ -67,14 +50,7 @@ rebind() {
 
 # ------------------------------------------------------------------
 auto_tests() {
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 switch_tests
 bad_msi_tests
@@ -189,27 +165,4 @@ echo 0 > /sys/bus/pci/devices/0000:00:01.0/msi_bus   # 之后重新绑定驱动�
 "VMM 日志里 'MSI enabled, address ... data ...' 是 guest 打开 MSI 时写进去的消息"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

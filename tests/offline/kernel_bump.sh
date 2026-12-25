@@ -198,12 +198,4 @@ end_case
 
 }
 
-main() {
-    case "${1:-all}" in
-    -m|--manual) return 0 ;;
-    esac
-    auto_tests
-    summary
-}
-
-main "${1:-all}"
+offline_main "$@"

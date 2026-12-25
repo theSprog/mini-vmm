@@ -28,8 +28,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=180
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 
 HOST_IP=10.0.2.1
@@ -86,22 +86,6 @@ fi
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
-
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 180 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
 
 # guest 输出里 TAG-<64 位十六进制> 的那个哈希；取不到时返回一个必然对不上的词
 sha_tag() {
@@ -226,14 +210,7 @@ end_case
 auto_tests() {
 cmdline_tests
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 head1 "磁盘与熵设备（--kernel-irqchip on / split）"
 blk_boot on
 blk_boot split
@@ -256,27 +233,4 @@ kvm_exits 和 irqs 两种格式应当相当：协商了 EVENT_IDX 时 packed 用
 IOPS 的差别通常在多次运行的波动以内。"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

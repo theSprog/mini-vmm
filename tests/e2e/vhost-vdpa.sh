@@ -30,8 +30,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=180
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 SETUP_HINT="run 'sudo tools/setup_vdpa.sh' (devices vanish on reboot)"
@@ -44,23 +44,6 @@ SOCK="$WORK/mon.sock"
 BLK_BLOCKS=2048
 LOOP_FRAMES=2000
 
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    rm -f "$SOCK"
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 180 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
-
 # CUR_OUT 里所有匹配 $1 的行的第 $2 个字段，按出现顺序
 fields() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' | awk -v re="$1" -v c="$2" '$0 ~ re { print $c }'
@@ -70,11 +53,6 @@ fields() {
 msix_sent() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' |
         sed -n "s/^  [0-9a-f:.]* $1: MSI-X .*messages sent \([0-9]*\).*/\1/p" | tail -1
-}
-
-# exit-stats 报告里设备 $2 那一行的第 $3 列
-stat_col() {
-    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
 }
 
 # vDPA 设备 $1 的 /dev 节点；没有、没绑到 vhost_vdpa 或当前用户打不开时为空
@@ -243,14 +221,7 @@ end_case
 guest_tests() {
 head1 "vdpa_sim 上的 Linux guest"
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 local net blk mac
 blk="$(vdpa_node vdpa-blk0)"
@@ -302,27 +273,4 @@ done" \
 吞吐只作参考：vdpa_sim 在内核线程里逐个拷贝，不代表硬件 vDPA 的性能"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

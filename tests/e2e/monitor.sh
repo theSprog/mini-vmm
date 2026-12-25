@@ -28,7 +28,6 @@ set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 SERIAL64="$ROOT/build/serial64.bin"
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 SHELL_PY="$ROOT/tests/guest_shell.py"
 # 每条回复的兜底超时：正常回复是毫秒级，10 秒只在 VMM 卡死时触发
@@ -39,15 +38,6 @@ MEM=512M
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 SOCK="$WORK/mon.sock"
-
-# 断言一个条件，失败时打印说明。expect_* 表达不了的判据用。
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
 
 # 在 path 上留下一个没有进程监听的 socket 文件，模拟上一次没有正常退出
 make_stale_socket() {
@@ -83,14 +73,7 @@ expect_has "monitor listening on $SOCK"
 check "socket file removed at exit" test ! -e "$SOCK"
 end_case
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "BusyBox guest 用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready "BusyBox guest 用例" || return 0
 local text_lo text_hi
 text_lo=$(nm "$VMLINUX" | awk '$3 == "_stext" { print $1 }')
 text_hi=$(nm "$VMLINUX" | awk '$3 == "_etext" { print $1 }')
@@ -183,27 +166,4 @@ socat READLINE UNIX-CONNECT:/tmp/mon.sock" \
 guest 在做的事变化"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

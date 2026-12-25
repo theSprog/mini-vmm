@@ -79,7 +79,8 @@ head1 "源码层 mutant（tests/mutate.py）"
 # mutate.py 自己先在没打补丁的副本上跑一遍基线，基线不绿时它只打印
 # 原因、不输出逐条结果，这里把它记成一条失败
 local status id rest detail
-out="$(python3 "$ROOT/tests/mutate.py" 2>&1)"
+# 进度同时写进 suite 自己的输出：这一步要几分钟，一直不出声会被当成卡死
+out="$(set -o pipefail; python3 "$ROOT/tests/mutate.py" 2>&1 | tee >(cat >&2))"
 rc=$?
 if ! printf '%s\n' "$out" | grep -qP '^(CAUGHT|ESCAPED|STALE|BUILD-FAIL|BAD-RED)\t'; then
     CUR_NAME="tests/mutate.py"
@@ -106,12 +107,4 @@ done < <(printf '%s\n' "$out" | grep -P '^(CAUGHT|ESCAPED|STALE|BUILD-FAIL|BAD-R
 
 }
 
-main() {
-    case "${1:-all}" in
-    -m|--manual) return 0 ;;
-    esac
-    auto_tests
-    summary
-}
-
-main "${1:-all}"
+offline_main "$@"

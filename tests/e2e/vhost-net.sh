@@ -18,7 +18,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 
@@ -186,43 +185,15 @@ boot_mmio() {
 }
 
 # ------------------------------------------------------------------
-BOOT_OUT=""
-BOOT_RC=0
-
 netns_boot() {
     printf '   $ unshare -rn %s --in-netns %s\n' "$0" "$*"
     BOOT_OUT="$(unshare -rn bash "$0" --in-netns "$1" "${2:-}" 2>&1 </dev/null)"
     BOOT_RC=$?
 }
 
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # 从输出里取出 "<前缀><值>" 的值
 field() {
     printf '%s\n' "$BOOT_OUT" | grep -ao -- "$1[0-9a-zA-Z-]*" | tail -n1 | cut -c$((${#1} + 1))-
-}
-
-expect_same() {
-    if [ -z "$2" ] || [ "$2" != "$3" ]; then
-        printf '   %sFAIL%s %s: "%s" != "%s"\n' "$C_RED" "$C_RST" "$1" "$2" "$3"
-        CUR_BAD=1
-    fi
-}
-
-expect_test() {
-    local why="$1"
-
-    shift
-    if ! [ "$@" ] 2>/dev/null; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$why"
-        CUR_BAD=1
-    fi
 }
 
 # 标签 $1 前后两行里，接收队列 $2 的中断增量
@@ -276,14 +247,7 @@ guest_tests
 }
 
 guest_tests() {
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 run_case "vhost=on 和 packed=on 不能一起用" \
     "$VMM" --mode linux --mem 256M --netdev tap,id=n0,ifname=t0,vhost=on \
@@ -438,32 +402,11 @@ guide "用户态后端与 vhost-net 的吞吐对比（Arch guest，iperf3）" \
 "同一镜像分别用两种后端跑 TCP 两个方向和 UDP 小包，每行给出吞吐和每单位流量的 exit 次数"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    --in-netns)
-        SOCK="$(mktemp -d)/mon.sock"
-        in_netns "$2" "${3:-}"
-        rm -rf "$(dirname "$SOCK")"
-        return ;;
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+case "${1:-}" in
+--in-netns)
+    SOCK="$(mktemp -d)/mon.sock"
+    in_netns "$2" "${3:-}"
+    rm -rf "$(dirname "$SOCK")"
+    exit ;;
+esac
+suite_main "$@"

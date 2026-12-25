@@ -20,7 +20,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 MEM=512M
 # 串口输入用例的命令参数长度：远大于串口 FIFO，又在 guest 的单行上限之内
@@ -34,14 +33,7 @@ trap cleanup EXIT
 # ------------------------------------------------------------------
 auto_tests() {
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "legacy-devices 全部用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready "legacy-devices 全部用例" || return 0
 
 head1 "设备探测的结论"
 
@@ -220,14 +212,4 @@ guide "不模拟 RTC 的代价（改代码后重编，仅供对照）" \
 
 }
 
-# ------------------------------------------------------------------
-need_kvm
-need_build
-
-case "${1:-}" in
-    -a) auto_tests ;;
-    -m) manual_guide ;;
-    *)  auto_tests; manual_guide ;;
-esac
-
-summary
+suite_main "$@"

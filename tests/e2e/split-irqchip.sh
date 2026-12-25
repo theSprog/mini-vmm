@@ -10,7 +10,7 @@
 #   ./tests/e2e/split-irqchip.sh -a    只跑自动用例
 #   ./tests/e2e/split-irqchip.sh -m    只看人工指引
 #
-# 两种模式下现有 e2e 全部通过由 IRQCHIP=split ./tests/run.sh 证明（见
+# 两种模式下现有 e2e 全部通过由 IRQCHIP=split make test 证明（见
 # tests/vmm_irqchip.sh），这里只验证 split 特有的机制，并且每个用例在
 # 两种模式下各跑一遍，内核态 irqchip 就是对照组。
 #
@@ -41,8 +41,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=120
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 
@@ -50,31 +50,9 @@ WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 SOCK="$WORK/mon.sock"
 
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-# 启动 guest，输出放进 CUR_OUT，并开始一个用例
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 120 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
-
 # CUR_OUT 里第一行匹配 $1 的第 $2 个字段（awk 字段号）
 field() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' | awk -v re="$1" -v c="$2" '$0 ~ re { print $c; exit }'
-}
-
-# exit-stats 报告文件里第一列等于 $2 的行的第 $3 列，没有这一行输出空串
-stat_col() {
-    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
 }
 
 # ------------------------------------------------------------------
@@ -300,14 +278,7 @@ end_case
 auto_tests() {
 cmdline_tests
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 local mode policy
 for mode in on split; do
@@ -342,27 +313,4 @@ awk '/^now at/{n=\$3} /^jiffies:/{j=\$2} END{print n/1e6 - j}' /proc/timer_list
 换成 --pit-reinject on 差值保持在几毫秒内，acks 跟着 irqs 增长"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

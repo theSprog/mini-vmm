@@ -33,7 +33,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 # 每条回复的兜底超时：正常回复是毫秒级，10 秒只在 VMM 卡死时触发
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
@@ -43,14 +42,6 @@ KEY_POWER=116
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 SOCK="$WORK/mon.sock"
-
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
 
 # 输出里 "<前缀><数字>" 的数字，取第 $2 个（默认第一个）。只认数字：
 # 回显的命令行里也有同样的前缀，后面跟的是 shell 代码
@@ -206,27 +197,4 @@ python3 tests/monitor_client.py /tmp/mon.sock system_powerdown" \
 via ACPI S5 后退出"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

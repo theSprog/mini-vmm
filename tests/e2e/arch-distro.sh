@@ -272,17 +272,6 @@ in_pasta_online() {
 }
 
 # 同一次启动的输出给多个用例断言，每个用例只看自己关心的那几行
-BOOT_OUT=""
-BOOT_RC=0
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # 内核打印 "$1" 那一行的时间戳（秒），取第一个
 klog_time() {
     printf '%s\n' "$CUR_OUT" | grep -ao "\[ *[0-9]*\.[0-9]*\] $1" | head -n1 | grep -o '[0-9]*\.[0-9]*'
@@ -618,30 +607,9 @@ build/vmm --mode linux --smp 4 --mem 2G --device ahci,drive=d0 --drive id=d0,fil
 "出现 'mini-vmm-arch login:'，输入 root 进入 bash；systemctl poweroff 后 VMM 退出"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    --in-netns) in_netns_distro "$2" "$3" "$4"; return ;;
-    --in-netns-baseline) in_netns_baseline "$2" "$3"; return ;;
-    --in-pasta) in_pasta_online "$2" "$3"; return ;;
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+case "${1:-}" in
+--in-netns) in_netns_distro "$2" "$3" "$4"; exit ;;
+--in-netns-baseline) in_netns_baseline "$2" "$3"; exit ;;
+--in-pasta) in_pasta_online "$2" "$3"; exit ;;
+esac
+suite_main "$@"

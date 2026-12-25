@@ -25,7 +25,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 
 HOST_IP=10.0.2.1
@@ -180,22 +179,10 @@ boot_reset() {
 }
 
 # ------------------------------------------------------------------
-BOOT_OUT=""
-BOOT_RC=0
-
 netns_boot() {
     printf '   $ unshare -rn %s --in-netns %s\n' "$0" "$1"
     BOOT_OUT="$(unshare -rn bash "$0" --in-netns "$1" 2>&1 </dev/null)"
     BOOT_RC=$?
-}
-
-# 同一次启动的输出给多个用例断言，每个用例只看自己关心的那几行
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
 }
 
 # 从输出里取出 "<前缀><值>" 的值，例如 field DOWN- 取 guest 算出的哈希
@@ -207,25 +194,6 @@ field() {
 # 读 BOOT_OUT 而不是 CUR_OUT，用例标题里也能用（标题在 check_case 之前求值）
 stat_field() {
     printf '%s\n' "$BOOT_OUT" | grep -a -- "$1" | tail -n1 | sed 's/.*\(netdev n0: \)/\1/' | awk "{print \$$2}" | tr -d ,
-}
-
-# 两个值必须非空且相等
-expect_same() {
-    if [ -z "$2" ] || [ "$2" != "$3" ]; then
-        printf '   %sFAIL%s %s: "%s" != "%s"\n' "$C_RED" "$C_RST" "$1" "$2" "$3"
-        CUR_BAD=1
-    fi
-}
-
-# 条件不成立时记 FAIL，$1 是说明，其余是 test 的参数
-expect_test() {
-    local why="$1"
-
-    shift
-    if ! [ "$@" ] 2>/dev/null; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$why"
-        CUR_BAD=1
-    fi
 }
 
 negotiated_string() {
@@ -406,28 +374,7 @@ guide "和 e1000 比较每帧的 exit 次数和吞吐（Arch guest，iperf3）" 
 按 VMM 的 --exit-stats 算每帧的 exit 次数"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    --in-netns) in_netns "$2"; return ;;
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+case "${1:-}" in
+--in-netns) in_netns "$2"; exit ;;
+esac
+suite_main "$@"

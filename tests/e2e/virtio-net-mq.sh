@@ -17,7 +17,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 
 HOST_IP=10.0.2.1
@@ -135,43 +134,15 @@ boot_single() {
 }
 
 # ------------------------------------------------------------------
-BOOT_OUT=""
-BOOT_RC=0
-
 netns_boot() {
     printf '   $ unshare -rn %s --in-netns %s\n' "$0" "$1"
     BOOT_OUT="$(unshare -rn bash "$0" --in-netns "$1" 2>&1 </dev/null)"
     BOOT_RC=$?
 }
 
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # 从输出里取出 "<前缀><值>" 的值
 field() {
     printf '%s\n' "$BOOT_OUT" | grep -ao -- "$1[0-9a-zA-Z-]*" | tail -n1 | cut -c$((${#1} + 1))-
-}
-
-expect_same() {
-    if [ -z "$2" ] || [ "$2" != "$3" ]; then
-        printf '   %sFAIL%s %s: "%s" != "%s"\n' "$C_RED" "$C_RST" "$1" "$2" "$3"
-        CUR_BAD=1
-    fi
-}
-
-expect_test() {
-    local why="$1"
-
-    shift
-    if ! [ "$@" ] 2>/dev/null; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$why"
-        CUR_BAD=1
-    fi
 }
 
 bits_string() {
@@ -339,28 +310,7 @@ guide "单队列与多队列的吞吐对比（Arch guest，iperf3 -P）" \
 网卡没有写 iothreads= 时，各对队列都在同一个 I/O 线程上处理，多队列不会带来明显的吞吐提升"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    --in-netns) in_netns "$2"; return ;;
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+case "${1:-}" in
+--in-netns) in_netns "$2"; exit ;;
+esac
+suite_main "$@"

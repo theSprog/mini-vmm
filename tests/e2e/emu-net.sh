@@ -20,7 +20,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 TRACE_DECODE="$ROOT/tools/trace_decode.py"
 
@@ -117,28 +116,9 @@ in_netns() {
 }
 
 # 同一次启动的输出给多个用例断言，每个用例只看自己关心的那几行
-BOOT_OUT=""
-BOOT_RC=0
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # 从输出里取出 "<前缀><值>" 的值，例如 field DOWN- 取 guest 算出的哈希
 field() {
     printf '%s\n' "$CUR_OUT" | grep -ao -- "$1[0-9a-f]*" | tail -n1 | cut -c$((${#1} + 1))-
-}
-
-# 两个值必须非空且相等
-expect_same() {
-    if [ -z "$2" ] || [ "$2" != "$3" ]; then
-        printf '   %sFAIL%s %s: "%s" != "%s"\n' "$C_RED" "$C_RST" "$1" "$2" "$3"
-        CUR_BAD=1
-    fi
 }
 
 # ------------------------------------------------------------------
@@ -302,28 +282,7 @@ sudo ip link set tap0 up" \
 vmm 报 'Operation not permitted' 并给出同样的建议命令"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    --in-netns) in_netns "$2"; return ;;
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+case "${1:-}" in
+--in-netns) in_netns "$2"; exit ;;
+esac
+suite_main "$@"

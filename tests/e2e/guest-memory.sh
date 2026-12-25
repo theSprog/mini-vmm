@@ -17,7 +17,6 @@ set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 SERIAL64="$ROOT/build/serial64.bin"
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 MEM=5G
 
@@ -94,27 +93,4 @@ guide "看 guest 把哪些早期结构放进了高段" \
 最早的分配就落在高段末尾，说明内核启动时已经在读写 4GiB 以上的 memslot"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

@@ -19,7 +19,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 MEM=512M
 D=/sys/bus/pci/devices/0000:00:01.0
 
@@ -29,22 +28,6 @@ BAR0=0xc0000000
 MOVED=0xc0100000
 
 # 同一次启动的输出给多个用例断言，每个用例只看自己关心的那几行
-BOOT_OUT=""
-BOOT_RC=0
-
-boot() {
-    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout 90 "$@" 2>&1)"
-    BOOT_RC=$?
-}
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # ------------------------------------------------------------------
 auto_tests() {
 
@@ -189,27 +172,4 @@ c0000000、写 ffffffff、读回 fffff000、写回原值，最后恢复 COMMAND 
 BAR 指向 0xfffff000，打开着 decode 就会和那里的其他设备冲突"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

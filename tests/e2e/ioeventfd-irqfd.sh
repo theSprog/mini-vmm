@@ -32,30 +32,14 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=120
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 SOCK="$WORK/mon.sock"
-
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 120 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
 
 # CUR_OUT 里第一行匹配 $1 的第 $2 个字段（awk 字段号）
 field() {
@@ -65,11 +49,6 @@ field() {
 # CUR_OUT 里所有 "gsi routing: ... N commits" 行的 N，按出现顺序
 commits() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' | sed -n 's/^  gsi routing: .*, \([0-9]*\) commits$/\1/p'
-}
-
-# exit-stats 报告里设备 $2 那一行的第 $3 列
-stat_col() {
-    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
 }
 
 # ------------------------------------------------------------------
@@ -157,14 +136,7 @@ auto_tests() {
 cmdline_tests
 
 head1 "快路与对照组"
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 local mode fp
 for mode in on split; do
@@ -186,27 +158,4 @@ python3 tests/net_iperf.py --devices virtio-net-pci \\
 只关 irqfd 时 exit 次数不变，吞吐差别和反复跑同一组的波动同量级，要多跑几次再下结论"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

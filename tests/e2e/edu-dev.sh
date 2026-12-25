@@ -33,17 +33,6 @@ ROUNDS=20
 CYCLES=100
 LEAK_CYCLES=10
 
-BOOT_OUT=""
-BOOT_RC=0
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # guest 里加载卸载 n 次，MSI 和 INTx 交替，每次跑一轮 selftest。tracepoint
 # dma:dma_alloc / dma:dma_free 只记这台设备（按 device 名过滤）上的一致性
 # 分配和释放，计数配平说明每次 probe 分配的 DMA 缓冲区都在 remove 里还了。
@@ -246,27 +235,4 @@ make && insmod edu.ko            # irq_mode=intx 改用 INTx
 "dmesg 有 'edu 0000:00:01.0: /dev/edu0, irq N (MSI)'；selftest 打印 'selftest: 100 rounds ok (MSI), irqs +400, dma +300'"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

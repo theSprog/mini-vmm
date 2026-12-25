@@ -31,8 +31,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=120
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 BZIMAGE="${BZIMAGE:-}"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
@@ -51,23 +51,6 @@ BE_PID=""
 # 磁盘用例写读的数据量，4 KiB 一次 direct I/O，每次一个完成中断
 BLOCKS=2048
 
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    rm -f "$MON"
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 120 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
-
 # CUR_OUT 里以 $1- 开头的第 $2 行，去掉这个前缀
 tag() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' | sed -n "s/^$1-//p" | sed -n "$2p"
@@ -76,10 +59,6 @@ tag() {
 msix_sent() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' |
         sed -n "s/^  [0-9a-f:.]* virtio-blk-pci: MSI-X .*messages sent \([0-9]*\).*/\1/p" | tail -1
-}
-
-stat_col() {
-    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
 }
 
 # 镜像前 BLOCKS 块的摘要
@@ -396,14 +375,7 @@ end_case
 }
 
 auto_tests() {
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 truncate -s 64M "$IMG"
 cmdline_tests
 own_tests
@@ -434,27 +406,4 @@ run --device virtio-blk-pci,vhost-user=build/tmp/vu.sock" \
 吞吐相近：两边跑的是同一份 blk.c，kick 和中断都由内核直接送到"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"

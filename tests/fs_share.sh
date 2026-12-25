@@ -15,7 +15,6 @@
 #     新核对才保证看到。
 #   出错方式由 host 的文件系统决定，guest 里的 BusyBox 把错误码翻译成文字。
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 BUSYBOX="${BUSYBOX:-$(command -v busybox)}"
@@ -23,23 +22,7 @@ BUSYBOX="${BUSYBOX:-$(command -v busybox)}"
 WORK="$(mktemp -d)"
 MON="$WORK/mon.sock"
 SHARE="$WORK/share"
-
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    rm -f "$MON"
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 120 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
+BOOT_TIMEOUT=120
 
 # CUR_OUT 里以 $1- 开头的全部行，去掉这个前缀
 tag() {
@@ -57,7 +40,7 @@ host_manifest() {
 }
 
 # 在 guest 里得到的 $1 和 host 侧的 $2 相同
-expect_same() {
+expect_same_tree() {
     local g h
     g="$(tag "$1")"; h="$(sed "s/^$2-//" "$WORK/$2")"
     check "$1: the guest and the host see the same tree" test -n "$g" -a "$g" = "$h"
@@ -128,8 +111,8 @@ expect_share() {
     expect_rc 0
     expect_line "MOUNTED-from the host"
     expect_re "^BUS-/sys/devices/$1"
-    expect_same G1 H1
-    expect_same G2 H2
+    expect_same_tree G1 H1
+    expect_same_tree G2 H2
     expect_has "G2-./created 89c9 2  4"
     expect_has "G2-./dirlink a1ff 1 d1/d2"
     expect_re '^G2-\./sub/random 81a0 1  100'
@@ -141,14 +124,14 @@ expect_share() {
     expect_has "ERR-rmdir: 'sub': Directory not empty"
     expect_line "ERR-EISDIR"
     expect_has "ERR-cat: can't open 'victim': Permission denied"
-    expect_same G3 H3
+    expect_same_tree G3 H3
     expect_has "G3-./from-host"
     expect_has "G3-./hd/moved/renamed"
     expect_has "G3-./victim2"
     expect_not "G3-./hello"
     expect_has "guest requested reset via i8042"
     expect_has "AGAIN-host"
-    expect_same G4 H4
+    expect_same_tree G4 H4
     expect_line "UMOUNT-ok"
     expect_has "guest requested poweroff via ACPI S5"
     expect_not "Kernel panic"
@@ -187,7 +170,7 @@ resource_case() {
     expect_rc 0
     expect_line "MANY-700"
     expect_line "OK-60 60 60 60"
-    expect_same G1 H1
+    expect_same_tree G1 H1
     expect_line "UNLINKED-from the host"
     expect_line "UMOUNT-0"
     check "the guest gave everything back" bash -c '

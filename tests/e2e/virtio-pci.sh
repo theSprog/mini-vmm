@@ -24,24 +24,12 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 FUZZ_SECS="${VIRTIO_FUZZ_TIME:-30}"
 FUZZ_SEED="${VIRTIO_FUZZ_SEED:-$RANDOM}"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 # --mode linux 要求 --initrd，payload 不用它
 echo unused > "$WORK/initrd"
-
-BOOT_OUT=""
-BOOT_RC=0
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
 
 # 从 /dev/hwrng 读 64 KiB，打印长度、不同字节值的个数、期间中断有没有涨。
 # 随机的 64 KiB 必然 256 种字节值都出现；标记由 guest 的命令替换生成，回显的
@@ -64,14 +52,7 @@ linux_boot() {
 linux_tests() {
 head1 "Linux 的 virtio-rng 驱动"
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 
 local drv=/sys/bus/virtio/drivers/virtio_rng
 
@@ -186,6 +167,9 @@ end_case
 }
 
 auto_tests() {
+# 带 sanitizer 的 VMM 只有这个 suite 用，编译又慢，所以不放进 make test 的
+# 前提，在这里构建
+build_lock make -s -C "$ROOT" build/virtio_bad_driver.elf build/virtio_fuzz.elf build/vmm-asan || exit 1
     linux_tests
     bad_driver_tests
     fuzz_tests
@@ -197,30 +181,4 @@ guide "长时间的 guest 侧 fuzz" \
 "fuzz 用例 PASS；失败时输出里有 sanitizer 的报告或 'device did not recover'，用打印的 seed 重跑"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    # 带 sanitizer 的 VMM 只有这个 suite 用，编译又慢，所以不放进 make test 的
-    # 前提，在这里构建
-    make -s -C "$ROOT" build/virtio_bad_driver.elf build/virtio_fuzz.elf build/vmm-asan || exit 1
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

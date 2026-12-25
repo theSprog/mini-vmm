@@ -20,7 +20,6 @@
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 SESSION="$ROOT/tests/gdb_session.py"
 CHECKS="$ROOT/tests/gdb_checks.py"
@@ -48,14 +47,7 @@ if ! command -v gdb >/dev/null 2>&1; then
     skip_case "gdb 用例" "gdb not installed"
     return
 fi
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "gdb 用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready "gdb 用例" || return 0
 
 head1 "gdb 调试 guest 内核"
 
@@ -133,27 +125,4 @@ gdb -iex 'add-auto-load-safe-path guest-kernel' guest-kernel/vmlinux
 这时插软件断点会报 Cannot insert breakpoint，用 hbreak"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

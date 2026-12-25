@@ -17,8 +17,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=150
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 CLIENT="python3 $ROOT/tests/monitor_client.py --timeout 10"
 PEER="python3 $ROOT/tests/vsock_peer.py"
 XFER=4194304
@@ -29,24 +29,6 @@ trap 'rm -rf "$WORK"' EXIT
 # CID 和 AF_VSOCK 的端口号整台 host 共用，按进程号取，同时跑的几份才不会撞上
 CID=$((1000000 + $$))
 PORT=$((1000000 + $$ * 10))
-
-BOOT_OUT=""
-BOOT_RC=0
-
-boot() {
-    BOOT_OUT="$(python3 "$GUEST_SHELL" --timeout 150 "$@" 2>&1)"
-    BOOT_RC=$?
-}
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
-sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
 
 fail_case() {
     printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$1"
@@ -246,14 +228,7 @@ end_case
 }
 
 auto_tests() {
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 cmdline_tests
 if ! { : <>/dev/vhost-vsock; } 2>/dev/null; then
     skip_case "vhost-vsock 用例" "cannot open /dev/vhost-vsock: load the vhost_vsock module and give this user read-write access"
@@ -274,27 +249,4 @@ guide "host 的程序直接连 guest" \
 "两边输入的内容出现在对方那里；guest 里执行 reboot -f 时 socat 报连接被重置"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

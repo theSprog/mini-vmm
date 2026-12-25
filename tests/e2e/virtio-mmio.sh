@@ -28,8 +28,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+BOOT_TIMEOUT=150
 
-INITRD="$ROOT/build/initramfs.cpio.gz"
 NET_PEER="$ROOT/tests/net_peer.py"
 SETUP_HINT="run 'sudo tools/setup_vdpa.sh' (devices vanish on reboot)"
 
@@ -85,33 +85,10 @@ fi
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
-boot_case() {
-    CUR_NAME="$1"; shift
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$(python3 "$GUEST_SHELL" --timeout 150 "$@" 2>&1 </dev/null)"
-    CUR_RC=$?
-}
-
 # CUR_OUT 里第一行匹配 $1 的第 $2 个字段
 field() {
     printf '%s\n' "$CUR_OUT" | tr -d '\r' | awk -v re="$1" -v c="$2" '$0 ~ re { print $c; exit }'
 }
-
-# exit-stats 报告里设备 $2 那一行的第 $3 列
-stat_col() {
-    awk -v n="$2" -v c="$3" '$1 == n { print $c; exit }' "$1"
-}
-
-sha_of() { sha256sum < "$1" | cut -d' ' -f1; }
 
 # guest 输出里 TAG-<64 位十六进制> 的那个哈希；取不到时返回一个必然对不上的词
 sha_tag() {
@@ -317,14 +294,7 @@ end_case
 auto_tests() {
 cmdline_tests
 
-if [ -z "$VMLINUX" ] || [ ! -f "$VMLINUX" ]; then
-    skip_case "guest 内核用例" "run tools/build_guest_kernel.sh or set VMLINUX=/path/to/vmlinux"
-    return
-fi
-initrd_ready "$INITRD" || {
-    skip_case "initramfs" "tools/build_initramfs.sh failed"
-    return
-}
+guest_ready || return 0
 head1 "发现、读写、中断（--kernel-irqchip on / split）"
 mixed_boot on
 mixed_boot split
@@ -359,27 +329,4 @@ mmio 那一行读和写各有两万左右：每个完成中断都要读一次 In
 InterruptACK，这两次访问必须由本进程回答。dd 的吞吐 mmio 那一行更低。"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

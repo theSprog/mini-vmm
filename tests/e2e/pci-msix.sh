@@ -31,17 +31,6 @@ BDF=$EDU_BDF
 ROUNDS=20
 CYCLES=20
 
-BOOT_OUT=""
-BOOT_RC=0
-
-check_case() {
-    CUR_NAME="$1"
-    printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
-    CUR_BAD=0
-    CUR_OUT="$BOOT_OUT"
-    CUR_RC=$BOOT_RC
-}
-
 # 第 r 轮（从 0 数）的软件中断位是 1 << (8 + r % 24)，落在第 1 + (r % 24) / 8
 # 个字节；DMA 完成每轮 3 次，都在向量 0
 per_vector() {
@@ -203,27 +192,4 @@ grep edu /proc/interrupts
 "/proc/interrupts 有 4 行 PCI-MSIX-0000:00:01.0 0..3-edge edu；selftest 打印 'per vector +72 +8 +8 +8'；masktest vector 2 打印 'masked pba 0x4 calls +0 +0 +0 +0; after pba 0x0 calls +0 +0 +1 +0' 和 'ok'"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "$@"
+suite_main "$@"

@@ -23,23 +23,13 @@ source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 
 PAYLOAD16="$ROOT/build/payload16.bin"
 SERIAL64="$ROOT/build/serial64.bin"
-INITRD="$ROOT/build/initramfs.cpio.gz"
 VMLINUX="${VMLINUX:-}"
 
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 
-# 断言一个条件，失败时打印说明。数值比较这类 expect_* 表达不了的判据用。
-check() {
-    local what="$1"; shift
-    if ! "$@"; then
-        printf '   %sFAIL%s %s\n' "$C_RED" "$C_RST" "$what"
-        CUR_BAD=1
-    fi
-}
-
 # 报告里第一列等于 $1 的行的第 $2 列（awk 字段号），没有这一行输出空串
-stat_col() {
+out_col() {
     printf '%s\n' "$CUR_OUT" | awk -v n="$1" -v c="$2" '$1 == n { print $c; exit }'
 }
 
@@ -73,7 +63,7 @@ expect_re '^  HLT +1 +1$'
 expect_re '^  serial8250 +PIO +33 +34$'
 expect_re '^  dbg-port +PIO +0 +1$'
 expect_re '^  io_exits +68 +68$'
-kexits="$(stat_col exits 2)"
+kexits="$(out_col exits 2)"
 check "KVM exits ($kexits) >= user-space exits (69)" \
     test "${kexits:-0}" -ge 69
 end_case
@@ -145,16 +135,16 @@ expect_re '^  serial8250 +PIO +[1-9][0-9]* +[1-9][0-9]*$'
 # 每次启动都有落空的端口：8250 驱动探测没有模拟的 COM2-COM4（0x2f8/0x3e8/0x2e8），
 # i8237 DMA 初始化写页寄存器 0x87
 expect_re '^  unhandled +PIO +[1-9][0-9]* +[0-9]+$'
-io="$(stat_col IO 2)"
-mmio="$(stat_col MMIO 2)"
+io="$(out_col IO 2)"
+mmio="$(out_col MMIO 2)"
 pio_sum="$(printf '%s\n' "$CUR_OUT" | awk '$2 == "PIO" { s += $3 + $4 } END { print s + 0 }')"
 mmio_sum="$(printf '%s\n' "$CUR_OUT" | awk '$2 == "MMIO" { s += $3 + $4 } END { print s + 0 }')"
 check "IO exits (${io:-none}) == sum of PIO device rows ($pio_sum)" \
     test "${io:-0}" -eq "$pio_sum"
 check "MMIO exits (${mmio:-0}) == sum of MMIO device rows ($mmio_sum)" \
     test "${mmio:-0}" -eq "$mmio_sum"
-user_total="$(stat_col total 2)"
-kexits="$(stat_col exits 2)"
+user_total="$(out_col total 2)"
+kexits="$(out_col exits 2)"
 check "KVM exits (${kexits:-none}) >= user-space exits (${user_total:-none})" \
     test "${kexits:-0}" -ge "${user_total:-1}"
 end_case
@@ -169,27 +159,4 @@ guide "用 KVM tracepoint 交叉核对 KVM 的 exits 计数" \
 kvm:kvm_userspace_exit 的次数等于报告里 user-space exits 的 total"
 }
 
-main() {
-    local mode="${1:-all}"
-
-    case "$mode" in
-    -m|--manual) manual_guide; return 0 ;;
-    -a|--auto)   ;;
-    all|"")      ;;
-    *) echo "用法: $0 [-a 只跑自动 | -m 只看人工指引]"; return 2 ;;
-    esac
-
-    need_kvm
-    need_build
-    auto_tests
-
-    local rc=0
-    summary || rc=1
-
-    if [ "$mode" != "-a" ] && [ "$mode" != "--auto" ]; then
-        manual_guide
-    fi
-    return $rc
-}
-
-main "${1:-all}"
+suite_main "$@"
