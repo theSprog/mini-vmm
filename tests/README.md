@@ -251,7 +251,7 @@ tests/mutate.py monitor                  # 同上，monitor 的协议 mutant 和
 tests/mutate.py split-irqchip            # 同上，三个芯片模型的 mutant 和主板接线、补发策略的 e2e mutant
 ```
 
-`mutate.py` 先在没打补丁的副本上跑一遍同一批测试，这个基线不绿时它直接报错，因为那时每个 mutant 都会“被抓住”，结论没有意义。源码层的构建是这个 suite 的大头，18 个 mutant 并行构建约 20 秒。
+`mutate.py` 先在没打补丁的副本上跑一遍同一批测试，这个基线不绿时它直接报错，因为那时每个 mutant 都会“被抓住”，结论没有意义。每个 mutant 用基线副本的硬链接副本，只重编依赖被改文件的对象文件，所以源码改得越靠近公共头文件，重编的越多。
 
 **加新契约时配一个对应的 mutant**，这份清单才一直有意义。这套东西是有回报的：`mem_test` 最初漏掉了 `len-truncated-32` 这个 mutant——长度表里没有“低 32 位小、高 32 位非零”的值，任何把 `len` 截成 32 位的实现都能溜过去。是 negctl 逼出来的，不是想出来的。
 

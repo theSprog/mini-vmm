@@ -378,12 +378,24 @@ FUZZ_BINS := $(BUILD)/fuzz/elf_loader_fuzz \
 # 用它去跑长时间的深度探索；ASan 与其余 UBSan 检查都还在。
 FUZZ_CFLAGS_NOALIGN := $(FUZZ_CFLAGS) -fno-sanitize=alignment
 
-$(BUILD)/tests/boot_tables_test: tests/unit/boot_tables_test.c \
-                                 src/boot/mptable.c src/boot/acpi.c \
-                                 src/boot/zeropage.c src/boot/aml.c src/mem.c \
-                                 src/mem_backend.c src/opts.c
+# 一个单元测试：$(call unit_test,名字,除 tests/unit/名字.c 以外的源文件)
+#
+# src/ 下的文件用 build/asan/ 里的对象文件，和 vmm-asan 共用，每个文件只编译一次。变异测试
+# 靠这一点才跑得快：一个 mutant 只需要重编被改的那个文件再链接。需要额外的链接选项时给
+# 目标设 LDFLAGS_TEST
+$(BUILD)/tests/%.o: tests/unit/%.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+	$(CC) $(CFLAGS_TEST) -MMD -MP -c -o $@ $<
+
+test_objs = $(patsubst tests/unit/%.c,$(BUILD)/tests/%.o,$(patsubst src/%.c,$(BUILD)/asan/%.o,$(1)))
+define unit_test
+$(BUILD)/tests/$(1): $(call test_objs,tests/unit/$(1).c $(2))
+	$$(CC) $$(CFLAGS_TEST) -o $$@ $$^ -lpthread $$(LDFLAGS_TEST)
+UNIT_OBJS += $(call test_objs,tests/unit/$(1).c $(2))
+endef
+
+$(eval $(call unit_test,boot_tables_test,src/boot/mptable.c src/boot/acpi.c src/boot/zeropage.c \
+        src/boot/aml.c src/mem.c src/mem_backend.c src/opts.c))
 
 $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
                                          src/boot/mptable.c src/boot/acpi.c \
@@ -392,248 +404,91 @@ $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS_TEST_NOALIGN) -o $@ $(filter %.c,$^)
 
-$(BUILD)/tests/mem_test: tests/unit/mem_test.c tests/unit/mem_mutants.c \
-                         src/mem.c src/mem_backend.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/mem_backend_test: tests/unit/mem_backend_test.c src/mem_backend.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/io_bus_test: tests/unit/io_bus_test.c \
-                            tests/unit/io_bus_mutants.c src/io_bus.c \
-                            src/io_lock.c src/vcpu.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/serial8250_test: tests/unit/serial8250_test.c \
-                                src/devices/serial8250.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/event_loop_test: tests/unit/event_loop_test.c \
-                                src/io/event_loop.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/pci_bus_test: tests/unit/pci_bus_test.c src/pci/pci.c src/pci/msi.c \
-                             src/devices/pci_test.c src/io_bus.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/opts_test: tests/unit/opts_test.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/netdev_test: tests/unit/netdev_test.c src/net/netdev.c src/backend.c \
-                            src/net/tap.c src/opts.c src/io/event_loop.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/blockdev_test: tests/unit/blockdev_test.c src/block/blockdev.c src/backend.c \
-                              src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/e1000_test: tests/unit/e1000_test.c src/devices/e1000.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/ahci_test: tests/unit/ahci_test.c src/devices/ahci.c src/block/blockdev.c src/backend.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/edu_test: tests/unit/edu_test.c src/devices/edu.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/smp_test: tests/unit/smp_test.c src/smp.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/aml_test: tests/unit/aml_test.c src/boot/aml.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/monitor_test: tests/unit/monitor_test.c src/monitor.c \
-                             src/io/event_loop.c src/unix_listen.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/gdb_test: tests/unit/gdb_test.c src/gdb/rsp.c src/gdb/x86.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/acpi_pm_test: tests/unit/acpi_pm_test.c src/devices/acpi_pm.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/ioapic_test: tests/unit/ioapic_test.c src/devices/ioapic.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/pic_test: tests/unit/pic_test.c src/devices/i8259.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/pit_test: tests/unit/pit_test.c src/devices/i8254.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/kvm_stats_test: tests/unit/kvm_stats_test.c src/kvm_stats.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/kvm_msr_test: tests/unit/kvm_msr_test.c src/kvm_wrappers.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/cpuid_test: tests/unit/cpuid_test.c src/cpuid.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/gsi_route_test: tests/unit/gsi_route_test.c src/devices/gsi_route.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_pci_test: tests/unit/virtio_pci_test.c src/pci/pci.c src/pci/msi.c src/io_bus.c \
-                                src/io_lock.c src/virtio/virtio.c $(VQ_SRCS) \
-                                src/virtio/pci_transport.c src/virtio/mmio_transport.c \
-                                src/virtio/bind.c src/virtio/rng.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_mmio_test: tests/unit/virtio_mmio_test.c src/virtio/mmio_transport.c \
-                                 src/virtio/bind.c src/virtio/pci_transport.c src/pci/pci.c \
-                                 src/pci/msi.c src/io_bus.c src/io_lock.c src/virtio/virtio.c \
-                                 $(VQ_SRCS) src/virtio/rng.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_blk_test: tests/unit/virtio_blk_test.c src/virtio/blk.c \
-                                src/virtio/blk_device.c \
-                                src/virtio/virtio.c $(VQ_SRCS) \
-                                src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+$(eval $(call unit_test,mem_test,tests/unit/mem_mutants.c src/mem.c src/mem_backend.c src/opts.c))
+$(eval $(call unit_test,mem_backend_test,src/mem_backend.c src/opts.c))
+$(eval $(call unit_test,io_bus_test,tests/unit/io_bus_mutants.c src/io_bus.c src/io_lock.c \
+        src/vcpu.c))
+$(eval $(call unit_test,serial8250_test,src/devices/serial8250.c))
+$(eval $(call unit_test,event_loop_test,src/io/event_loop.c))
+$(eval $(call unit_test,pci_bus_test,src/pci/pci.c src/pci/msi.c src/devices/pci_test.c \
+        src/io_bus.c))
+$(eval $(call unit_test,opts_test,src/opts.c))
+$(eval $(call unit_test,netdev_test,src/net/netdev.c src/backend.c src/net/tap.c src/opts.c \
+        src/io/event_loop.c))
+$(eval $(call unit_test,blockdev_test,src/block/blockdev.c src/backend.c src/opts.c))
+$(eval $(call unit_test,e1000_test,src/devices/e1000.c src/opts.c))
+$(eval $(call unit_test,ahci_test,src/devices/ahci.c src/block/blockdev.c src/backend.c \
+        src/opts.c))
+$(eval $(call unit_test,edu_test,src/devices/edu.c src/opts.c))
+$(eval $(call unit_test,smp_test,src/smp.c))
+$(eval $(call unit_test,aml_test,src/boot/aml.c))
+$(eval $(call unit_test,monitor_test,src/monitor.c src/io/event_loop.c src/unix_listen.c))
+$(eval $(call unit_test,gdb_test,src/gdb/rsp.c src/gdb/x86.c))
+$(eval $(call unit_test,acpi_pm_test,src/devices/acpi_pm.c))
+$(eval $(call unit_test,ioapic_test,src/devices/ioapic.c))
+$(eval $(call unit_test,pic_test,src/devices/i8259.c))
+$(eval $(call unit_test,pit_test,src/devices/i8254.c))
+$(eval $(call unit_test,kvm_stats_test,src/kvm_stats.c))
+$(eval $(call unit_test,kvm_msr_test,src/kvm_wrappers.c))
+$(eval $(call unit_test,cpuid_test,src/cpuid.c))
+$(eval $(call unit_test,gsi_route_test,src/devices/gsi_route.c))
+$(eval $(call unit_test,virtio_pci_test,src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c src/virtio/mmio_transport.c \
+        src/virtio/bind.c src/virtio/rng.c src/opts.c))
+$(eval $(call unit_test,virtio_mmio_test,src/virtio/mmio_transport.c src/virtio/bind.c \
+        src/virtio/pci_transport.c src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/virtio/rng.c src/opts.c))
+$(eval $(call unit_test,virtio_blk_test,src/virtio/blk.c src/virtio/blk_device.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c src/io_lock.c \
+        src/opts.c))
 
 FUSE_SRCS := src/fs/fuse_server.c src/fs/hostdir.c src/iov.c
 
-$(BUILD)/tests/hostdir_test: tests/unit/hostdir_test.c src/fs/hostdir.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/fuse_server_test: tests/unit/fuse_server_test.c $(FUSE_SRCS)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/virtio_fs_test: tests/unit/virtio_fs_test.c src/virtio/fs.c src/virtio/fs_config.c \
-                               src/virtio/msgq.c $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) \
-                               src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+$(eval $(call unit_test,hostdir_test,src/fs/hostdir.c))
+$(eval $(call unit_test,fuse_server_test,$(FUSE_SRCS)))
+$(eval $(call unit_test,virtio_fs_test,src/virtio/fs.c src/virtio/fs_config.c src/virtio/msgq.c \
+        $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
 
 P9_SRCS := src/fs/p9_server.c src/fs/hostdir.c src/iov.c
 
-$(BUILD)/tests/p9_server_test: tests/unit/p9_server_test.c $(P9_SRCS)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/virtio_9p_test: tests/unit/virtio_9p_test.c src/virtio/p9.c src/virtio/msgq.c \
-                               $(P9_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
+$(eval $(call unit_test,p9_server_test,$(P9_SRCS)))
+$(eval $(call unit_test,virtio_9p_test,src/virtio/p9.c src/virtio/msgq.c $(P9_SRCS) \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
 
 SCSI_SRCS := src/scsi/target.c src/scsi/disk.c src/iov.c
 
-$(BUILD)/tests/scsi_test: tests/unit/scsi_test.c $(SCSI_SRCS) src/block/blockdev.c src/backend.c \
-                          src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/virtio_scsi_test: tests/unit/virtio_scsi_test.c src/virtio/scsi.c src/virtio/msgq.c \
-                                 $(SCSI_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_pmem_test: tests/unit/virtio_pmem_test.c src/virtio/pmem.c src/virtio/msgq.c \
-                                 src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_balloon_test: tests/unit/virtio_balloon_test.c src/virtio/balloon.c \
-                                    src/virtio/balloon_device.c src/iov.c src/virtio/virtio.c \
-                                    $(VQ_SRCS) src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_vsock_test: tests/unit/virtio_vsock_test.c src/virtio/vsock.c src/vsock/conn.c \
-                                  src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vsock_uds_test: tests/unit/vsock_uds_test.c src/vsock/uds.c src/unix_listen.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtio_net_test: tests/unit/virtio_net_test.c src/virtio/net.c \
-                                src/virtio/virtio.c $(VQ_SRCS) \
-                                src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread -Wl,--wrap=vq_kick_enable
-
-$(BUILD)/tests/virtio_serial_test: tests/unit/virtio_serial_test.c src/virtio/serial.c \
-                                   src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/chardev_test: tests/unit/chardev_test.c src/chardev/chardev.c \
-                             src/chardev/socket.c src/chardev/stdio.c src/backend.c src/opts.c \
-                             src/unix_listen.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vdpa_test: tests/unit/vdpa_test.c src/vhost/vdpa.c src/vhost/vhost.c \
-                         src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
-                         src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
-                         src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vhost_net_test: tests/unit/vhost_net_test.c src/vhost/net.c src/vhost/vhost.c \
-                              src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
-                              src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vhost_vsock_test: tests/unit/vhost_vsock_test.c src/vhost/vsock.c src/vhost/vhost.c \
-                                src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vhost_user_test: tests/unit/vhost_user_test.c tests/unit/vhost_user_wire.h \
-                               src/vhost/user.c src/vhost/user_msg.c src/vhost/user_blk.c \
-                               src/vhost/user_fs.c src/virtio/fs_config.c \
-                               src/vhost/vhost.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/vhost_user_backend_test: tests/unit/vhost_user_backend_test.c \
-                               tests/unit/vhost_user_wire.h \
-                               src/vhost/user_backend.c src/vhost/user_msg.c \
-                               src/virtio/blk.c src/virtio/virtio.c $(VQ_SRCS) \
-                               src/block/blockdev.c src/backend.c src/io_lock.c src/opts.c
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^) -lpthread
-
-$(BUILD)/tests/virtqueue_test: tests/unit/virtqueue_test.c $(VQ_SRCS)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
-
-$(BUILD)/tests/virtqueue_packed_test: tests/unit/virtqueue_packed_test.c $(VQ_SRCS)
-	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.c,$^)
+$(eval $(call unit_test,scsi_test,$(SCSI_SRCS) src/block/blockdev.c src/backend.c src/opts.c))
+$(eval $(call unit_test,virtio_scsi_test,src/virtio/scsi.c src/virtio/msgq.c $(SCSI_SRCS) \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+$(eval $(call unit_test,virtio_pmem_test,src/virtio/pmem.c src/virtio/msgq.c src/iov.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+$(eval $(call unit_test,virtio_balloon_test,src/virtio/balloon.c src/virtio/balloon_device.c \
+        src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+$(eval $(call unit_test,virtio_vsock_test,src/virtio/vsock.c src/vsock/conn.c src/iov.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+$(eval $(call unit_test,vsock_uds_test,src/vsock/uds.c src/unix_listen.c))
+$(BUILD)/tests/virtio_net_test: LDFLAGS_TEST := -Wl,--wrap=vq_kick_enable
+$(eval $(call unit_test,virtio_net_test,src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
+        src/io_lock.c src/opts.c))
+$(eval $(call unit_test,virtio_serial_test,src/virtio/serial.c src/virtio/virtio.c $(VQ_SRCS) \
+        src/io_lock.c src/opts.c))
+$(eval $(call unit_test,chardev_test,src/chardev/chardev.c src/chardev/socket.c \
+        src/chardev/stdio.c src/backend.c src/opts.c src/unix_listen.c))
+$(eval $(call unit_test,vdpa_test,src/vhost/vdpa.c src/vhost/vhost.c src/pci/pci.c src/pci/msi.c \
+        src/io_bus.c src/io_lock.c src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
+        src/opts.c))
+$(eval $(call unit_test,vhost_net_test,src/vhost/net.c src/vhost/vhost.c src/virtio/net.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+$(eval $(call unit_test,vhost_vsock_test,src/vhost/vsock.c src/vhost/vhost.c src/virtio/virtio.c \
+        $(VQ_SRCS) src/io_lock.c))
+$(eval $(call unit_test,vhost_user_test,src/vhost/user.c src/vhost/user_msg.c \
+        src/vhost/user_blk.c src/vhost/user_fs.c src/virtio/fs_config.c src/vhost/vhost.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+$(eval $(call unit_test,vhost_user_backend_test,src/vhost/user_backend.c src/vhost/user_msg.c \
+        src/virtio/blk.c src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c \
+        src/io_lock.c src/opts.c))
+$(eval $(call unit_test,virtqueue_test,$(VQ_SRCS)))
+$(eval $(call unit_test,virtqueue_packed_test,$(VQ_SRCS)))
 
 $(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c $(VQ_SRCS)
 	@mkdir -p $(dir $@)
@@ -660,10 +515,12 @@ $(BUILD)/fuzz/bzimage_fuzz_noalign: tests/fuzz/bzimage_fuzz.c \
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(FUZZ_CFLAGS_NOALIGN) -o $@ $(filter %.c,$^)
 
-# 测试和 fuzz target 直接编 src/ 下的 .c，不经过 .o 和依赖文件，所以
-# 把全部头文件列为前提：头文件一改就重编，免得测试拿旧布局跑。
+-include $(sort $(UNIT_OBJS:.o=.d))
+
+# fuzz target 直接编 src/ 下的 .c，不经过 .o 和依赖文件，所以把全部头文件列为前提：头文件
+# 一改就重编，免得测试拿旧布局跑。
 HDRS := $(wildcard include/*.h include/*/*.h tests/unit/*.h tests/fuzz/*.h)
-$(UNIT_BINS) $(FUZZ_BINS): $(HDRS)
+$(BUILD)/tests/boot_tables_test_noalign $(FUZZ_BINS): $(HDRS)
 
 # 没有 clang 就不构建 fuzz target，fuzz suite 会自己 SKIP 并说明原因。
 HAVE_FUZZ_CC := $(shell command -v $(FUZZ_CC) 2>/dev/null)

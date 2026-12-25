@@ -2,8 +2,8 @@
 """Source-level mutation runner for the C unit tests and the e2e suites.
 
 Each mutant in tests/mutants/<set>.py replaces one exact piece of source text
-with a deliberately wrong version. For every mutant this script copies the
-build inputs into a scratch tree and applies the replacement. A unit mutant
+with a deliberately wrong version. For every mutant this script makes a
+scratch copy of the build inputs and applies the replacement. A unit mutant
 builds the listed unit tests with the Makefile's own rules and runs them; it
 is CAUGHT when at least one exits non-zero with an assertion FAIL line. An
 e2e mutant builds build/vmm and runs one tests/e2e/<suite>.sh; it is CAUGHT
@@ -56,9 +56,10 @@ class Exit(IntEnum):
 
 ROOT = Path(__file__).resolve().parent.parent
 SETS_DIR = ROOT / "tests" / "mutants"
-# 单元测试的构建只读这些路径（Makefile 直接编 src/ 下的 .c，头文件来自
-# include/ 和 tests/unit/），副本里只放它们，复制很快
+# 单元测试的构建只读这些路径
 COPY_PATHS = ["Makefile", "include", "src", "tests/unit"]
+# 单元测试的对象文件在这两个目录里
+OBJ_DIRS = ["build/asan", "build/tests"]
 # e2e suite 还要 tests/ 下的公共脚本和 tools/ 里的 initramfs 构建脚本
 E2E_COPY_PATHS = ["Makefile", "include", "src", "tests", "tools"]
 # suite 用 build/ 下的 initramfs，复制过去免得每个副本都重新打包
@@ -218,6 +219,32 @@ def make_tree(scratch: Path, label: str, e2e: bool = False) -> Path:
     return tree
 
 
+class Baseline:
+    """A tree without a mutation in which every unit test is built.
+
+    单元测试的 mutant 用它的硬链接副本，只删掉依赖被改文件的对象文件，所以通常只重编一个
+    文件再链接。副本里的文件和这里是同一个 inode，要改的文件必须先断开链接。
+    """
+
+    def __init__(self, tree: Path) -> None:
+        self.tree = tree
+        # 源文件或头文件 → 依赖它的对象文件，路径都相对于 tree
+        self.objects: dict[str, list[Path]] = {}
+
+    def index_objects(self) -> None:
+        for d in OBJ_DIRS:
+            for dep in (self.tree / d).rglob("*.d"):
+                obj = dep.with_suffix(".o").relative_to(self.tree)
+                for src in set(dep.read_text().replace(":", " ").split()):
+                    self.objects.setdefault(src, []).append(obj)
+
+    def clone(self, tree: Path, m: Mutant) -> None:
+        subprocess.run(["cp", "-al", self.tree, tree], check=True)
+        # 目标文件存在时链接器可能就地改写
+        for f in [*self.objects.get(m.file, []), *(Path("build/tests", t) for t in m.tests)]:
+            (tree / f).unlink(missing_ok=True)
+
+
 def check_anchor(m: Mutant, tree: Path) -> Result | None:
     """Apply the replacement in tree; return a STALE result if it cannot."""
     path = tree / m.file
@@ -227,6 +254,7 @@ def check_anchor(m: Mutant, tree: Path) -> Result | None:
     count = text.count(m.old)
     if count != 1:
         return Result("STALE", f"old text found {count} times in {m.file}")
+    path.unlink()       # 可能是硬链接
     path.write_text(text.replace(m.old, m.new))
     return None
 
@@ -275,12 +303,17 @@ def run_suite(tree: Path, suite: str, stop_on_fail: bool) -> tuple[int, str]:
     return r.returncode, ANSI.sub("", r.stdout + r.stderr)
 
 
+def build_tests(tree: Path, tests: list[str], jobs: int) -> tuple[int, str]:
+    b = subprocess.run(["make", "-s", f"-j{jobs}", *(f"build/tests/{t}" for t in tests)],
+                       cwd=tree, capture_output=True, text=True)
+    return b.returncode, b.stdout + b.stderr
+
+
 def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
     """Return (phase, returncode, output); phase is 'build' or 'run'."""
-    b = subprocess.run(["make", "-s", f"build/tests/{test}"], cwd=tree,
-                       capture_output=True, text=True)
-    if b.returncode:
-        return "build", b.returncode, b.stdout + b.stderr
+    rc, out = build_tests(tree, [test], 1)
+    if rc:
+        return "build", rc, out
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1:print_stacktrace=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
@@ -321,8 +354,18 @@ def run_e2e_mutant(m: Mutant, scratch: Path,
     return Result("ESCAPED", f"every case of {m.suite} passed")
 
 
-def run_mutant(m: Mutant, scratch: Path) -> Result:
-    tree = make_tree(scratch, m.id.replace("/", "__"))
+def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool) -> Result:
+    tree = scratch / m.id.replace("/", "__")
+    base.clone(tree, m)
+    try:
+        return judge_mutant(m, tree)
+    finally:
+        # 全部留到最后的话，每个副本里的可执行文件加起来有几 GiB
+        if not keep:
+            shutil.rmtree(tree, ignore_errors=True)
+
+
+def judge_mutant(m: Mutant, tree: Path) -> Result:
     stale = check_anchor(m, tree)
     if stale:
         return stale
@@ -348,14 +391,21 @@ def run_mutant(m: Mutant, scratch: Path) -> Result:
     return Result("ESCAPED", "all of " + ", ".join(m.tests) + " passed")
 
 
-def baseline(tests: list[str], suites: list[str], scratch: Path) -> None:
+def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int) -> Baseline:
+    base = Baseline(scratch / "baseline")
     if tests:
-        tree = make_tree(scratch, "baseline")
-        for t in sorted(set(tests)):
-            phase, rc, out = build_and_run(tree, t)
+        tree = make_tree(scratch, base.tree.name)
+        names = sorted(set(tests))
+        rc, out = build_tests(tree, names, jobs)
+        if rc:
+            die(f"baseline does not build:\n{first_lines(out, 10)}")
+        with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
+            results = list(pool.map(lambda t: build_and_run(tree, t), names))
+        for t, (phase, rc, out) in zip(names, results):
             if rc:
                 die(f"baseline {t} is not green ({phase} exit {rc}); "
                     f"fix it before judging mutants:\n{first_lines(out, 10)}")
+        base.index_objects()
     if suites:
         tree = make_tree(scratch, "baseline-e2e", e2e=True)
         rc, out = build_vmm(tree)
@@ -369,6 +419,7 @@ def baseline(tests: list[str], suites: list[str], scratch: Path) -> None:
                 die(f"baseline suite {s} is not green (exit {rc}, {got}); "
                     f"every case must pass, none may SKIP, before judging "
                     f"mutants:\n{first_lines(out[-3000:], 12)}")
+    return base
 
 
 def main() -> Exit:
@@ -425,11 +476,11 @@ def main() -> Exit:
     scratch = Path(tempfile.mkdtemp(prefix="mini-vmm-mutate-", dir=scratch_parent()))
     suite_lock = threading.Lock()
     try:
-        baseline([t for m in to_run for t in m.tests],
-                 [m.suite for m in to_run if m.e2e], scratch)
+        base = baseline([t for m in to_run for t in m.tests],
+                        [m.suite for m in to_run if m.e2e], scratch, args.jobs)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock)
-                       if m.e2e else pool.submit(run_mutant, m, scratch)
+                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep)
                        for m in to_run}
             # 进度按完成次序写到 stderr。只在最后输出的话，卡住的一轮和正常
             # 运行的一轮从外面看没有区别

@@ -1060,7 +1060,7 @@ static void case_malformed(void)
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
-    T_HANG_GUARD(120);
+    T_HANG_GUARD(30);
     g_s.proto.guest_cid = CID;
     g_s.proto.ops = &g_ops;
     g_s.proto.host = g_st;
