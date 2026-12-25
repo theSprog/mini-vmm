@@ -24,6 +24,7 @@ MUTANTS = [
         old=VCPU_LOOP,
         new="",
         suite="system-reset",
+        case="AP 正在运行时复位",
     ),
     dict(
         name="bsp-only-restore",
@@ -33,6 +34,7 @@ MUTANTS = [
         old=VCPU_LOOP,
         new="    r = vcpu_restore(po, &vm->vcpus[0]);\n",
         suite="system-reset",
+        case="sysrq-b：AP 正在运行时复位",
     ),
     dict(
         name="no-irqchip-restore",
@@ -41,6 +43,7 @@ MUTANTS = [
         old="    if (po->has_irqchip)\n        r = irqchip_restore(vm, po);\n",
         new="",
         suite="system-reset",
+        case="中断控制器回到上电值",
     ),
     dict(
         name="no-device-reset",
@@ -49,6 +52,7 @@ MUTANTS = [
         old="            vm->reset_handlers[i].fn(vm->reset_handlers[i].opaque);\n",
         new="",
         suite="system-reset",
+        case="设备寄存器和 PCI 配置空间回到上电值",
     ),
     dict(
         name="gdb-bp-not-rewritten",
@@ -58,5 +62,6 @@ MUTANTS = [
         old="        g->bps.sw[i].orig = *hva;\n        *hva = GDB_X86_INT3;\n",
         new="        g->bps.sw[i].orig = *hva;\n",
         suite="gdbstub",
+        case="软件断点在下一次启动里命中",
     ),
 ]

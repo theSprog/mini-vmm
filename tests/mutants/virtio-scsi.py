@@ -131,7 +131,9 @@ MUTANTS = [
       "    if (qi == VIRTIO_SCSI_EVENTQ)\n        return false;\n", "", tests=TV),
     # ---- 整机 ----
     m("bus-ignored", "bus= selects the controller", GLUE,
-      "        if (h->id && !strcmp(h->id, d->hba_id))", "        if (h->id)", suite=E2E),
+      "        if (h->id && !strcmp(h->id, d->hba_id))", "        if (h->id)", suite=E2E,
+      case="两个控制器各带一块盘"),
     m("reset-not-sent", "a guest reset reaches the disk", DEV,
-      "        disk->ua = SCSI_UA_LUN_RESET;\n", "", suite=E2E),
+      "        disk->ua = SCSI_UA_LUN_RESET;\n", "", suite=E2E,
+      case="LOGICAL UNIT RESET 到达设备"),
 ]

@@ -209,5 +209,6 @@ MUTANTS = [
         old="        if (m->cmdline)\n            n += (size_t)snprintf",
         new="        if (0)\n            n += (size_t)snprintf",
         suite="virtio-mmio",
+        case="两种发现方式的 virtio-blk-mmio",
     ),
 ]

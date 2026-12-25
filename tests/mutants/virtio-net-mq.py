@@ -246,5 +246,6 @@ MUTANTS = [
         old="    if (d->net->nr_queues > 1) {\n",
         new="    if (0) {\n",
         suite="virtio-net-mq",
+        case="e1000 拒绝 queues>1 的 netdev",
     ),
 ]

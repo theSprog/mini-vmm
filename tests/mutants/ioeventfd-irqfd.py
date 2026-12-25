@@ -115,6 +115,7 @@ MUTANTS = [
         old="    if (!vp->ioeventfd)\n        return;\n    ioeventfd_unregister(vp);\n",
         new="    if (1)\n        return;\n    ioeventfd_unregister(vp);\n",
         suite="ioeventfd-irqfd",
+        case="virtio-blk 读写，virtio-rng 改目标 CPU",
     ),
     dict(
         name="e2e-no-irqfd",
@@ -123,6 +124,7 @@ MUTANTS = [
         old="    if (d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {\n",
         new="    if (0 && d->msix_irqfds[n].attached && pci_bus_master_enabled(d)) {\n",
         suite="ioeventfd-irqfd",
+        case="virtio-blk 读写，virtio-rng 改目标 CPU",
     ),
     dict(
         name="e2e-stale-route",
@@ -133,5 +135,6 @@ MUTANTS = [
         new="    bool fresh = f->fd < 0;\n    if (fresh && msix_irqfd_prepare(d, n) != VMM_OK)\n        return;\n"
             "    if (fresh && gsi_route_msi_set(vm,",
         suite="ioeventfd-irqfd",
+        case="virtio-blk 读写，virtio-rng 改目标 CPU",
     ),
 ]

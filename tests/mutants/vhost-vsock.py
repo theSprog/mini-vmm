@@ -89,5 +89,6 @@ MUTANTS = [
         old="            vhost_vq_take_back(&v->vq[i]);\n        instance_close(v);\n",
         new="            vhost_vq_take_back(&v->vq[i]);\n",
         suite="vhost-vsock",
+        case="连着时整机复位",
     ),
 ]

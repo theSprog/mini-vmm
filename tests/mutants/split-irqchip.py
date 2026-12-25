@@ -409,6 +409,7 @@ MUTANTS = [
         old="    s->routes[pin] = e;\n    routes_commit(s);\n",
         new="    s->routes[pin] = e;\n    (void)0;\n",
         suite="split-irqchip",
+        case="AHCI INTx、pitprobe、info irqchip",
     ),
     dict(
         name="eoi-exit-ignored",
@@ -418,6 +419,7 @@ MUTANTS = [
         old="    ioapic_eoi(&s->ioapic, vector);\n",
         new="    (void)0;\n",
         suite="split-irqchip",
+        case="AHCI INTx、pitprobe、info irqchip",
     ),
     dict(
         name="irq0-pulse-ends-low",
@@ -427,6 +429,7 @@ MUTANTS = [
         old="    set_line_locked(s, 0, 0);\n    set_line_locked(s, 0, 1);\n}",
         new="    set_line_locked(s, 0, 1);\n    set_line_locked(s, 0, 0);\n}",
         suite="split-irqchip",
+        case="noapic：所有 ISA 中断走 8259A",
     ),
     dict(
         name="pin0-route-edge",
@@ -436,6 +439,7 @@ MUTANTS = [
         old="        data |= 1u << 15;\n",
         new="        (void)0;\n",
         suite="split-irqchip",
+        case="VMM 停 1 秒后的 tick 数与漂移",
     ),
     dict(
         name="backlog-discarded",
@@ -445,6 +449,7 @@ MUTANTS = [
         old="        s->pit_backlog += edges;\n",
         new="        s->pit_backlog += !!edges;\n",
         suite="split-irqchip",
+        case="VMM 停 1 秒后的 tick 数与漂移",
     ),
     dict(
         name="policy-ignored",
@@ -454,6 +459,7 @@ MUTANTS = [
         old="    s->pit_ticks += edges;\n    if (s->pit_reinject) {\n",
         new="    s->pit_ticks += edges;\n    if (1) {\n",
         suite="split-irqchip",
+        case="VMM 停 1 秒后的 tick 数与漂移",
     ),
     dict(
         name="unmask-keeps-backlog",
@@ -463,6 +469,7 @@ MUTANTS = [
         old="            pit_reinject_reset(s);\n    }\n    s->pit_seen_isr0",
         new="            (void)0;\n    }\n    s->pit_seen_isr0",
         suite="split-irqchip",
+        case="VMM 停 1 秒后的 tick 数与漂移",
     ),
     dict(
         name="kernel-reinject-always-on",
@@ -472,5 +479,6 @@ MUTANTS = [
         old="    reinject.pit_reinject = vm->cfg.pit_reinject;\n",
         new="    reinject.pit_reinject = 1;\n",
         suite="split-irqchip",
+        case="VMM 停 1 秒后的 tick 数与漂移",
     ),
 ]

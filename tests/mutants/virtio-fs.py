@@ -44,7 +44,9 @@ MUTANTS = [
     # ---- e2e ----
     m("e2e-tag-ignored", "the guest mounts by the tag of the command line", GLUE,
       "&d->user.cfg : &d->fs.cfg, tag, name)", '&d->user.cfg : &d->fs.cfg, "fs", name)',
-      suite=E2E),
+      suite=E2E,
+      case="两侧的改动互相可见，重启后重新挂载"),
     m("e2e-mmio-on-pci", "virtio-fs-mmio is a virtio-mmio device", GLUE,
-      'VIRTIO_BIND_MMIO, "virtio-fs-mmio"', 'VIRTIO_BIND_PCI, "virtio-fs-mmio"', suite=E2E),
+      'VIRTIO_BIND_MMIO, "virtio-fs-mmio"', 'VIRTIO_BIND_PCI, "virtio-fs-mmio"', suite=E2E,
+      case="两侧的改动互相可见，重启后重新挂载"),
 ]

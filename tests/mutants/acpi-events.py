@@ -119,6 +119,7 @@ MUTANTS = [
         old="    if (irqchip_set_irq(vm, ACPI_SCI_IRQ, level) != VMM_OK)\n",
         new="    if (irqchip_set_irq(vm, ACPI_SCI_IRQ + 1, level) != VMM_OK)\n",
         suite="acpi-events",
+        case="按两次电源按钮：每次一个 KEY_POWER 按下/松开，SCI 正好一次",
     ),
     dict(
         name="sci-stuck-after-w1c",
@@ -128,6 +129,7 @@ MUTANTS = [
         new="    if (!level) return;\n"
             "    if (irqchip_set_irq(vm, ACPI_SCI_IRQ, level) != VMM_OK)\n",
         suite="acpi-events",
+        case="按两次电源按钮：每次一个 KEY_POWER 按下/松开，SCI 正好一次",
     ),
     dict(
         name="monitor-press-without-sci",
@@ -136,6 +138,7 @@ MUTANTS = [
         old="    acpi_pm_press_power_button(pm);\n",
         new="    pm->sts |= ACPI_PM1_PWRBTN;\n",
         suite="acpi-events",
+        case="按两次电源按钮：每次一个 KEY_POWER 按下/松开，SCI 正好一次",
     ),
     dict(
         name="s5-ignored",
@@ -144,5 +147,6 @@ MUTANTS = [
         old="    case ACPI_PM_POWEROFF:\n",
         new="    case ACPI_PM_POWEROFF: break;\n",
         suite="acpi-events",
+        case="按两次电源按钮：每次一个 KEY_POWER 按下/松开，SCI 正好一次",
     ),
 ]

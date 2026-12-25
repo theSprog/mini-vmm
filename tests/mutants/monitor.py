@@ -80,6 +80,7 @@ MUTANTS = [
         old="            vcpu_run_work(vcpu);\n",
         new="",
         suite="monitor",
+        case="状态、vCPU、寄存器、实时 exit 统计",
     ),
     dict(
         name="immediate-exit-not-cleared",
@@ -90,6 +91,7 @@ MUTANTS = [
             "                                 __ATOMIC_SEQ_CST);\n",
         new="                ;\n",
         suite="monitor",
+        case="状态、vCPU、寄存器、实时 exit 统计",
     ),
     dict(
         name="pid-not-tid",
@@ -98,6 +100,7 @@ MUTANTS = [
         old="(int)gettid()",
         new="(int)getpid()",
         suite="monitor",
+        case="状态、vCPU、寄存器、实时 exit 统计",
     ),
     dict(
         name="host-state-constant",
@@ -107,6 +110,7 @@ MUTANTS = [
         old="    return (p && p[1] == ' ' && p[2]) ? p[2] : '-';",
         new="    (void)p; return 'S';",
         suite="monitor",
+        case="状态、vCPU、寄存器、实时 exit 统计",
     ),
     dict(
         name="stats-fd-opened-while-running",
@@ -117,6 +121,7 @@ MUTANTS = [
         old="read_kvm_stats(out, vm->vcpus[n].stats_fd,",
         new="read_kvm_stats(out, kvm_get_stats_fd(vm->vcpus[n].fd),",
         suite="monitor",
+        case="状态、vCPU、寄存器、实时 exit 统计",
     ),
     dict(
         name="quit-does-not-stop",
@@ -125,5 +130,6 @@ MUTANTS = [
         old="    vm_request_quit(vm);\n    return MON_OK;",
         new="    return MON_OK;",
         suite="monitor",
+        case="quit：VMM 退出码 0",
     ),
 ]

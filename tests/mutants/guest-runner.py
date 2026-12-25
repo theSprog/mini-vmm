@@ -67,12 +67,15 @@ MUTANTS = [
       'if line.endswith(("=y", "=m"))}', tests=PY),
     # ---- 只有整机运行看得到 ----
     m("programs-writable", "the guest cannot change the programs", "tools/guest_run/session.py",
-      ' && mount -o remount,bind,ro "$2"', "", suite=E2E),
+      ' && mount -o remount,bind,ro "$2"', "", suite=E2E,
+      case="exit status, read-only programs, writable results"),
     m("exit-status-lost", "the runner exits with the command's status",
       "tools/guest_run/guest/agent.c",
       "*status = WIFSIGNALED(st) ? 128 + WTERMSIG(st) : WEXITSTATUS(st);", "*status = 0;",
-      suite=E2E),
+      suite=E2E,
+      case="exit status, read-only programs, writable results"),
     m("baseline-gets-events", "the baseline run has no events", CLI,
       "baseline = run_once(job, dirs[0], initramfs, tmp, None)",
-      "baseline = run_once(job, dirs[0], initramfs, tmp, steps)", suite=E2E),
+      "baseline = run_once(job, dirs[0], initramfs, tmp, steps)", suite=E2E,
+      case="only the failure caused by the events is reported"),
 ]

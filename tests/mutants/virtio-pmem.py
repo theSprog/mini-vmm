@@ -70,7 +70,9 @@ MUTANTS = [
     m("vhost-user-ram-only", "the back end can use device memory", "src/vhost/user.c",
       "for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size)) {",
       "for (s = mem_next_ram_slot(vm, 0); s; s = mem_next_ram_slot(vm, s->gpa + s->size)) {",
-      suite=E2E),
+      suite=E2E,
+      case="进程内和 vhost-user 后端都对"),
     m("flush-forgotten", "fsync in the guest waits for the host", DEV,
-      "if (blk_flush(p->blk) == VMM_OK)", "if (p->blk)", suite=E2E),
+      "if (blk_flush(p->blk) == VMM_OK)", "if (p->blk)", suite=E2E,
+      case="guest 的 fsync 也至少慢 0.5 秒"),
 ]

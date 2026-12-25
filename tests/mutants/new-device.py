@@ -87,6 +87,7 @@ MUTANTS = [
         old="    p->device_id  = @UPPER@_DEVICE_ID;\n",
         new="    p->device_id  = @UPPER@_DEVICE_ID + 1;\n",
         suite="new-device",
+        case="它的单元测试",
     ),
     dict(
         name="template-warning",
@@ -95,6 +96,7 @@ MUTANTS = [
         old="    (void)o;\n",
         new="    int unused;\n",
         suite="new-device",
+        case="没有编译警告",
     ),
     dict(
         name="existing-name-taken",
@@ -103,5 +105,6 @@ MUTANTS = [
         old="    die \"a device named '$name' already exists\"\n",
         new="    :\n",
         suite="new-device",
+        case="被拒绝",
     ),
 ]

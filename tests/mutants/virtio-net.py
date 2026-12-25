@@ -275,6 +275,7 @@ MUTANTS = [
         old="    if (ioctl(nd->q[0].fd, TUNSETOFFLOAD, (unsigned long)tun_flags) < 0) {\n",
         new="    if (0) {\n",
         suite="virtio-net",
+        case="offload：两个方向都走了 GSO",
     ),
     dict(
         name="tap-header-size-default",
@@ -283,5 +284,6 @@ MUTANTS = [
         old="    if (vnet_hdr && ioctl(fd, TUNSETVNETHDRSZ, &sz) < 0) {\n",
         new="    if (0) {\n",
         suite="virtio-net",
+        case="guest 和 host 互相 ping 通",
     ),
 ]

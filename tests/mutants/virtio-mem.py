@@ -162,5 +162,6 @@ MUTANTS = [
     m("size-garbage", "nothing follows the suffix", "src/opts.c", "    if (*end || errno || v", "    if (errno || v", ["opts_test"]),
     # ---- 端到端 ----
     dict(name="not-wired-e2e", breaks="back ends reach plugged memory in a real guest", file=PLUG,
-         old="    vm->mem.listeners = l;", new="    (void)vm;", suite="virtio-mem"),
+         old="    vm->mem.listeners = l;", new="    (void)vm;", suite="virtio-mem",
+         case="插上、拔出、再插上之后"),
 ]

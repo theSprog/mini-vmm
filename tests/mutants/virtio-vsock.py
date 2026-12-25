@@ -161,7 +161,9 @@ MUTANTS = [
       "chmod(path, 0600) != 0", "chmod(path, 0666) != 0", tests=TU),
     # ---- 整机 ----
     m("writable-not-remembered", "a stopped connection goes on when the host reads", CONN,
-      "    c->to_host.writable |= writable || hangup;", "    c->to_host.writable |= hangup;", suite=E2E),
+      "    c->to_host.writable |= writable || hangup;", "    c->to_host.writable |= hangup;", suite=E2E,
+      case="流控：一个连接停住时"),
     m("stalled-blocks-all", "one slow connection does not stop the others", CONN,
-      "    return in_flight < buf_alloc ? buf_alloc - in_flight : 0;", "    return UINT32_MAX;", suite=E2E),
+      "    return in_flight < buf_alloc ? buf_alloc - in_flight : 0;", "    return UINT32_MAX;", suite=E2E,
+      case="流控：一个连接停住时"),
 ]

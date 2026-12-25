@@ -236,6 +236,7 @@ MUTANTS = [
         old="    vd->ring_packed = b->packed;",
         new="    vd->ring_packed = false;",
         suite="virtqueue-packed",
+        case="PCI 与 MMIO 上的 packed 盘",
     ),
     dict(
         name="vdpa-packed-accepted",
@@ -244,5 +245,6 @@ MUTANTS = [
         old='    if (b->packed && check_split_only(o, name) != VMM_OK)\n',
         new='    if (0)\n',
         suite="virtqueue-packed",
+        case="在打开 vDPA 设备之前报错",
     ),
 ]

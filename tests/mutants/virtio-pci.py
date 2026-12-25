@@ -142,6 +142,7 @@ MUTANTS = [
         old="    if (extra || vd->driver_features_high) {\n",
         new="    if (0) {\n",
         suite="virtio-pci",
+        case="每种错误之后设备都恢复可用",
     ),
     dict(
         name="needs-reset-missing",
@@ -150,6 +151,7 @@ MUTANTS = [
         old="        virtio_data_error(vd, \"a virtqueue is broken\");\n",
         new="        (void)vd;\n",
         suite="virtio-pci",
+        case="每种错误之后设备都恢复可用",
     ),
     dict(
         name="bus-master-ignored",
@@ -158,6 +160,7 @@ MUTANTS = [
         old="    if (vd->dma_blocked) {\n",
         new="    if (0) {\n",
         suite="virtio-pci",
+        case="每种错误之后设备都恢复可用",
     ),
     dict(
         name="resize-after-enable",
@@ -166,6 +169,7 @@ MUTANTS = [
         old="    if (!vd->queues[qi].enabled)\n        return true;\n",
         new="    if (1)\n        return true;\n",
         suite="virtio-pci",
+        case="每种错误之后设备都恢复可用",
     ),
     dict(
         name="segment-cap-off-by-one",
@@ -174,5 +178,6 @@ MUTANTS = [
         old="    if (n >= e->cap)\n",
         new="    if (n > e->cap)\n",
         suite="virtio-pci",
+        case="没有 sanitizer 报告",
     ),
 ]

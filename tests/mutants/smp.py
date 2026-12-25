@@ -49,6 +49,7 @@ MUTANTS = [
         old="(id << 24)",
         new="(0u << 24)",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf1-nproc-one",
@@ -57,6 +58,7 @@ MUTANTS = [
         old="((n > 255 ? 255 : n) << 16)",
         new="(1u << 16)",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leafb-core-shift-zero",
@@ -65,6 +67,7 @@ MUTANTS = [
         old="        { bits, n, CPUID_TOPO_TYPE_CORE  },",
         new="        { 0,    n, CPUID_TOPO_TYPE_CORE  },",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leafb-edx-differs-per-subleaf",
@@ -73,6 +76,7 @@ MUTANTS = [
         old="                      level[sub].type, id);",
         new="                      level[sub].type, id + sub);",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf80000008-apicidsize-zero",
@@ -81,6 +85,7 @@ MUTANTS = [
         old="(order_base2(n) << 12)",
         new="(0u << 12)",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf80000008-nc-off-by-one",
@@ -89,6 +94,7 @@ MUTANTS = [
         old="(order_base2(n) << 12) | (n - 1);",
         new="(order_base2(n) << 12) | n;",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf8000001e-apicid-zero",
@@ -97,6 +103,7 @@ MUTANTS = [
         old="            e->eax = id;\n            e->ebx = id & 0xff;",
         new="            e->eax = 0;\n            e->ebx = id & 0xff;",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf8000001e-two-threads",
@@ -105,6 +112,7 @@ MUTANTS = [
         old="            e->ebx = id & 0xff;",
         new="            e->ebx = (id & 0xff) | (1u << 8);",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf8000001d-l3-private",
@@ -113,6 +121,7 @@ MUTANTS = [
         old="uint32_t share = (level >= 3) ? n - 1 : 0;",
         new="uint32_t share = (level >= 3) ? 0 : 0;",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="leaf8000001d-l2-shared",
@@ -121,6 +130,7 @@ MUTANTS = [
         old="uint32_t share = (level >= 3) ? n - 1 : 0;",
         new="uint32_t share = n - 1;",
         suite="smp",
+        case="initramfs：nproc + 拓扑",
     ),
     dict(
         name="llc-warn-every-amd",
@@ -129,5 +139,6 @@ MUTANTS = [
         old="    if (v == ARCH_VENDOR_AMD && !(family == 0x17 && model <= 0x1f))\n        return;\n",
         new="",
         suite="smp",
+        case="全部上线 + LLC 域",
     ),
 ]

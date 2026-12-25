@@ -8,7 +8,7 @@ builds the listed unit tests with the Makefile's own rules and runs them (a
 test ending in .py is a Python unit test and is just run); it
 is CAUGHT when at least one exits non-zero with an assertion FAIL line. An
 e2e mutant builds build/vmm and runs one tests/e2e/<suite>.sh; it is CAUGHT
-as soon as one case of the suite reports FAIL.
+when the case that the mutant names reports FAIL.
 """
 
 # 为什么要有它：tests/unit/*_mutants.c 的接口层 mutant 只能整份替换对外
@@ -23,9 +23,14 @@ as soon as one case of the suite reports FAIL.
 # 一个跑，不并行：suite 里的 guest 有超时，几个 --smp 4 的 guest 抢 CPU 时
 # 超时会被当成 FAIL，mutant 就成了“被抓住”，结论不可信。
 #
-# e2e mutant 在第一个 FAIL 用例之后就停（tests/lib.sh 的 STOP_ON_FAIL）：这时
+# e2e mutant 在点名的用例失败之后就停（tests/lib.sh 的 STOP_ON_FAIL）：这时
 # 已经判定为 CAUGHT，后面的用例改变不了结论，而坏掉的 guest 往往让它们一个个
-# 等到超时。
+# 等到超时。先失败的是别的用例时要接着跑：几个用例共用一次启动的 suite 里，第一个
+# 用例通常也检查退出码和超时，后面任何一步卡住都会先红在它上面。
+#
+# e2e mutant 要写明该由哪个用例抓住它（case）。一个 suite 有几十个用例，每个都启动 guest，
+# 只看“有用例失败”的话，一次与变异无关的偶发失败，或者变异顺带弄坏的另一个机制，都会算成
+# 抓到，而真正检查那条契约的用例可能根本挡不住它。
 #
 # 判据和 tests/offline/negctl.sh 一致：退出非零且输出里有断言的 FAIL 行。
 # 只看退出码不够，编译错、桩函数缺失、sanitizer 崩溃都会非零，但那不说明
@@ -98,14 +103,21 @@ NOTE
   tab-separated line per mutant at the end, in set order:
     <STATUS>\\t<set>/<name>\\t<breaks>\\t<detail>
   STATUS is CAUGHT, ESCAPED (all listed tests passed), STALE (the old text
-  is not found exactly once in the source), BUILD-FAIL (the mutant does not
-  compile) or BAD-RED (a test failed without an assertion FAIL line, or an
-  e2e suite exited non-zero without its PASS/FAIL/SKIP summary).
+  is not found exactly once in the source, or the suite does not contain the
+  case the mutant names), BUILD-FAIL (the mutant does not compile), BAD-RED (a
+  test failed without an assertion FAIL line, or an e2e suite exited non-zero
+  without its PASS/FAIL/SKIP summary) or WRONG-CASE (cases of an e2e suite
+  failed, but not the one the mutant names).
   Only CAUGHT counts as success; any other status makes the exit code 1.
   With --stale only STALE lines are printed and nothing is built or run; the
   exit code is 1 when any mutant is STALE. Run it after editing source that
   mutants quote, so an out-of-date set shows up before a full negctl run.
-  A mutant with `suite` is an e2e mutant. E2e mutants run only when their
+  A mutant with `suite` is an e2e mutant and has `case`, a part of the name of
+  the case that must catch it, as it is written in the suite. After WRONG-CASE
+  either the other cases failed for reasons of their own (run the mutant again),
+  or `case` names the wrong one, or the case that checks the contract does not
+  notice when it is broken: compare the case with `breaks` before editing.
+  E2e mutants run only when their
   set or name is given on the command line, or with --e2e; otherwise only
   their old text is checked, and a STALE one is still reported and fails.
   A baseline of the unpatched tree runs first: every listed unit test must
@@ -115,9 +127,10 @@ NOTE
   E2e suites run one at a time and need /dev/kvm, the guest kernel (VMLINUX
   and BZIMAGE, defaulting to the ones in guest-kernel/; ARCH_IMAGE defaults
   to arch-image/) and whatever else
-  the suite needs, such as gdb for gdbstub. A caught mutant stops at the first
-  FAIL case; to see every case it breaks, run with --keep and start the suite
-  in the scratch tree by hand. An escaped mutant takes a whole suite run.
+  the suite needs, such as gdb for gdbstub. A caught mutant stops when the
+  case it names has failed; to see every case it breaks, run with --keep and
+  start the suite in the scratch tree by hand. An escaped mutant takes a whole
+  suite run.
   Scratch trees live under $TMPDIR, or build/tmp when TMPDIR is unset, and
   are removed unless --keep is given.
   The working tree is copied as is, so uncommitted changes are included.
@@ -135,6 +148,7 @@ class Mutant:
     new: str
     tests: list[str] = field(default_factory=list)  # 单元测试
     suite: str = ""                                 # 或者一个 e2e suite
+    case: str = ""                                  # 和其中该抓住它的用例，写名字的一部分
 
     @property
     def id(self) -> str:
@@ -188,6 +202,9 @@ def load_sets() -> dict[str, list[Mutant]]:
                     f"(unit tests) or suite= (an e2e suite)")
             if m.suite and not (ROOT / "tests" / "e2e" / f"{m.suite}.sh").is_file():
                 die(f"{path}: mutant {m.name}: no suite tests/e2e/{m.suite}.sh")
+            if bool(m.case) != bool(m.suite):
+                die(f"{path}: mutant {m.name}: case= names the case of suite= that catches it, "
+                    f"give both or neither")
             seen.add(m.name)
             sets.setdefault(name, []).append(m)
     return sets
@@ -252,15 +269,34 @@ class Baseline:
             (tree / f).unlink(missing_ok=True)
 
 
-def check_anchor(m: Mutant, tree: Path) -> Result | None:
-    """Apply the replacement in tree; return a STALE result if it cannot."""
+def suite_text(tree: Path, suite: str) -> str:
+    """The script of a suite with the files it sources: a case can stand in either."""
+    script = tree / "tests" / "e2e" / f"{suite}.sh"
+    text = script.read_text()
+    shared = re.findall(r'^source "\$ROOT/(tests/[\w./-]+)"', text, re.M)
+    return "\n".join([text, *((tree / f).read_text() for f in shared)])
+
+
+def stale_reason(m: Mutant, tree: Path) -> str:
+    """Why m no longer fits the source in tree, "" when it does."""
     path = tree / m.file
     if not path.is_file():
-        return Result("STALE", f"{m.file} does not exist")
-    text = path.read_text()
-    count = text.count(m.old)
+        return f"{m.file} does not exist"
+    count = path.read_text().count(m.old)
     if count != 1:
-        return Result("STALE", f"old text found {count} times in {m.file}")
+        return f"old text found {count} times in {m.file}"
+    # 用例改名之后才跑整个 suite 去发现它，要等上几分钟
+    if m.suite and m.case not in suite_text(tree, m.suite):
+        return f"no case '{m.case}' in {m.suite}"
+    return ""
+
+
+def apply(m: Mutant, tree: Path) -> Result | None:
+    """Apply the replacement in tree; return a STALE result if it cannot."""
+    if reason := stale_reason(m, tree):
+        return Result("STALE", reason)
+    path = tree / m.file
+    text = path.read_text()
     mode = path.stat().st_mode
     path.unlink()       # 可能是硬链接
     path.write_text(text.replace(m.old, m.new))
@@ -269,14 +305,9 @@ def check_anchor(m: Mutant, tree: Path) -> Result | None:
 
 
 def anchor_only(m: Mutant) -> Result | None:
-    """STALE result if m's old text is not exactly once in the working tree, else None."""
-    path = ROOT / m.file
-    if not path.is_file():
-        return Result("STALE", f"{m.file} does not exist")
-    count = path.read_text().count(m.old)
-    if count != 1:
-        return Result("STALE", f"old text found {count} times in {m.file}")
-    return None
+    """STALE result if m does not fit the working tree, else None."""
+    reason = stale_reason(m, ROOT)
+    return Result("STALE", reason) if reason else None
 
 
 def e2e_env() -> dict[str, str]:
@@ -304,13 +335,14 @@ def build_vmm(tree: Path) -> tuple[int, str]:
     return b.returncode, b.stdout + b.stderr
 
 
-def run_suite(tree: Path, suite: str, stop_on_fail: bool) -> tuple[int, str]:
+def run_suite(tree: Path, suite: str, stop_on_fail: str = "") -> tuple[int, str]:
+    """Run a suite, to the end or until a case with stop_on_fail in its name fails."""
     # guest 串口上可能出现任意字节（例如复位瞬间截断的转义序列），按
     # UTF-8 严格解码会让整个 mutate.py 抛异常退出
     out = bytearray()
     report = tree / "hang.txt"
     rc, hung = watch.run(["bash", str(tree / "tests" / "e2e" / f"{suite}.sh")],
-                         e2e_env() | {"STOP_ON_FAIL": str(int(stop_on_fail))},
+                         e2e_env() | {"STOP_ON_FAIL": stop_on_fail},
                          SUITE_SILENCE, str(report), out.extend, cwd=tree)
     text = ANSI.sub("", out.decode(errors="replace"))
     if hung:
@@ -347,8 +379,9 @@ def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
     # 停不下来的进程会让整轮测试等下去；没有 FAIL 行，结果是 BAD-RED，不会算作抓到
     command = ([sys.executable, str(tree / test)] if is_script(test)
                else [str(tree / "build" / "tests" / test)])
+    # 出错的断言把读到的内容也打印出来，它可以是任意字节
     r = subprocess.run(["timeout", "-s", "KILL", "180", *command], cwd=tree,
-                       capture_output=True, text=True, env=env)
+                       capture_output=True, text=True, errors="replace", env=env)
     return "run", r.returncode, r.stdout + r.stderr
 
 
@@ -360,14 +393,14 @@ def first_lines(text: str, n: int) -> str:
 def run_e2e_mutant(m: Mutant, scratch: Path,
                    suite_lock: threading.Lock) -> Result:
     tree = make_tree(scratch, m.id.replace("/", "__"), e2e=True)
-    stale = check_anchor(m, tree)
+    stale = apply(m, tree)
     if stale:
         return stale
     rc, out = build_vmm(tree)
     if rc:
         return Result("BUILD-FAIL", f"build/vmm: {first_lines(out, 3)}")
     with suite_lock:
-        rc, out = run_suite(tree, m.suite, stop_on_fail=True)
+        rc, out = run_suite(tree, m.suite, stop_on_fail=m.case)
     summ = SUMMARY_LINE.findall(out)
     if not summ:
         if rc == 0:
@@ -377,8 +410,11 @@ def run_e2e_mutant(m: Mutant, scratch: Path,
     _, n_fail, _ = (int(x) for x in summ[-1])
     if rc and n_fail:
         cases = FAILED_CASE.findall(out[out.rfind("  PASS "):])
-        return Result("CAUGHT", f"{m.suite}: "
-                      + (cases[0] if cases else "a case failed"))
+        for case in cases:
+            if m.case in case:
+                return Result("CAUGHT", f"{m.suite}: {case}")
+        return Result("WRONG-CASE", f"{m.suite}: expected '{m.case}', failed: "
+                      + " | ".join(cases))
     if rc:
         return Result("BAD-RED", f"{m.suite}: exit {rc} with FAIL 0")
     return Result("ESCAPED", f"every case of {m.suite} passed")
@@ -396,7 +432,7 @@ def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool) -> Result:
 
 
 def judge_mutant(m: Mutant, tree: Path) -> Result:
-    stale = check_anchor(m, tree)
+    stale = apply(m, tree)
     if stale:
         return stale
 
@@ -442,7 +478,7 @@ def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int) -> B
         if rc:
             die(f"baseline build/vmm failed:\n{first_lines(out, 10)}")
         for s in sorted(set(suites)):
-            rc, out = run_suite(tree, s, stop_on_fail=False)
+            rc, out = run_suite(tree, s)
             summ = SUMMARY_LINE.findall(out)
             if rc or not summ or summ[-1][1:] != ("0", "0"):
                 got = "PASS %s  FAIL %s  SKIP %s" % summ[-1] if summ else "no summary"
@@ -463,7 +499,7 @@ def main() -> Exit:
     mode.add_argument("--list", action="store_true",
                       help="list mutants as <set>/<name>\\t<tests>\\t<breaks> and exit")
     mode.add_argument("--stale", action="store_true",
-                      help="only report mutants whose old text no longer matches, and exit")
+                      help="only report mutants that no longer fit the source, and exit")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
                     help="mutants built in parallel (default: CPU count)")
     ap.add_argument("--keep", action="store_true",

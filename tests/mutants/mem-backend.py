@@ -93,5 +93,6 @@ MUTANTS = [
         old="    if (b->lock && mlock(p, size) < 0) {",
         new="    if (0) {",
         suite="mem-backend",
+        case="软限制差一页时启动失败，报出限制值",
     ),
 ]

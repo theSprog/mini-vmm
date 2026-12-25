@@ -132,6 +132,7 @@ MUTANTS = [
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return msix_func_masked(d);\n",
         suite="pci-msix",
+        case="单个向量屏蔽",
     ),
     dict(
         name="guest-no-replay",
@@ -140,6 +141,7 @@ MUTANTS = [
         old="        msix_irqfd_sync(d, (unsigned)n);\n        msix_flush(d);\n",
         new="        msix_irqfd_sync(d, (unsigned)n);\n",
         suite="pci-msix",
+        case="单个向量屏蔽",
     ),
     dict(
         name="guest-function-mask-ignored",
@@ -148,6 +150,7 @@ MUTANTS = [
         old="    return msix_func_masked(d) || (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         new="    return (d->msix_table[n].ctrl & PCI_MSIX_ENTRY_CTRL_MASKBIT);\n",
         suite="pci-msix",
+        case="Function Mask：",
     ),
     dict(
         name="guest-pending-never-cleared",
@@ -157,6 +160,7 @@ MUTANTS = [
             "            pci_msix_clear_pending(&e->pci, n);\n",
         new="        (void)0;\n",
         suite="pci-msix",
+        case="屏蔽期间原因被确认",
     ),
     dict(
         name="guest-wrong-entry",
@@ -165,5 +169,6 @@ MUTANTS = [
         old="                pci_msix_notify(&e->pci, n);\n",
         new="                pci_msix_notify(&e->pci, 0);\n",
         suite="pci-msix",
+        case="每个向量独立计数",
     ),
 ]

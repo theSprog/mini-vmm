@@ -28,5 +28,6 @@ MUTANTS = [
             "        vm_run_state_move(vm, VM_RUNNING, VM_RESETTING);\n",
         new="    vmm_info(\"--no-reboot: stopping instead of resetting\");\n",
         suite="arch-distro",
+        case="systemctl reboot：",
     ),
 ]

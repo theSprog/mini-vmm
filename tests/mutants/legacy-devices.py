@@ -17,6 +17,7 @@ MUTANTS = [
         old="    return serial8250_receive(opaque, buf, len);\n",
         new="    serial8250_receive(opaque, buf, len);\n    return len;\n",
         suite="legacy-devices",
+        case="比串口 FIFO 长得多的命令完整到达 shell",
     ),
     dict(
         name="rx-space-not-wired",
@@ -25,6 +26,7 @@ MUTANTS = [
         old="        m->com1.rx_space = com1_rx_space;\n",
         new="",
         suite="legacy-devices",
+        case="比串口 FIFO 长得多的命令完整到达 shell",
     ),
     dict(
         name="rbr-read-no-notify",

@@ -69,6 +69,7 @@ MUTANTS = [
             "    }\n",
         new="    }\n",
         suite="edu-dev",
+        case="轮 DMA 双向搬运经 MMIO 核对",
     ),
     dict(
         name="intx-never-raised",
@@ -77,6 +78,7 @@ MUTANTS = [
         old="    pci_set_irq(&e->pci, e->int_status != 0);\n",
         new="    pci_set_irq(&e->pci, false);\n",
         suite="edu-dev",
+        case="INTx：同样的闭环走 IOAPIC 引脚",
     ),
     dict(
         name="dma-direction-swapped",
@@ -85,6 +87,7 @@ MUTANTS = [
         old="        if (e->run_cmd & EDU_DMA_CMD_TO_RAM)\n",
         new="        if (!(e->run_cmd & EDU_DMA_CMD_TO_RAM))\n",
         suite="edu-dev",
+        case="轮 DMA 双向搬运经 MMIO 核对",
     ),
     dict(
         name="done-count-missing",
@@ -93,6 +96,7 @@ MUTANTS = [
         old="    e->dma_done_count++;\n",
         new="",
         suite="edu-dev",
+        case="轮 DMA 双向搬运经 MMIO 核对",
     ),
     dict(
         name="driver-keeps-enabled",
@@ -101,5 +105,6 @@ MUTANTS = [
         old="\tpci_release_regions(pdev);\n\tpci_disable_device(pdev);\n\tkfree(e);\n",
         new="\tpci_release_regions(pdev);\n\tkfree(e);\n",
         suite="edu-dev",
+        case="卸载：模块、字符设备、中断",
     ),
 ]

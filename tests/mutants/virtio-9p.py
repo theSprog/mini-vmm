@@ -128,8 +128,10 @@ MUTANTS = [
       "    .reset        = p9_reset,\n", "", tests=TV),
     # ---- e2e ----
     m("e2e-no-mount-tag-feature", "Linux does not take the device without the feature", DEV,
-      "1ull << VIRTIO_9P_MOUNT_TAG", "0", suite=E2E),
+      "1ull << VIRTIO_9P_MOUNT_TAG", "0", suite=E2E,
+      case="两侧的改动互相可见，重启后重新挂载"),
     m("e2e-reset-keeps-files", "rebooting with open files gives back every fd", SRV,
       "            fid_drop(s, s->bucket[i]);", "            s->bucket[i] = s->bucket[i]->next;",
-      suite=E2E),
+      suite=E2E,
+      case="多个进程同时读写"),
 ]

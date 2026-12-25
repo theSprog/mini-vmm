@@ -199,5 +199,6 @@ MUTANTS = [
         old="    want = BACKEND_REQUIRED | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));",
         new="    want = BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));",
         suite="vhost-vdpa",
+        case="读写、重启后重新协商、数据还在",
     ),
 ]

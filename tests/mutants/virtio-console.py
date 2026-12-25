@@ -262,6 +262,7 @@ MUTANTS = [
         old="    *cols = ws.ws_col;\n    *rows = ws.ws_row;",
         new="    *cols = ws.ws_row;\n    *rows = ws.ws_col;",
         suite="virtio-console",
+        case="host 终端改尺寸",
     ),
     dict(
         name="sigwinch-not-forwarded",
@@ -270,6 +271,7 @@ MUTANTS = [
         old="    chardev_event(c, CHARDEV_RESIZED);",
         new="    (void)c;",
         suite="virtio-console",
+        case="host 终端改尺寸",
     ),
     dict(
         name="device-del-keeps-port",
@@ -278,5 +280,6 @@ MUTANTS = [
         old="    d->type->unplug(d);\n    d->dev = NULL;",
         new="    d->dev = NULL;",
         suite="virtio-console",
+        case="monitor 运行时加删端口",
     ),
 ]

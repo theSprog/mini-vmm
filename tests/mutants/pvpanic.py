@@ -51,6 +51,7 @@ MUTANTS = [
         old="    if (r == VMM_OK)\n        ctx->boot->pvpanic = true;\n",
         new="",
         suite="pvpanic",
+        case="驱动绑定，端口语义，CRASH_LOADED 不打断 guest",
     ),
     dict(
         name="read-returns-zero",
@@ -59,6 +60,7 @@ MUTANTS = [
         old="    *(uint8_t *)data = PVPANIC_FEATURES;\n",
         new="    *(uint8_t *)data = 0;\n",
         suite="pvpanic",
+        case="驱动绑定，端口语义，CRASH_LOADED 不打断 guest",
     ),
     dict(
         name="write-unknown-bits-kept",
@@ -67,6 +69,7 @@ MUTANTS = [
         old="    unsigned ev = v & PVPANIC_FEATURES;\n",
         new="    unsigned ev = v;\n",
         suite="pvpanic",
+        case="驱动绑定，端口语义，CRASH_LOADED 不打断 guest",
     ),
     dict(
         name="panic-exit-code-0",
@@ -75,6 +78,7 @@ MUTANTS = [
         old="        vm->exit_code = VMM_EXIT_GUEST_PANIC;\n",
         new="        vm->exit_code = 0;\n",
         suite="pvpanic",
+        case="驱动绑定，端口语义，CRASH_LOADED 不打断 guest",
     ),
     dict(
         name="crash-loaded-stops-guest",
@@ -83,6 +87,7 @@ MUTANTS = [
         old="             \"guest keeps running\", ev, names);\n    return VMM_OK;\n",
         new="             \"guest keeps running\", ev, names);\n    return VMM_ERR_EXIT;\n",
         suite="pvpanic",
+        case="驱动绑定，端口语义，CRASH_LOADED 不打断 guest",
     ),
     dict(
         name="shutdown-before-panicked",
@@ -91,5 +96,6 @@ MUTANTS = [
         old="    if (ev & PVPANIC_PANICKED) {\n",
         new="    if ((ev & PVPANIC_PANICKED) && !(ev & PVPANIC_SHUTDOWN)) {\n",
         suite="pvpanic",
+        case="PANICKED|SHUTDOWN 同时写入",
     ),
 ]
