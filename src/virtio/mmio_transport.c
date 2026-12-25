@@ -2,6 +2,7 @@
  * include/virtio/mmio_transport.h */
 #include <endian.h>
 #include <string.h>
+#include <linux/virtio_config.h>
 #include <linux/virtio_mmio.h>
 
 #include "vmm.h"
@@ -163,16 +164,20 @@ static bool reg_read(struct virtio_mmio *mio, uint32_t off, uint32_t *v)
     }
 }
 
-/* QueueReady 写 0：驱动在复位之后释放队列、或者设置队列中途出错时都会写，
- * 这时队列本来就没启用，照做即可。启用之后停用只能靠复位（和 PCI 一样，
- * 本层没有单个队列的停用），写 0 被忽略，驱动读回 1 */
+/* QueueReady 写 0 停用一个队列，读回 0 之后驱动就收回环的内存。DRIVER_OK 之前设备还没有碰过
+ * 队列，手里没有请求，照做就行，驱动设置队列中途出错时走的就是这里。DRIVER_OK 之后写 0 被忽略，
+ * 驱动读回 1：设备可能还拿着这个队列的请求，或者把队列交给了内核，要它们逐个支持收回一个队列
+ * 才能停；复位已经能停下整个设备，驱动释放队列之前都会先复位 */
 static void queue_ready_write(struct virtio_mmio *mio, unsigned qi, uint32_t v)
 {
     struct virtio_dev *vd = mio->vd;
+    bool enabled = vd->queues[qi].enabled;
 
     if (v == 1)
         virtio_queue_enable(vd, qi);
-    else if (v != 0 || vd->queues[qi].enabled)
+    else if (v == 0 && enabled && !(vd->status & VIRTIO_CONFIG_S_DRIVER_OK))
+        virtio_queue_disable(vd, qi);
+    else if (v != 0 || enabled)
         virtio_guest_warn(vd, "queue %u: write %u to QueueReady ignored", qi, v);
 }
 

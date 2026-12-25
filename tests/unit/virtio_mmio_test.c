@@ -489,12 +489,23 @@ static void case_queues(void)
     CHECK(!warned(wr_ready0), "QueueReady 0 on an idle queue is silent");
     CHECK_U64(r(VIRTIO_MMIO_QUEUE_READY, 4), 0, "still not ready");
 
+    /* 设置队列中途出错的驱动停下已经启用的，之后换一组参数还能再启用 */
+    w(STATUS, 4, 3);
+    w(VIRTIO_MMIO_DRIVER_FEATURES_SEL, 4, 1);
+    w(VIRTIO_MMIO_DRIVER_FEATURES, 4, 1);
+    w(STATUS, 4, 0xB);
+    queue_setup(0);
+    CHECK(!warned(wr_ready0), "QueueReady 0 before DRIVER_OK is what a failing probe does");
+    CHECK_U64(r(VIRTIO_MMIO_QUEUE_READY, 4), 0, "the queue stopped");
+    queue_setup(0);
+    w(STATUS, 4, 0);
+
     driver_start(2);
     CHECK_U64(g_toy.queues[1].addr[VIRTIO_RING_DEVICE], RING(1, 2), "used ring address of queue 1");
     CHECK_U64(g_toy.queues[0].addr[VIRTIO_RING_DRIVER], RING(0, 1), "avail ring address of queue 0");
     w(VIRTIO_MMIO_QUEUE_SEL, 4, 0);
     CHECK(warned(wr_ready0), "QueueReady 0 on a live queue is diagnosed");
-    CHECK_U64(r(VIRTIO_MMIO_QUEUE_READY, 4), 1, "queue stays ready, only reset stops it");
+    CHECK_U64(r(VIRTIO_MMIO_QUEUE_READY, 4), 1, "queue stays ready, the device may hold requests of it");
 }
 
 static void wr_notify_bad(void) { w(VIRTIO_MMIO_QUEUE_NOTIFY, 4, 2); }
