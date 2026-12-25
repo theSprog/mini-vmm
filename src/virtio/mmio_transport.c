@@ -35,6 +35,9 @@ static struct virtio_mmio *to_mio(struct virtio_dev *vd)
 /* 中断                                                                */
 /* ------------------------------------------------------------------ */
 
+/* 队列通知可能在别的线程上发出，不持 io_lock，所以 isr 和 line 由 irq_lock 保护 */
+
+/* 持 irq_lock */
 static void line_set(struct virtio_mmio *mio, bool level)
 {
     if (level == mio->line)
@@ -45,17 +48,31 @@ static void line_set(struct virtio_mmio *mio, bool level)
 
 static void isr_raise(struct virtio_mmio *mio, uint32_t bits)
 {
+    lock_take(&mio->irq_lock);
     mio->isr |= bits;
     line_set(mio, true);
+    lock_release(&mio->irq_lock);
+}
+
+static uint32_t isr_read(struct virtio_mmio *mio)
+{
+    uint32_t v;
+
+    lock_take(&mio->irq_lock);
+    v = mio->isr;
+    lock_release(&mio->irq_lock);
+    return v;
 }
 
 /* 驱动写 InterruptACK。还有没清的位时补一个边沿，理由见头文件 */
 static void isr_ack(struct virtio_mmio *mio, uint32_t bits)
 {
+    lock_take(&mio->irq_lock);
     mio->isr &= ~bits;
     line_set(mio, false);
     if (mio->isr)
         line_set(mio, true);
+    lock_release(&mio->irq_lock);
 }
 
 static void mio_notify_queue(struct virtio_dev *vd, unsigned qi)
@@ -82,8 +99,10 @@ static void mio_reset(struct virtio_dev *vd)
     mio->device_feature_select = 0;
     mio->driver_feature_select = 0;
     mio->queue_select = 0;
+    lock_take(&mio->irq_lock);
     mio->isr = 0;
     line_set(mio, false);
+    lock_release(&mio->irq_lock);
 }
 
 static int mio_queue_irqfd(struct virtio_dev *vd, unsigned qi)
@@ -139,7 +158,7 @@ static bool reg_read(struct virtio_mmio *mio, uint32_t off, uint32_t *v)
         return true;
     case VIRTIO_MMIO_QUEUE_NUM_MAX:    *v = q ? q->max_size : 0; return true;
     case VIRTIO_MMIO_QUEUE_READY:      *v = q ? q->enabled : 0; return true;
-    case VIRTIO_MMIO_INTERRUPT_STATUS: *v = mio->isr; return true;
+    case VIRTIO_MMIO_INTERRUPT_STATUS: *v = isr_read(mio); return true;
     case VIRTIO_MMIO_STATUS:           *v = vd->status; return true;
     /* 共享内存区一个都没有，spec 规定读不存在的区时长度为全 1 */
     case VIRTIO_MMIO_SHM_LEN_LOW:
@@ -337,6 +356,7 @@ int virtio_mmio_attach(struct virtio_mmio *mio, struct virtio_dev *vd,
     vd->transport_data = mio;
     vd->mem.map        = mio_map;
     vd->mem.opaque     = mio;
+    lock_init(&mio->irq_lock, LOCK_DEV_IRQ, vd->name);
 
     /* ioeventfd 要用 virtio_init 创建的 kick eventfd */
     r = virtio_init(vd, ctx->vm, ctx->loop);

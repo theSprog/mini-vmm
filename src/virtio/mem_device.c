@@ -168,9 +168,9 @@ static int cmd_virtio_mem(struct mon_req *req, int argc, char **argv)
     if (argv[2][0] < '0' || argv[2][0] > '9' || *end || errno || mib > max || mib % block)
         return mon_err(req, "virtio-mem: '%s' is not a multiple of %" PRIu64 " MiB from 0 to %"
                        PRIu64, argv[2], block, max);
-    pthread_mutex_lock(&d->mem.vm->io_lock);
+    lock_take(&d->mem.vm->io_lock);
     virtio_mem_request(&d->mem, (uint64_t)mib << 20);
-    pthread_mutex_unlock(&d->mem.vm->io_lock);
+    lock_release(&d->mem.vm->io_lock);
     return MON_OK;
 }
 
@@ -181,14 +181,14 @@ static int info_virtio_mem(struct mon_req *req, int argc, char **argv)
     (void)argc; (void)argv;
     if (!g_mems)
         return mon_err(req, "info virtio-mem: the VM has no virtio-mem device");
-    pthread_mutex_lock(&g_mems->mem.vm->io_lock);
+    lock_take(&g_mems->mem.vm->io_lock);
     for (d = g_mems; d; d = d->next)
         fprintf(mon_out(req), "  %s: requested %" PRIu64 " MiB, plugged %" PRIu64 " MiB, of %"
                 PRIu64 " MiB in blocks of %" PRIu64 " MiB at GPA 0x%" PRIx64 "\n", d->id,
                 (uint64_t)le64toh(d->mem.cfg.requested_size) >> 20,
                 d->mem.slot->blocks->plugged_size >> 20, d->size >> 20, d->block_size >> 20,
                 d->mem.slot->gpa);
-    pthread_mutex_unlock(&g_mems->mem.vm->io_lock);
+    lock_release(&g_mems->mem.vm->io_lock);
     return MON_OK;
 }
 

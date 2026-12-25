@@ -14,6 +14,7 @@
 #include <stdatomic.h>
 #include <linux/kvm.h>
 
+#include "lock.h"
 #include "memory.h"
 #include "config.h"
 #include "io_bus.h"
@@ -217,14 +218,8 @@ struct vmm_vm {
      * BQL 同一个思路）。设备表在 guest 启动前注册完毕，之后表项个数
      * 不再变；PCI BAR 表项的基址和长度会随 guest 编程改变，改动和查找
      * 都在这把锁下进行（见 vmm_io_move）。
-     * I/O 线程的回调也遵守“先 io_lock、后设备锁”，见 io/event_loop.h。 */
-    pthread_mutex_t   io_lock;
-    /* I/O 线程向 vCPU 让出 io_lock 用的状态，见 io_lock.h。io_waiting 在锁外
-     * 更新，其余由 io_lock 保护 */
-    atomic_uint       io_waiting;       /* 已登记、还没拿到锁的 vCPU 线程数 */
-    uint64_t          io_served;        /* vCPU 线程用完锁的次数 */
-    bool              io_yielding;
-    pthread_cond_t    io_served_cond;
+     * 它在锁的层级里是最外层，见 lock.h。 */
+    struct ranked_lock io_lock;
 
     struct vmm_config cfg;
 

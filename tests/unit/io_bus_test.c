@@ -183,7 +183,7 @@ static void test_vm_init(void)
 {
     memset(&g_vm, 0, sizeof(g_vm));
     g_vm.kvm_fd = g_vm.vm_fd = -1;
-    pthread_mutex_init(&g_vm.io_lock, NULL);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     memset(&g_vcpu, 0, sizeof(g_vcpu));
     g_vcpu.vm  = &g_vm;
     g_vcpu.fd  = -1;

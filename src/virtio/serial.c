@@ -40,8 +40,8 @@ static int queue_port(unsigned qi)
     return (int)(qi / 2 - 1);
 }
 
-static void lock(struct virtio_serial *s)   { pthread_mutex_lock(&s->vd.vm->io_lock); }
-static void unlock(struct virtio_serial *s) { pthread_mutex_unlock(&s->vd.vm->io_lock); }
+static void lock(struct virtio_serial *s)   { lock_take(&s->vd.vm->io_lock); }
+static void unlock(struct virtio_serial *s) { lock_release(&s->vd.vm->io_lock); }
 
 /* ------------------------------------------------------------------ */
 /* 设备发给驱动的控制消息                                               */

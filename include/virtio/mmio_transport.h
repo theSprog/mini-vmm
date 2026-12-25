@@ -39,7 +39,8 @@
  *
  * MMIO 设备没有 PCI 的 Bus Master 位，设备随时可以访问 guest 内存。
  *
- * 所有回调都在持 vm->io_lock 时运行。
+ * 寄存器访问都在持 vm->io_lock 时运行；队列通知可能在别的线程上发出，所以中断状态另有
+ * 一把锁。
  *
  * 参考：OASIS VirtIO 1.3 第 4.2 节（Virtio Over MMIO）；linux/virtio_mmio.h；
  * Linux drivers/virtio/virtio_mmio.c。
@@ -50,6 +51,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+#include "lock.h"
 #include "virtio/virtio.h"
 
 struct vmm_attach_ctx;
@@ -67,6 +69,7 @@ struct virtio_mmio {
     struct vmm_vm     *vm;
     uint64_t           base;
     uint8_t            gsi;
+    struct ranked_lock irq_lock;    /* 保护 isr 和 line */
     bool               line;        /* 中断线此刻的电平 */
 
     /* 驱动写的选择寄存器 */

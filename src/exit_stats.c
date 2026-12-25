@@ -92,7 +92,7 @@ static void report_devices(FILE *out, struct vmm_vm *vm)
     int i;
 
     /* 计数在 exit 分发路径上持 io_lock 更新，运行中生成报告时同样持锁 */
-    pthread_mutex_lock(&vm->io_lock);
+    lock_take(&vm->io_lock);
     fprintf(out, "\nuser-space exits by device (string I/O counts once per exit)\n");
     row_label(out, "device");
     fprintf(out, " %-6s %*s %*s\n", "space", NUM_W, "reads", NUM_W, "writes");
@@ -102,7 +102,7 @@ static void report_devices(FILE *out, struct vmm_vm *vm)
         row_dev(out, vm->mmio_devs[i].name, "MMIO", &vm->mmio_stats[i]);
     row_dev(out, "unhandled", "PIO", &vm->pio_unhandled);
     row_dev(out, "unhandled", "MMIO", &vm->mmio_unhandled);
-    pthread_mutex_unlock(&vm->io_lock);
+    lock_release(&vm->io_lock);
 }
 
 /* 读创建 VM/vCPU 时打开的统计 fd；打不开过或读失败时在报告里写明原因 */

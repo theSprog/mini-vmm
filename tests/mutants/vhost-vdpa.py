@@ -171,19 +171,17 @@ MUTANTS = [
         name="vector-write-silent",
         breaks="a queue vector change reaches the device's call eventfd",
         file=PCI_VIRTIO,
-        old="""        vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);
+        old="""        vector_set(vp, &vp->queue_vector[qi], (uint16_t)v);
         virtio_irq_routing_changed(vd);""",
-        new="""        vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);""",
+        new="""        vector_set(vp, &vp->queue_vector[qi], (uint16_t)v);""",
         tests=T,
     ),
     dict(
         name="detach-silent",
         breaks="pci.h: masking an entry takes its irqfd away from the kernel backend (PCI 6.8.3.5 pending bit)",
         file=MSI,
-        old="""            d->slot, d->name, n, f->gsi);
-    if (d->msix_irqfd_changed)
-        d->msix_irqfd_changed(d);""",
-        new="""            d->slot, d->name, n, f->gsi);""",
+        old="    if (changed && d->msix_irqfd_changed)\n",
+        new="    if (0)\n",
         tests=T,
     ),
     dict(

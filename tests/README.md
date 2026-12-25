@@ -59,6 +59,7 @@ tests/
 │   ├── mem_plug_test.c     按块插拔的内存（真的 mmap 和 memfd）：没插上的块不能访问，遍历只给出插上的部分，监听者收到通知时页还在不在，有监听者拒绝时全部退回，拔出后页真的没有了
 │   ├── mem_mutants.c       故意写错的 gpa_to_hva，共 9 份
 │   ├── mem_backend_test.c  --mem-backend 的属性与组合、memfd 与另一个映射双向可见且长度封死、hugetlb 的大小对齐和映射时预留、池不够时分配失败且不留残余、prealloc 后全部驻留
+│   ├── lock_test.c         锁的层级检查（违反时 abort）与让出
 │   ├── io_bus_test.c       PIO/MMIO 注册、查找、分发
 │   ├── io_bus_mutants.c    故意写错的 dispatch，共 8 份
 │   ├── boot_tables_test.c  MP/ACPI/boot_params 字段检查，MP table 与 _PRT 的 PCI 中断路由一致，virtio-mmio 设备只在按 ACPI 发现时出现在 DSDT 里且窗口与中断描述正确

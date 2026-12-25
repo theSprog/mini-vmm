@@ -84,8 +84,8 @@ MUTANTS = [
         file=MMIO,
         old="""    mio->isr = 0;
     line_set(mio, false);
-}""",
-        new="""}""",
+""",
+        new="",
         tests=T,
     ),
     dict(

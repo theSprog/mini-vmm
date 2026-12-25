@@ -12,7 +12,7 @@
 #include <sys/stat.h>
 #include <linux/virtio_config.h>
 
-#include "io_lock.h"
+#include "lock.h"
 #include "io/event_loop.h"
 #include "vhost/user_backend.h"
 #include "vhost/user_msg.h"
@@ -227,9 +227,9 @@ static void on_kick(void *opaque, int fd, uint32_t events)
             vmm_err("vhost-user: read(eventfd) failed: %s", strerror(errno));
         return;
     }
-    pthread_mutex_lock(&b->vm.io_lock);
+    lock_take(&b->vm.io_lock);
     virtio_kick(b->vd, (unsigned)(r - b->ring));
-    pthread_mutex_unlock(&b->vm.io_lock);
+    lock_release(&b->vm.io_lock);
 }
 
 /* 换掉 *slot 里的 fd；fd 可以是 -1 */
@@ -559,9 +559,9 @@ static void on_message(void *opaque, int fd, uint32_t events)
     ack = (m.hdr.flags & VHOST_USER_NEED_REPLY) &&
           (b->protocol & BIT(VHOST_USER_PROTOCOL_F_REPLY_ACK));
     if (payload_ok(&m)) {
-        pthread_mutex_lock(&b->vm.io_lock);
+        lock_take(&b->vm.io_lock);
         r = handle(b, &m);
-        pthread_mutex_unlock(&b->vm.io_lock);
+        lock_release(&b->vm.io_lock);
     } else {
         vmm_err("vhost-user: %s (%u) with a payload of %u bytes", vhost_user_request_str(req),
                 req, m.hdr.size);
@@ -593,7 +593,7 @@ int vhost_user_backend_init(struct vhost_user_backend *b, struct virtio_dev *vd,
     b->vd   = vd;
     b->loop = loop;
     b->sock = sock;
-    io_lock_init(&b->vm);
+    lock_init(&b->vm.io_lock, LOCK_VM, "io_lock");
     sem_init(&b->done, 0, 0);
     for (qi = 0; qi < VIRTIO_MAX_QUEUES; qi++)
         b->ring[qi] = (struct vub_ring){ .b = b, .kick_fd = -1, .call_fd = -1, .err_fd = -1 };

@@ -118,8 +118,8 @@ MUTANTS = [
     m("no-timeout", "a guest that does not answer must not block the client", GLUE,
       "        if (timerfd_settime(d->timer_fd, 0, &timeout, NULL) != 0)", "        if (!timeout.it_value.tv_sec)"),
     m("timeout-looks-fresh", "a timeout is not an answer", GLUE,
-      "        finish_waiters(d, false);\n    pthread_mutex_unlock(&d->vm->io_lock);",
-      "        finish_waiters(d, true);\n    pthread_mutex_unlock(&d->vm->io_lock);"),
+      "        finish_waiters(d, false);\n    lock_release(&d->vm->io_lock);",
+      "        finish_waiters(d, true);\n    lock_release(&d->vm->io_lock);"),
     m("stop-leaves-waiters", "deferred commands finish before the monitor closes", GLUE,
       "    finish_waiters(g_balloon, false);\n", ""),
     # ---- 还页 ----

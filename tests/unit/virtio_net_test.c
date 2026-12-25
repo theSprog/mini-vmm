@@ -23,7 +23,7 @@
 #include <linux/virtio_ring.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "opts.h"
 #include "io/event_loop.h"
 #include "net/netdev.h"
@@ -1421,7 +1421,7 @@ int main(int argc, char **argv)
         vmm_log_level = 3;
     /* 只兜处理写成死循环，正常不到一秒 */
     alarm(30);
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
 
     case_config();
     case_tx();

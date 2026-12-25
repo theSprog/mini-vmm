@@ -95,27 +95,36 @@ static bool intx_output(const struct pci_device *d)
            !pci_msi_enabled(d) && !pci_msix_enabled(d);
 }
 
-/* 重新计算 d 所在那根线的电平，变了才通知 KVM */
-static void intx_line_update(struct pci_bus *bus, const struct pci_device *d)
+_Static_assert(PCI_MAX_SLOTS <= 32, "intx_asserted has one bit per slot");
+
+/* d 的输出可能变了：重新计算它所在那根线的电平，变了才通知 KVM。持 irq_lock。
+ * 同一根线上别的设备的输出记在 intx_asserted 里，不去读它们的状态，那要拿它们的锁 */
+static void intx_line_update(struct pci_device *d)
 {
-    int gsi = pci_intx_gsi(d->slot, d->intx_pin);
-    int line = gsi - PCI_INTX_GSI_BASE;
+    struct pci_bus *bus = d->bus;
+    int gsi, line, s;
     bool level = false;
-    int s;
 
-    for (s = 0; s < PCI_MAX_SLOTS && !level; s++) {
-        const struct pci_device *o = bus->devs[s];
-
-        if (o && o->intx_pin && pci_intx_gsi(s, o->intx_pin) == gsi)
-            level = intx_output(o);
-    }
-    if (level == bus->intx_line[line])
+    if (!d->intx_pin)
         return;
-    bus->intx_line[line] = level;
-    irqchip_set_irq(bus->vm, gsi, level);
+    gsi  = pci_intx_gsi(d->slot, d->intx_pin);
+    line = gsi - PCI_INTX_GSI_BASE;
+    lock_take(&bus->intx_lock);
+    if (intx_output(d))
+        bus->intx_asserted |= 1u << d->slot;
+    else
+        bus->intx_asserted &= ~(1u << d->slot);
+    for (s = 0; s < PCI_MAX_SLOTS && !level; s++)
+        level = (bus->intx_asserted & (1u << s)) &&
+                pci_intx_gsi(s, bus->devs[s]->intx_pin) == gsi;
+    if (level != bus->intx_line[line]) {
+        bus->intx_line[line] = level;
+        irqchip_set_irq(bus->vm, gsi, level);
+    }
+    lock_release(&bus->intx_lock);
 }
 
-void pci_set_irq(struct pci_device *d, bool level)
+void pci_set_irq_locked(struct pci_device *d, bool level)
 {
     uint16_t st;
 
@@ -130,7 +139,14 @@ void pci_set_irq(struct pci_device *d, bool level)
     st = (uint16_t)cfg_get(d, PCI_STATUS, 2);
     st = level ? st | PCI_STATUS_INTERRUPT : st & ~PCI_STATUS_INTERRUPT;
     cfg_set16(d, PCI_STATUS, st);
-    intx_line_update(d->bus, d);
+    intx_line_update(d);
+}
+
+void pci_set_irq(struct pci_device *d, bool level)
+{
+    lock_take(&d->irq_lock);
+    pci_set_irq_locked(d, level);
+    lock_release(&d->irq_lock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -213,23 +229,39 @@ uint32_t pci_cfg_read(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
                       uint16_t reg, uint32_t size)
 {
     struct pci_device *d = find_dev(bus, busno, devfn);
-    uint32_t ones = size >= 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1;
+    uint32_t ones = size >= 4 ? 0xFFFFFFFFu : (1u << (8 * size)) - 1, v;
 
     if (!d || !access_ok(reg, size))
         return ones;
     if (d->cfg_read)
         d->cfg_read(d, reg, size);
-    return cfg_get(d, reg, size);
+    /* 设备的数据面随时会改 status 寄存器的 Interrupt Status 位 */
+    lock_take(&d->irq_lock);
+    v = cfg_get(d, reg, size);
+    lock_release(&d->irq_lock);
+    return v;
+}
+
+/* 写 [reg, end) 碰到了 [at, at + len) */
+static bool hits(unsigned reg, unsigned end, unsigned at, unsigned len)
+{
+    return reg < at + len && end > at;
 }
 
 void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
                    uint16_t reg, uint32_t size, uint32_t val)
 {
     struct pci_device *d = find_dev(bus, busno, devfn);
-    unsigned i, end;
+    unsigned i, end = reg + size;
+    bool cmd, msi, msix;
 
     if (!d || !access_ok(reg, size))
         return;
+    cmd  = hits(reg, end, PCI_COMMAND, 2);
+    msi  = d->msi && hits(reg, end, MSI_CTRL(d), 2);
+    msix = d->msix_vectors && hits(reg, end, MSIX_CTRL(d), 2);
+
+    lock_take(&d->irq_lock);
     for (i = 0; i < size; i++) {
         uint8_t m = d->wmask[reg + i];
         uint8_t b = (uint8_t)(val >> (8 * i));
@@ -237,30 +269,24 @@ void pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
         d->cfg[reg + i] = (uint8_t)((d->cfg[reg + i] & ~m) | (b & m));
     }
 
-    /* command 或任一 BAR 被写到，decode 可能变了；command 还可能改了
-     * INTx Disable，设备输出到线上的电平跟着变 */
-    end = reg + size;
-    if ((reg < PCI_COMMAND + 2 && end > PCI_COMMAND) ||
-        (reg < PCI_BASE_ADDRESS_5 + 4 && end > PCI_BASE_ADDRESS_0))
-        bars_update(d);
-    if (d->intx_pin && reg < PCI_COMMAND + 2 && end > PCI_COMMAND)
-        intx_line_update(bus, d);
-    /* MSI Enable 变了，INTx 的输出跟着变：打开时撤下线上的请求，关掉时
-     * 还挂着的请求回到线上 */
-    if (d->msi && reg < MSI_CTRL(d) + 2 && end > MSI_CTRL(d)) {
+    if (msi)
         msi_note_enable(d);
-        if (d->intx_pin)
-            intx_line_update(bus, d);
-    }
-    /* MSI-X Enable 同理；打开 Enable 或清 Function Mask 还可能解除屏蔽，
-     * pending 的项要补发 */
-    if (d->msix_vectors && reg < MSIX_CTRL(d) + 2 && end > MSIX_CTRL(d)) {
+    if (msix)
         msix_note_enable(d);
-        if (d->intx_pin)
-            intx_line_update(bus, d);
+    /* INTx Disable、MSI Enable、MSI-X Enable 都决定 INTx 的输出：打开后两者时撤下线上的
+     * 请求，关掉时还挂着的请求回到线上 */
+    if (cmd || msi || msix)
+        intx_line_update(d);
+    /* 打开 Enable 或清 Function Mask 可能解除屏蔽，pending 的项要补发 */
+    if (msix) {
         msix_irqfd_sync_all(d);
         msix_flush(d);
     }
+    irq_release(d);
+
+    /* command 或任一 BAR 被写到，decode 可能变了 */
+    if (cmd || hits(reg, end, PCI_BASE_ADDRESS_0, 4 * PCI_NUM_BARS))
+        bars_update(d);
     if (d->cfg_written)
         d->cfg_written(d, reg, size);
 }
@@ -508,6 +534,7 @@ static int dev_setup(struct pci_bus *bus, struct pci_device *d)
         return r;
     for (i = 0; i < PCI_MSIX_MAX_VECTORS; i++)
         d->msix_irqfds[i] = (struct pci_msix_irqfd){ .fd = -1, .gsi = -1 };
+    lock_init(&d->irq_lock, LOCK_DEV_IRQ, d->name);
     msix_reset(d);
 
     /* command 里只有设备真正具备的功能位可写，其余只读为 0
@@ -539,7 +566,7 @@ static int dev_setup(struct pci_bus *bus, struct pci_device *d)
 void pci_bus_reset(void *opaque)
 {
     struct pci_bus *bus = opaque;
-    int s, line;
+    int s;
 
     bus->conf1_addr = 0;
     for (s = 0; s < PCI_MAX_SLOTS; s++) {
@@ -547,19 +574,18 @@ void pci_bus_reset(void *opaque)
 
         if (!d)
             continue;
+        lock_take(&d->irq_lock);
         memcpy(d->cfg, d->cfg_power_on, sizeof(d->cfg));
         d->intx_level         = false;
         d->dma_blocked_logged = false;
         d->msi_was_enabled    = false;
         d->msi_drop_run       = 0;
         msix_reset(d);
+        intx_line_update(d);
+        irq_release(d);
+        /* 内核后端在上面的回调里已经换成别的 eventfd，不会再写进来 */
+        msix_irqfd_drain(d);
         bars_update(d);
-    }
-    for (line = 0; line < PCI_INTX_LINES; line++) {
-        if (bus->intx_line[line]) {
-            bus->intx_line[line] = false;
-            irqchip_set_irq(bus->vm, PCI_INTX_GSI_BASE + line, 0);
-        }
     }
 }
 
@@ -578,10 +604,11 @@ void pci_bus_report(struct pci_bus *bus, FILE *out)
     int s;
 
     for (s = 0; s < PCI_MAX_SLOTS; s++) {
-        const struct pci_device *d = bus->devs[s];
+        struct pci_device *d = bus->devs[s];
 
         if (!d || !(d->msi || d->msix_vectors || d->intx_pin))
             continue;
+        lock_take(&d->irq_lock);
         fprintf(out, "00:%02x.0 %s: %s, messages sent %llu (irqfd %llu), dropped %llu\n",
                 s, d->name, irq_mode(d), (unsigned long long)d->msi_sent,
                 (unsigned long long)d->msi_irqfd_sent, (unsigned long long)d->msi_dropped);
@@ -592,6 +619,7 @@ void pci_bus_report(struct pci_bus *bus, FILE *out)
                 fprintf(out, "  MSI-X entry %u: GSI %d %s\n", n, f->gsi,
                         f->attached ? "attached" : "detached");
         }
+        lock_release(&d->irq_lock);
     }
 }
 
@@ -638,6 +666,7 @@ int pci_bus_init(struct pci_bus *bus, struct vmm_vm *vm)
 
     memset(bus, 0, sizeof(*bus));
     bus->vm        = vm;
+    lock_init(&bus->intx_lock, LOCK_INTX, "pci INTx lines");
     bus->mmio_next = PCI_MMIO_WINDOW_START;
     bus->io_next   = PCI_IO_ALLOC_START;
 

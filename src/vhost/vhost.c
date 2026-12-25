@@ -67,9 +67,9 @@ static void call_relay_fire(void *opaque, int fd, uint32_t events)
     (void)events;
     if (!vhost_eventfd_read(fd, c->vd->name))
         return;
-    pthread_mutex_lock(&vm->io_lock);
+    lock_take(&vm->io_lock);
     virtio_queue_raise(c->vd, c->qi);
-    pthread_mutex_unlock(&vm->io_lock);
+    lock_release(&vm->io_lock);
 }
 
 int vhost_call_init(struct vhost_call *c, struct event_loop *loop)
@@ -219,14 +219,14 @@ static void vq_err_fire(void *opaque, int fd, uint32_t events)
     struct vhost_vring_state base = { .index = q->index };
 
     (void)events;
-    pthread_mutex_lock(&vm->io_lock);
+    lock_take(&vm->io_lock);
     /* 在锁里读：读到计数说明这次启动还没有停下，不会把复位之前的错误算到
      * 重新启动之后的设备头上 */
     if (vhost_eventfd_read(fd, q->call.vd->name) && q->ready) {
         vq_ioctl(q, VHOST_GET_VRING_BASE, &base, "VHOST_GET_VRING_BASE");
         q->on_error(q, base.num);
     }
-    pthread_mutex_unlock(&vm->io_lock);
+    lock_release(&vm->io_lock);
 }
 
 int vhost_vq_init(struct vhost_vq *q, struct virtio_dev *vd, unsigned qi,

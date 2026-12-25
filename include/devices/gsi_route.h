@@ -29,8 +29,8 @@
  * 时改动退回去。否则同一条消息再调进来会被当成没变而不提交，irqfd 挂到
  * KVM 从没收到过的路由上。
  *
- * 加锁：lock 是最内层的锁，持有时只调 KVM ioctl，不回头拿 VMM 的别的锁。
- * 调用方可以持 io_lock 或 split_irqchip.lock 调进来。
+ * 加锁：lock 是层级里最内层的（LOCK_GSI），持有时只调 KVM ioctl，所以调用方持有什么
+ * 锁都可以调进来。
  *
  * 参考：linux/kvm.h（KVM_SET_GSI_ROUTING、KVM_IRQFD）、
  * Documentation/virt/kvm/api.rst 的同名小节。
@@ -41,8 +41,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <pthread.h>
 #include <linux/kvm.h>
+
+#include "lock.h"
 
 struct vmm_vm;
 
@@ -53,7 +54,7 @@ struct vmm_vm;
 #define GSI_ROUTE_MAX_MSI   512
 
 struct gsi_router {
-    pthread_mutex_t lock;
+    struct ranked_lock lock;
     int             vm_fd;
     struct kvm_irq_routing_entry base[GSI_ROUTE_MAX_BASE];
     unsigned        nr_base;

@@ -33,36 +33,46 @@ static struct virtio_pci *to_vp(struct virtio_dev *vd)
 /* 中断                                                                */
 /* ------------------------------------------------------------------ */
 
-/* INTx 电平就是 ISR != 0，MSI-X 打开时由 PCI 核心挡住不上线 */
+/* 队列通知可能在别的线程上发出，不持 io_lock。“MSI-X 开着没有、发哪个向量、ISR 是
+ * 多少”要在一把锁里看完并发出去，否则驱动恰好在中间打开 MSI-X 时，这次通知既没有
+ * 消息也没有电平。这把锁就是 PCI 核心保护中断状态的 irq_lock，isr、queue_vector 和
+ * config_vector 也归它保护 */
+
+/* INTx 电平就是 ISR != 0，MSI-X 打开时由 PCI 核心挡住不上线。持 irq_lock */
 static void isr_set(struct virtio_pci *vp, uint8_t isr)
 {
     vp->isr = isr;
-    pci_set_irq(&vp->pci, isr != 0);
+    pci_set_irq_locked(&vp->pci, isr != 0);
 }
 
+/* 持 irq_lock */
 static void vector_notify(struct virtio_pci *vp, uint16_t vector)
 {
     if (vector != VIRTIO_MSI_NO_VECTOR)
-        pci_msix_notify(&vp->pci, vector);
+        pci_msix_notify_locked(&vp->pci, vector);
 }
 
 static void vp_notify_queue(struct virtio_dev *vd, unsigned qi)
 {
     struct virtio_pci *vp = to_vp(vd);
 
+    lock_take(&vp->pci.irq_lock);
     if (pci_msix_enabled(&vp->pci))
         vector_notify(vp, vp->queue_vector[qi]);
     else
         isr_set(vp, vp->isr | ISR_QUEUE);
+    lock_release(&vp->pci.irq_lock);
 }
 
 static void vp_notify_config(struct virtio_dev *vd)
 {
     struct virtio_pci *vp = to_vp(vd);
 
+    lock_take(&vp->pci.irq_lock);
     isr_set(vp, vp->isr | VIRTIO_PCI_ISR_CONFIG);
     if (pci_msix_enabled(&vp->pci))
         vector_notify(vp, vp->config_vector);
+    lock_release(&vp->pci.irq_lock);
 }
 
 static bool vp_dma_enabled(struct virtio_dev *vd)
@@ -78,10 +88,12 @@ static void vp_reset(struct virtio_dev *vd)
     vp->device_feature_select = 0;
     vp->driver_feature_select = 0;
     vp->queue_select = 0;
+    lock_take(&vp->pci.irq_lock);
     vp->config_vector = VIRTIO_MSI_NO_VECTOR;
     for (i = 0; i < VIRTIO_MAX_QUEUES; i++)
         vp->queue_vector[i] = VIRTIO_MSI_NO_VECTOR;
     isr_set(vp, 0);
+    lock_release(&vp->pci.irq_lock);
     /* 屏蔽期间积下的 pending 属于复位之前的通知，留着的话解除屏蔽时会补发，
      * 而 spec 规定复位之后不得再发通知 */
     for (i = 0; i < vp->pci.msix_vectors; i++)
@@ -204,13 +216,16 @@ static uint32_t common_read(struct virtio_pci *vp, uint32_t off)
 }
 
 /* 表里没有的向量等于映射失败，驱动读回 NO_VECTOR 就知道 */
-static uint16_t vector_accept(struct virtio_pci *vp, uint16_t v)
+static void vector_set(struct virtio_pci *vp, uint16_t *vector, uint16_t v)
 {
-    if (v == VIRTIO_MSI_NO_VECTOR || v < vp->pci.msix_vectors)
-        return v;
-    virtio_guest_warn(vp->vd, "MSI-X vector %u is outside the table of %u entries, not mapped",
-                      v, vp->pci.msix_vectors);
-    return VIRTIO_MSI_NO_VECTOR;
+    if (v != VIRTIO_MSI_NO_VECTOR && v >= vp->pci.msix_vectors) {
+        virtio_guest_warn(vp->vd, "MSI-X vector %u is outside the table of %u entries, "
+                          "not mapped", v, vp->pci.msix_vectors);
+        v = VIRTIO_MSI_NO_VECTOR;
+    }
+    lock_take(&vp->pci.irq_lock);
+    *vector = v;
+    lock_release(&vp->pci.irq_lock);
 }
 
 static void queue_field_write(struct virtio_pci *vp, uint32_t off, uint32_t v)
@@ -228,7 +243,7 @@ static void queue_field_write(struct virtio_pci *vp, uint32_t off, uint32_t v)
         virtio_queue_set_size(vd, qi, (uint16_t)v);
         return;
     case VIRTIO_PCI_COMMON_Q_MSIX:
-        vp->queue_vector[qi] = vector_accept(vp, (uint16_t)v);
+        vector_set(vp, &vp->queue_vector[qi], (uint16_t)v);
         virtio_irq_routing_changed(vd);
         return;
     case VIRTIO_PCI_COMMON_Q_ENABLE:
@@ -261,7 +276,7 @@ static void common_write(struct virtio_pci *vp, uint32_t off, uint32_t v)
         virtio_set_driver_features(vp->vd, vp->driver_feature_select, v);
         return;
     case VIRTIO_PCI_COMMON_MSIX:
-        vp->config_vector = vector_accept(vp, (uint16_t)v);
+        vector_set(vp, &vp->config_vector, (uint16_t)v);
         return;
     case VIRTIO_PCI_COMMON_STATUS:   virtio_set_status(vp->vd, (uint8_t)v); return;
     case VIRTIO_PCI_COMMON_Q_SELECT: vp->queue_select = (uint16_t)v; return;
@@ -294,9 +309,11 @@ static bool region_read(struct virtio_pci *vp, uint32_t off, uint32_t size, void
     case VIRTIO_PCI_ISR_OFF:
         if (in != 0 || size > 4)
             return false;
+        lock_take(&vp->pci.irq_lock);
         v = htole32(vp->isr);
-        memcpy(data, &v, size);
         isr_set(vp, 0);
+        lock_release(&vp->pci.irq_lock);
+        memcpy(data, &v, size);
         return true;
     case VIRTIO_PCI_DEVICE_OFF:
         if (in + size > virtio_config_window(vp->vd))
@@ -568,5 +585,9 @@ int virtio_pci_attach(struct virtio_pci *vp, struct virtio_dev *vd,
     vmm_info("%s: queue notifications via %s, MSI-X via %s", vd->name,
              vp->ioeventfd ? "ioeventfd" : "MMIO exits",
              vp->irqfd ? "irqfd" : "KVM_SIGNAL_MSI");
-    return pci_register_device(ctx->pci, d);
+    r = pci_register_device(ctx->pci, d);
+    if (r != VMM_OK)
+        return r;
+    vp_reset(vd);
+    return VMM_OK;
 }

@@ -116,9 +116,16 @@
  * 在 probe 里调 pci_set_master 打开它。没打开就 DMA 说明设备模型或驱动
  * 次序有问题，拒绝并记一次日志，而不是悄悄读写 guest 内存。
  *
- * 并发：配置空间、BAR、INTx 状态只在 vm->io_lock 下访问。conf1 端口的
- * 访问本来就经 exit 分发进来、持着这把锁；I/O 线程上的设备回调先拿 io_lock
- * 再调这里的函数（加锁顺序见 io/event_loop.h）；注册发生在 guest 启动之前。
+ * 并发：注册发生在 guest 启动之前，之后有两类状态。
+ *   - 配置空间和 BAR 是控制面，guest 的访问经 exit 分发进来，持 vm->io_lock。
+ *   - 中断状态（MSI 和 MSI-X 的控制位、table、pending、irqfd、INTx 电平、投递计数，
+ *     以及决定能不能投递的 command 寄存器）除了控制面还有设备的数据面在用：设备处理完
+ *     请求就要发中断，那时可以不持 io_lock。它们由设备自己的 irq_lock 保护。
+ * 控制面改动中断状态时两把锁都持有，所以持其中任意一把都能读。发中断的函数
+ * （pci_set_irq、pci_msi_notify、pci_msix_notify、pci_msix_clear_pending）自己拿
+ * irq_lock；设备要把“看是哪种模式”和“发中断”合成一步时自己拿这把锁，调带 _locked 的
+ * 版本。几个设备共用的 INTx 线由总线的 intx_lock 保护，层级在 irq_lock 里面。
+ * msix_irqfd_changed 在放开 irq_lock 之后调用，因为设备在里面要查 irqfd、改自己的状态。
  *
  * 参考：PCI Local Bus Spec 3.0（ref/PCI_Local_Bus_3.0.pdf）第 3.2.2.3.2 节
  * （Type 1 配置机制）、第 6.1 节（配置空间头）、第 6.2.5 节（BAR）、
@@ -133,6 +140,7 @@
 #include <stdint.h>
 #include <stdio.h>
 
+#include "lock.h"
 #include "vmm.h"
 #include "memory.h"
 
@@ -277,7 +285,7 @@ struct pci_device {
     uint8_t  msix_bar;
     /* MSI-X 经 irqfd 注入，见文件头。没有内核 irqchip 时注册时被清掉 */
     bool     msix_irqfd;
-    /* 可选。某一项的 irqfd 挂上或摘下之后调用，持 io_lock。把 irqfd 交给
+    /* 可选。某一项的 irqfd 挂上或摘下之后调用，持 io_lock、不持 irq_lock。把 irqfd 交给
      * 内核后端直接写的设备据此重新查 pci_msix_irqfd */
     void (*msix_irqfd_changed)(struct pci_device *dev);
     struct pci_vcap *vcaps;        /* 生命周期同设备；没有时 nr_vcaps 为 0 */
@@ -296,6 +304,8 @@ struct pci_device {
     /* 注册完成时的配置空间，也就是"固件交给 OS"时的样子（BAR 已分配、
      * decode 已打开），整机复位时拷回 cfg */
     uint8_t  cfg_power_on[PCI_CFG_SPACE_SIZE];
+    struct ranked_lock irq_lock;   /* 见文件头“并发” */
+    bool     irqfds_changed;       /* 持 irq_lock 期间有 irqfd 挂上或摘下 */
     bool     intx_level;           /* 设备内部的中断请求电平 */
     bool     dma_blocked_logged;   /* Bus Master 关闭时的 DMA 只记一次日志 */
     bool     msi_was_enabled;      /* 上次配置写之后的 MSI Enable，用来记切换 */
@@ -322,7 +332,9 @@ struct pci_bus {
     uint32_t           conf1_addr;    /* CONFIG_ADDRESS 当前值 */
     uint64_t           mmio_next;     /* BAR 分配游标 */
     uint32_t           io_next;
-    bool               intx_line[PCI_INTX_LINES];  /* 上次送给 KVM 的线电平 */
+    struct ranked_lock intx_lock;
+    uint32_t           intx_asserted;   /* 哪些 slot 的设备正驱动着它的 INTx 线，intx_lock */
+    bool               intx_line[PCI_INTX_LINES];  /* 上次送给 KVM 的线电平，intx_lock */
 };
 
 /* 注册 conf1 两个端口，把 host bridge 放进 slot 0 */
@@ -348,8 +360,9 @@ void     pci_cfg_write(struct pci_bus *bus, uint8_t busno, uint8_t devfn,
 /* 设备报告自己的中断请求电平。重复设置同一电平没有副作用。
  * 设备没有 INTx（intx_pin == 0）时调用是设备模型的 bug，只记日志。 */
 void pci_set_irq(struct pci_device *dev, bool level);
+void pci_set_irq_locked(struct pci_device *dev, bool level);    /* 持 irq_lock */
 
-/* guest 是否打开了 MSI。设备没有 MSI capability 时恒为 false。 */
+/* guest 是否打开了 MSI，持 io_lock 或 irq_lock 时调用。设备没有 MSI capability 时恒为 false。 */
 bool pci_msi_enabled(const struct pci_device *dev);
 
 /* 按当前的地址和数据发一条 MSI。只在 pci_msi_enabled 为真时调用；发不出去
@@ -357,13 +370,14 @@ bool pci_msi_enabled(const struct pci_device *dev);
  * 中断也做不了什么，它该做的状态更新照常做。 */
 void pci_msi_notify(struct pci_device *dev);
 
-/* guest 是否打开了 MSI-X。设备没有 MSI-X 时恒为 false。 */
+/* guest 是否打开了 MSI-X，持 io_lock 或 irq_lock 时调用。设备没有 MSI-X 时恒为 false。 */
 bool pci_msix_enabled(const struct pci_device *dev);
 
 /* 第 n 项有中断要发：没被屏蔽就按它当前的地址和数据发一条，被屏蔽就置它
  * 的 pending 位，等屏蔽解除时补发（见文件头）。只在 pci_msix_enabled 为真
  * 时调用；n 越界或 MSI-X 没打开是设备模型的 bug，只记日志。 */
 void pci_msix_notify(struct pci_device *dev, unsigned n);
+void pci_msix_notify_locked(struct pci_device *dev, unsigned n);    /* 持 irq_lock */
 
 /* 第 n 项此刻挂在 KVM 上的 irqfd，没挂上（MSI-X 关着、这一项被屏蔽、消息
  * 无效、没走 irqfd）返回 -1。写它一次就是按这一项当前的消息发一条，KVM 在

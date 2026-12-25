@@ -27,7 +27,7 @@
 #include "vmm.h"
 #include "memory.h"
 #include "opts.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "io/event_loop.h"
 #include "devices/irqchip.h"
 #include "pci/pci.h"
@@ -383,7 +383,7 @@ static void world_init(void)
     int s;
 
     g_vm.kvm_fd = g_vm.vm_fd = -1;
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     g_vcpu.vm = &g_vm;
     g_vcpu.fd = -1;
     CHECK_U64(pci_bus_init(&g_bus, &g_vm), VMM_OK, "pci_bus_init");
@@ -832,41 +832,6 @@ static void case_bad_vcap(void)
     CHECK(pci_register_device(&g_bus, &d) != VMM_OK, "past the end of config space");
 }
 
-/* ------------------------------------------------------------------ */
-/* io_lock 的让出                                                      */
-/* ------------------------------------------------------------------ */
-
-static bool g_got_lock;
-
-static void *vcpu_thread(void *arg)
-{
-    (void)arg;
-    io_lock_vcpu(&g_vm);
-    g_got_lock = true;
-    io_unlock_vcpu(&g_vm);
-    return NULL;
-}
-
-static void case_yield(void)
-{
-    pthread_t t;
-
-    T_CASE("io_lock_yield hands the lock to a waiting vCPU");
-    pthread_mutex_lock(&g_vm.io_lock);
-    io_lock_yield(&g_vm);               /* 没有人等：立刻返回 */
-    g_got_lock = false;
-    pthread_create(&t, NULL, vcpu_thread, NULL);
-    /* 等它登记。登记之后它只会去拿锁，锁在本线程手里 */
-    while (atomic_load(&g_vm.io_waiting) == 0)
-        sched_yield();
-    CHECK(!g_got_lock, "the lock is still held here");
-    io_lock_yield(&g_vm);
-    CHECK(g_got_lock, "the vCPU used the lock during the yield");
-    pthread_mutex_unlock(&g_vm.io_lock);
-    pthread_join(t, NULL);
-    CHECK_U64(atomic_load(&g_vm.io_waiting), 0, "no waiter left");
-}
-
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
@@ -891,7 +856,6 @@ int main(int argc, char **argv)
     case_rng();
     case_system_reset();
     case_bad_vcap();
-    case_yield();
     free(g_rng.dev);
     return T_SUMMARY();
 }

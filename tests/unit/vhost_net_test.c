@@ -44,7 +44,7 @@
 #include <linux/virtio_ring.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "memory.h"
 #include "opts.h"
 #include "io/event_loop.h"
@@ -895,7 +895,7 @@ int main(int argc, char **argv)
         vmm_log_level = 3;
     /* 只兜处理写成死循环 */
     alarm(60);
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     g_nd = calloc(1, sizeof(*g_nd) + PAIRS * sizeof(g_nd->q[0]));
     if (!g_nd)
         return 2;

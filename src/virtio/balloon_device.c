@@ -64,11 +64,11 @@ static void on_timer(void *opaque, int fd, uint32_t events)
     uint64_t n;
 
     (void)events;
-    pthread_mutex_lock(&d->vm->io_lock);
+    lock_take(&d->vm->io_lock);
     /* 读不到说明定时器在事件取出之后被重新设过，那是给后来的请求用的 */
     if (read(fd, &n, sizeof(n)) == sizeof(n))
         finish_waiters(d, false);
-    pthread_mutex_unlock(&d->vm->io_lock);
+    lock_release(&d->vm->io_lock);
 }
 
 static int balloon_create(const struct opts *o, void **dev, enum virtio_bind_kind kind,
@@ -137,9 +137,9 @@ void virtio_balloon_stop(void)
 {
     if (!g_balloon)
         return;
-    pthread_mutex_lock(&g_balloon->vm->io_lock);
+    lock_take(&g_balloon->vm->io_lock);
     finish_waiters(g_balloon, false);
-    pthread_mutex_unlock(&g_balloon->vm->io_lock);
+    lock_release(&g_balloon->vm->io_lock);
 }
 
 #define BALLOON_PROPS "deflate-on-oom", "free-page-reporting"
@@ -198,9 +198,9 @@ static int cmd_balloon(struct mon_req *req, int argc, char **argv)
     if (argv[1][0] < '0' || argv[1][0] > '9' || *end || errno || mib < 1 || mib > ram)
         return mon_err(req, "balloon: '%s' is not a number of MiB from 1 to %" PRIu64, argv[1],
                        ram);
-    pthread_mutex_lock(&d->vm->io_lock);
+    lock_take(&d->vm->io_lock);
     virtio_balloon_set_target(&d->balloon, (uint32_t)(ram - mib) * PAGES_PER_MIB);
-    pthread_mutex_unlock(&d->vm->io_lock);
+    lock_release(&d->vm->io_lock);
     return MON_OK;
 }
 
@@ -220,7 +220,7 @@ static void report(FILE *f, struct balloon_glue *d, const struct waiter *w)
     const struct virtio_balloon *b = &d->balloon;
     uint64_t ram;
 
-    pthread_mutex_lock(&d->vm->io_lock);
+    lock_take(&d->vm->io_lock);
     ram = d->vm->mem.ram_size >> 20;
     fprintf(f, "  %s: target %" PRIu64 " MiB, actual %" PRIu64 " MiB, of %" PRIu64 " MiB\n",
             d->bind.name, ram - virtio_balloon_target(b) / PAGES_PER_MIB,
@@ -233,7 +233,7 @@ static void report(FILE *f, struct balloon_glue *d, const struct waiter *w)
         fprintf(f, "  no statistics: the guest driver did not answer\n");
     else
         print_stats(f, b);
-    pthread_mutex_unlock(&d->vm->io_lock);
+    lock_release(&d->vm->io_lock);
 }
 
 static int info_balloon_finish(struct mon_req *req)
@@ -261,7 +261,7 @@ static int info_balloon(struct mon_req *req, int argc, char **argv)
     w = calloc(1, sizeof(*w));
     if (!w)
         return mon_err(req, "out of memory");
-    pthread_mutex_lock(&d->vm->io_lock);
+    lock_take(&d->vm->io_lock);
     asked = virtio_balloon_request_stats(&d->balloon);
     if (asked) {
         w->req = req;
@@ -271,7 +271,7 @@ static int info_balloon(struct mon_req *req, int argc, char **argv)
         if (timerfd_settime(d->timer_fd, 0, &timeout, NULL) != 0)
             vmm_warn("%s: timerfd_settime: %s", d->bind.name, strerror(errno));
     }
-    pthread_mutex_unlock(&d->vm->io_lock);
+    lock_release(&d->vm->io_lock);
     if (asked)
         return MON_PENDING;
     free(w);

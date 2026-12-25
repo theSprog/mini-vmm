@@ -69,9 +69,9 @@ static void on_wake(void *opaque, int fd, uint32_t events)
     (void)events;
     if (read(fd, &n, sizeof(n)) != sizeof(n))
         return;
-    pthread_mutex_lock(&u->vm->io_lock);
+    lock_take(&u->vm->io_lock);
     reap(u);
-    pthread_mutex_unlock(&u->vm->io_lock);
+    lock_release(&u->vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -139,13 +139,13 @@ static void on_stream(void *opaque, int fd, uint32_t events)
     struct vsock_uds *u = s->u;
 
     (void)fd;
-    pthread_mutex_lock(&u->vm->io_lock);
+    lock_take(&u->vm->io_lock);
     if (s->conn)
         vsock_host_ready(s->conn, events & (EPOLLIN | EPOLLRDHUP | EPOLLHUP | EPOLLERR),
                          events & EPOLLOUT, events & EPOLLHUP);
     else if (!s->closing)
         handshake(s, events & (EPOLLRDHUP | EPOLLHUP));
-    pthread_mutex_unlock(&u->vm->io_lock);
+    lock_release(&u->vm->io_lock);
 }
 
 /* fd 归返回的流；失败时返回 NULL，fd 已关闭 */
@@ -178,7 +178,7 @@ static void on_listen(void *opaque, int fd, uint32_t events)
             vmm_warn("%s: accept: %s", u->name, strerror(errno));
         return;
     }
-    pthread_mutex_lock(&u->vm->io_lock);
+    lock_take(&u->vm->io_lock);
     if (u->nr_handshakes >= VSOCK_UDS_MAX_HANDSHAKES) {
         vmm_warn("%s: %d clients have not sent CONNECT yet, closing a new one", u->name,
                  VSOCK_UDS_MAX_HANDSHAKES);
@@ -187,7 +187,7 @@ static void on_listen(void *opaque, int fd, uint32_t events)
         LIST_INSERT_HEAD(&u->handshakes, s, link);
         u->nr_handshakes++;
     }
-    pthread_mutex_unlock(&u->vm->io_lock);
+    lock_release(&u->vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */

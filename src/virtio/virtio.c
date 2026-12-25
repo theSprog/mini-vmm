@@ -13,7 +13,7 @@
 
 #include "vmm.h"
 #include "io/event_loop.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "virtio/virtio.h"
 
 #define FEATURE(bit)   (1ULL << (bit))
@@ -177,7 +177,8 @@ void virtio_set_status(struct virtio_dev *vd, uint8_t val)
     }
 }
 
-void virtio_reset(struct virtio_dev *vd)
+/* 本层和设备类型的状态，不含 transport */
+static void device_reset(struct virtio_dev *vd)
 {
     unsigned i;
 
@@ -188,6 +189,11 @@ void virtio_reset(struct virtio_dev *vd)
         virtio_queue_disable(vd, i);
     if (vd->ops->reset)
         vd->ops->reset(vd);
+}
+
+void virtio_reset(struct virtio_dev *vd)
+{
+    device_reset(vd);
     vd->transport->reset(vd);
 }
 
@@ -377,7 +383,7 @@ static void queue_run(struct virtio_queue *q)
         virtio_device_error(vd, "a virtqueue is broken");
     else if (more) {
         queue_signal(q);
-        io_lock_yield(vd->vm);
+        lock_yield(&vd->vm->io_lock);
     }
 }
 
@@ -392,9 +398,9 @@ static void queue_on_kick(void *opaque, int fd, uint32_t events)
             vmm_err("%s: read(eventfd) failed: %s", q->vd->name, strerror(errno));
         return;
     }
-    pthread_mutex_lock(&q->vd->vm->io_lock);
+    lock_take(&q->vd->vm->io_lock);
     queue_run(q);
-    pthread_mutex_unlock(&q->vd->vm->io_lock);
+    lock_release(&q->vd->vm->io_lock);
 }
 
 void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
@@ -437,6 +443,6 @@ int virtio_init(struct virtio_dev *vd, struct vmm_vm *vm, struct event_loop *loo
             return r;
         }
     }
-    virtio_reset(vd);
+    device_reset(vd);
     return VMM_OK;
 }

@@ -23,7 +23,7 @@ SRCS := \
 	src/vcpu.c \
 	src/cpuid.c \
 	src/io_bus.c \
-	src/io_lock.c \
+	src/lock.c \
 	src/main.c \
 	src/machine.c \
 	src/config.c \
@@ -130,7 +130,7 @@ SRCS := \
 VUBLK_SRCS := \
 	src/log.c \
 	src/opts.c \
-	src/io_lock.c \
+	src/lock.c \
 	src/backend.c \
 	src/block/blockdev.c \
 	src/io/event_loop.c \
@@ -314,6 +314,7 @@ UNIT_BINS := $(BUILD)/tests/boot_tables_test \
              $(BUILD)/tests/mem_test \
              $(BUILD)/tests/mem_plug_test \
              $(BUILD)/tests/mem_backend_test \
+             $(BUILD)/tests/lock_test \
              $(BUILD)/tests/io_bus_test \
              $(BUILD)/tests/serial8250_test \
              $(BUILD)/tests/event_loop_test \
@@ -411,20 +412,21 @@ $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
 $(eval $(call unit_test,mem_test,tests/unit/mem_mutants.c src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
 $(eval $(call unit_test,mem_plug_test,src/mem.c src/mem_plug.c src/mem_backend.c src/opts.c))
 $(eval $(call unit_test,mem_backend_test,src/mem_backend.c src/opts.c))
-$(eval $(call unit_test,io_bus_test,tests/unit/io_bus_mutants.c src/io_bus.c src/io_lock.c \
+$(eval $(call unit_test,lock_test,src/lock.c))
+$(eval $(call unit_test,io_bus_test,tests/unit/io_bus_mutants.c src/io_bus.c src/lock.c \
         src/vcpu.c))
-$(eval $(call unit_test,serial8250_test,src/devices/serial8250.c))
+$(eval $(call unit_test,serial8250_test,src/lock.c src/devices/serial8250.c))
 $(eval $(call unit_test,event_loop_test,src/io/event_loop.c))
-$(eval $(call unit_test,pci_bus_test,src/pci/pci.c src/pci/msi.c src/devices/pci_test.c \
+$(eval $(call unit_test,pci_bus_test,src/lock.c src/pci/pci.c src/pci/msi.c src/devices/pci_test.c \
         src/io_bus.c))
 $(eval $(call unit_test,opts_test,src/opts.c))
 $(eval $(call unit_test,netdev_test,src/net/netdev.c src/backend.c src/net/tap.c src/opts.c \
         src/io/event_loop.c))
 $(eval $(call unit_test,blockdev_test,src/block/blockdev.c src/backend.c src/opts.c))
-$(eval $(call unit_test,e1000_test,src/devices/e1000.c src/opts.c))
+$(eval $(call unit_test,e1000_test,src/lock.c src/devices/e1000.c src/opts.c))
 $(eval $(call unit_test,ahci_test,src/devices/ahci.c src/block/blockdev.c src/backend.c \
         src/opts.c))
-$(eval $(call unit_test,edu_test,src/devices/edu.c src/opts.c))
+$(eval $(call unit_test,edu_test,src/lock.c src/devices/edu.c src/opts.c))
 $(eval $(call unit_test,smp_test,src/smp.c))
 $(eval $(call unit_test,aml_test,src/boot/aml.c))
 $(eval $(call unit_test,monitor_test,src/monitor.c src/io/event_loop.c src/unix_listen.c))
@@ -436,15 +438,15 @@ $(eval $(call unit_test,pit_test,src/devices/i8254.c))
 $(eval $(call unit_test,kvm_stats_test,src/kvm_stats.c))
 $(eval $(call unit_test,kvm_msr_test,src/kvm_wrappers.c))
 $(eval $(call unit_test,cpuid_test,src/cpuid.c))
-$(eval $(call unit_test,gsi_route_test,src/devices/gsi_route.c))
-$(eval $(call unit_test,virtio_pci_test,src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
+$(eval $(call unit_test,gsi_route_test,src/lock.c src/devices/gsi_route.c))
+$(eval $(call unit_test,virtio_pci_test,src/pci/pci.c src/pci/msi.c src/io_bus.c src/lock.c \
         src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c src/virtio/mmio_transport.c \
         src/virtio/bind.c src/virtio/rng.c src/opts.c))
 $(eval $(call unit_test,virtio_mmio_test,src/virtio/mmio_transport.c src/virtio/bind.c \
-        src/virtio/pci_transport.c src/pci/pci.c src/pci/msi.c src/io_bus.c src/io_lock.c \
+        src/virtio/pci_transport.c src/pci/pci.c src/pci/msi.c src/io_bus.c src/lock.c \
         src/virtio/virtio.c $(VQ_SRCS) src/virtio/rng.c src/opts.c))
 $(eval $(call unit_test,virtio_blk_test,src/virtio/blk.c src/virtio/blk_device.c \
-        src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c src/io_lock.c \
+        src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c src/lock.c \
         src/opts.c))
 
 FUSE_SRCS := src/fs/fuse_server.c src/fs/hostdir.c src/iov.c
@@ -452,49 +454,49 @@ FUSE_SRCS := src/fs/fuse_server.c src/fs/hostdir.c src/iov.c
 $(eval $(call unit_test,hostdir_test,src/fs/hostdir.c))
 $(eval $(call unit_test,fuse_server_test,$(FUSE_SRCS)))
 $(eval $(call unit_test,virtio_fs_test,src/virtio/fs.c src/virtio/fs_config.c src/virtio/msgq.c \
-        $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+        $(FUSE_SRCS) src/virtio/virtio.c $(VQ_SRCS) src/lock.c))
 
 P9_SRCS := src/fs/p9_server.c src/fs/hostdir.c src/iov.c
 
 $(eval $(call unit_test,p9_server_test,$(P9_SRCS)))
 $(eval $(call unit_test,virtio_9p_test,src/virtio/p9.c src/virtio/msgq.c $(P9_SRCS) \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c))
 
 SCSI_SRCS := src/scsi/target.c src/scsi/disk.c src/iov.c
 
 $(eval $(call unit_test,scsi_test,$(SCSI_SRCS) src/block/blockdev.c src/backend.c src/opts.c))
 $(eval $(call unit_test,virtio_scsi_test,src/virtio/scsi.c src/virtio/msgq.c $(SCSI_SRCS) \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c))
 $(eval $(call unit_test,virtio_pmem_test,src/virtio/pmem.c src/virtio/msgq.c src/iov.c \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c src/opts.c))
 $(eval $(call unit_test,virtio_mem_test,src/virtio/mem.c src/virtio/mem_device.c src/mem.c \
         src/mem_plug.c src/mem_backend.c src/virtio/msgq.c src/iov.c src/virtio/virtio.c \
-        $(VQ_SRCS) src/io_lock.c src/opts.c))
+        $(VQ_SRCS) src/lock.c src/opts.c))
 $(eval $(call unit_test,virtio_balloon_test,src/virtio/balloon.c src/virtio/balloon_device.c \
-        src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+        src/iov.c src/virtio/virtio.c $(VQ_SRCS) src/lock.c src/opts.c))
 $(eval $(call unit_test,virtio_vsock_test,src/virtio/vsock.c src/vsock/conn.c src/iov.c \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
-$(eval $(call unit_test,vsock_uds_test,src/vsock/uds.c src/unix_listen.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c))
+$(eval $(call unit_test,vsock_uds_test,src/lock.c src/vsock/uds.c src/unix_listen.c))
 $(BUILD)/tests/virtio_net_test: LDFLAGS_TEST := -Wl,--wrap=vq_kick_enable
 $(eval $(call unit_test,virtio_net_test,src/virtio/net.c src/virtio/virtio.c $(VQ_SRCS) \
-        src/io_lock.c src/opts.c))
+        src/lock.c src/opts.c))
 $(eval $(call unit_test,virtio_serial_test,src/virtio/serial.c src/virtio/virtio.c $(VQ_SRCS) \
-        src/io_lock.c src/opts.c))
+        src/lock.c src/opts.c))
 $(eval $(call unit_test,chardev_test,src/chardev/chardev.c src/chardev/socket.c \
         src/chardev/stdio.c src/backend.c src/opts.c src/unix_listen.c))
 $(eval $(call unit_test,vdpa_test,src/vhost/vdpa.c src/vhost/vhost.c src/pci/pci.c src/pci/msi.c \
-        src/io_bus.c src/io_lock.c src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
+        src/io_bus.c src/lock.c src/virtio/virtio.c $(VQ_SRCS) src/virtio/pci_transport.c \
         src/opts.c))
 $(eval $(call unit_test,vhost_net_test,src/vhost/net.c src/vhost/vhost.c src/virtio/net.c \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c src/opts.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c src/opts.c))
 $(eval $(call unit_test,vhost_vsock_test,src/vhost/vsock.c src/vhost/vhost.c src/virtio/virtio.c \
-        $(VQ_SRCS) src/io_lock.c))
+        $(VQ_SRCS) src/lock.c))
 $(eval $(call unit_test,vhost_user_test,src/vhost/user.c src/vhost/user_msg.c \
         src/vhost/user_blk.c src/vhost/user_fs.c src/virtio/fs_config.c src/vhost/vhost.c \
-        src/virtio/virtio.c $(VQ_SRCS) src/io_lock.c))
+        src/virtio/virtio.c $(VQ_SRCS) src/lock.c))
 $(eval $(call unit_test,vhost_user_backend_test,src/vhost/user_backend.c src/vhost/user_msg.c \
         src/virtio/blk.c src/virtio/virtio.c $(VQ_SRCS) src/block/blockdev.c src/backend.c \
-        src/io_lock.c src/opts.c))
+        src/lock.c src/opts.c))
 $(eval $(call unit_test,virtqueue_test,$(VQ_SRCS)))
 $(eval $(call unit_test,virtqueue_packed_test,$(VQ_SRCS)))
 

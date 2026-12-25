@@ -15,7 +15,8 @@
 
 #include <stdint.h>
 #include <stdbool.h>
-#include <pthread.h>
+
+#include "lock.h"
 
 struct vmm_vm;
 
@@ -60,7 +61,7 @@ struct serial8250 {
     void (*rx_space)(void *opaque);
     void *rx_opaque;
 
-    pthread_mutex_t lock;      /* vCPU 线程与 I/O 线程共用，加锁顺序见 io/event_loop.h */
+    struct ranked_lock lock;    /* vCPU 线程与 I/O 线程共用 */
 };
 
 int  serial8250_init(struct serial8250 *s, int out_fd);

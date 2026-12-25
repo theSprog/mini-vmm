@@ -13,9 +13,9 @@ static int info_pci(struct mon_req *req, int argc, char **argv)
 
     (void)argc; (void)argv;
     /* 配置空间和中断计数都在 io_lock 下更新 */
-    pthread_mutex_lock(&bus->vm->io_lock);
+    lock_take(&bus->vm->io_lock);
     pci_bus_report(bus, mon_out(req));
-    pthread_mutex_unlock(&bus->vm->io_lock);
+    lock_release(&bus->vm->io_lock);
     return MON_OK;
 }
 

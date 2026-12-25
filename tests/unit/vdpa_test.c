@@ -32,7 +32,7 @@
 
 #include "vmm.h"
 #include "memory.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "io/event_loop.h"
 #include "devices/irqchip.h"
 #include "pci/pci.h"
@@ -609,7 +609,7 @@ static void world_init(void)
     g_vm.kvm_fd = g_vm.vm_fd = -1;
     g_vm.mem.ram_fd = -1;
     g_vm.gsi = (struct gsi_router *)&g_gsi_router;
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     g_vcpu.vm = &g_vm;
     g_vcpu.fd = -1;
     CHECK_U64(pci_bus_init(&g_bus, &g_vm), VMM_OK, "pci_bus_init");

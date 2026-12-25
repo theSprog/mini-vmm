@@ -66,12 +66,12 @@ static void config_relay_fire(void *opaque, int fd, uint32_t events)
     (void)events;
     if (!vhost_eventfd_read(fd, v->vd.name))
         return;
-    pthread_mutex_lock(&v->vd.vm->io_lock);
+    lock_take(&v->vd.vm->io_lock);
     if (get_status(v) & VIRTIO_CONFIG_S_NEEDS_RESET)
         virtio_device_error(&v->vd, "the vDPA device needs reset");
     else
         virtio_config_changed(&v->vd);
-    pthread_mutex_unlock(&v->vd.vm->io_lock);
+    lock_release(&v->vd.vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */

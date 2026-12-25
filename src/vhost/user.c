@@ -376,12 +376,12 @@ static void sock_event(void *opaque, int fd, uint32_t events)
     struct vhost_user *vu = opaque;
 
     (void)events;
-    pthread_mutex_lock(&vu->vd.vm->io_lock);
+    lock_take(&vu->vd.vm->io_lock);
     lose_backend(vu, "it closed the connection");
     evl_del(vu->vd.loop, fd);
     close(fd);
     vu->sock = -1;
-    pthread_mutex_unlock(&vu->vd.vm->io_lock);
+    lock_release(&vu->vd.vm->io_lock);
 }
 
 static void ring_err_event(void *opaque, int fd, uint32_t events)
@@ -390,7 +390,7 @@ static void ring_err_event(void *opaque, int fd, uint32_t events)
     struct virtio_dev *vd = r->call.vd;
 
     (void)events;
-    pthread_mutex_lock(&vd->vm->io_lock);
+    lock_take(&vd->vm->io_lock);
     /* 在锁里读：读到计数说明这次启动还没有停下 */
     if (vhost_eventfd_read(fd, vd->name) && r->started) {
         r->failed = true;
@@ -401,7 +401,7 @@ static void ring_err_event(void *opaque, int fd, uint32_t events)
             virtio_device_error(vd, "the vhost-user back end cannot process a ring");
         }
     }
-    pthread_mutex_unlock(&vd->vm->io_lock);
+    lock_release(&vd->vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */

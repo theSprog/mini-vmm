@@ -299,7 +299,7 @@ int vm_reset(struct vmm_vm *vm, vmm_reload_fn reload, void *opaque)
         vmm_err("reset: no power-on state saved, cannot reset");
         return VMM_ERR_INVAL;
     }
-    pthread_mutex_lock(&vm->io_lock);
+    lock_take(&vm->io_lock);
     if (po->has_irqchip)
         r = irqchip_restore(vm, po);
     for (i = 0; i < vm->nr_vcpus && r == VMM_OK; i++)
@@ -329,7 +329,7 @@ int vm_reset(struct vmm_vm *vm, vmm_reload_fn reload, void *opaque)
         if (vm->gdb)
             gdbstub_reset_after(vm->gdb);
     }
-    pthread_mutex_unlock(&vm->io_lock);
+    lock_release(&vm->io_lock);
 
     if (r != VMM_OK)
         vmm_err("reset: failed, stopping the VM");

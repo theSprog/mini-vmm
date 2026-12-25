@@ -62,8 +62,8 @@ MUTANTS = [
         name="reset-no-notify",
         breaks="machine reset empties the FIFO and notifies the sender",
         file=DEV,
-        old="    update_irq(s);\n    rx_notify(s);\n    pthread_mutex_unlock(&s->lock);\n}\n",
-        new="    update_irq(s);\n    pthread_mutex_unlock(&s->lock);\n}\n",
+        old="    update_irq(s);\n    rx_notify(s);\n    lock_release(&s->lock);\n}\n",
+        new="    update_irq(s);\n    lock_release(&s->lock);\n}\n",
         tests=["serial8250_test"],
     ),
     dict(

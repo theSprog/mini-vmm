@@ -7,7 +7,7 @@
 #include <string.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "kvm_wrappers.h"
 #include "devices/irqchip.h"
 #include "gdb/gdbstub.h"
@@ -204,18 +204,18 @@ int vcpu_handle_exit(struct vmm_vcpu *vcpu)
     case KVM_EXIT_IO: {
         int r;
 
-        io_lock_vcpu(vcpu->vm);
+        lock_take(&vcpu->vm->io_lock);
         r = handle_io(vcpu);
-        io_unlock_vcpu(vcpu->vm);
+        lock_release(&vcpu->vm->io_lock);
         return r;
     }
 
     case KVM_EXIT_MMIO: {
         int r;
 
-        io_lock_vcpu(vcpu->vm);
+        lock_take(&vcpu->vm->io_lock);
         r = handle_mmio(vcpu);
-        io_unlock_vcpu(vcpu->vm);
+        lock_release(&vcpu->vm->io_lock);
         return r;
     }
 

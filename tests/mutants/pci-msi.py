@@ -102,8 +102,8 @@ MUTANTS = [
         name="pci-enable-keeps-intx",
         breaks="changing MSI Enable must re-evaluate the INTx line",
         file="src/pci/pci.c",
-        old="msi_note_enable(d);\n        if (d->intx_pin)\n            intx_line_update(bus, d);",
-        new="msi_note_enable(d);",
+        old="    if (cmd || msi || msix)\n",
+        new="    if (cmd || msix)\n",
         tests=["pci_bus_test"],
     ),
     dict(

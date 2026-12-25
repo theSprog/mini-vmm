@@ -802,7 +802,7 @@ static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
     bool tagged;
 
     (void)qi;
-    pthread_mutex_lock(&s->vm->io_lock);
+    lock_take(&s->vm->io_lock);
     rctl = *reg(s, E1000_RCTL);
     if (!(rctl & E1000_RCTL_EN) || len < ETH_HLEN || !rx_filter(s, frame))
         goto out;
@@ -846,7 +846,7 @@ static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
 
     res = rx_ring_put(s, total, status, special) ? NETDEV_RX_DONE : NETDEV_RX_FULL;
 out:
-    pthread_mutex_unlock(&s->vm->io_lock);
+    lock_release(&s->vm->io_lock);
     return res;
 }
 

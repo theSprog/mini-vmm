@@ -562,7 +562,7 @@ static void test_reset(void)
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
-    pthread_mutex_init(&g_vm.io_lock, NULL);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     test_identity();
     test_registers();
     test_buffer_mmio();

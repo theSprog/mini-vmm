@@ -207,9 +207,9 @@ void virtio_vsock_report(FILE *f)
                     "host kernel\n", d->bind.name, d->cid);
             continue;
         }
-        pthread_mutex_lock(&d->uds.vm->io_lock);
+        lock_take(&d->uds.vm->io_lock);
         vsock_report(&d->dev.proto, f);
-        pthread_mutex_unlock(&d->uds.vm->io_lock);
+        lock_release(&d->uds.vm->io_lock);
     }
 }
 

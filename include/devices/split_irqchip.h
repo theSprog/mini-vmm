@@ -54,10 +54,8 @@
  *        看到的是丢 tick，不是一串背靠背的中断。
  * 两种策略的取舍和测得的漂移见 blog 的 split irqchip 系列。
  *
- * 加锁：三颗芯片共用 lock，它是最内层的锁，顺序是
- *   vm->io_lock → 设备自己的锁（serial8250.lock）→ split_irqchip.lock
- *   → gsi_router.lock → KVM ioctl
- * 串口在 I/O 线程上只持自己的锁就拉中断线，所以芯片不能挂在 io_lock 下。
+ * 加锁：三颗芯片共用 lock（LOCK_IRQCHIP）。设备在自己的线程上只持自己的锁就拉
+ * 中断线，所以芯片不能挂在 io_lock 下。
  * 持这把锁时调用的 KVM ioctl（KVM_SIGNAL_MSI、KVM_SET_GSI_ROUTING、
  * KVM_INTERRUPT）都不回头拿 VMM 的锁。
  */
@@ -67,9 +65,9 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <pthread.h>
 #include <linux/kvm.h>
 
+#include "lock.h"
 #include "devices/ioapic.h"
 #include "devices/i8259.h"
 #include "devices/i8254.h"
@@ -100,7 +98,7 @@ struct split_port {
 
 struct split_irqchip {
     struct vmm_vm   *vm;
-    pthread_mutex_t  lock;
+    struct ranked_lock lock;
     struct ioapic    ioapic;
     struct i8259     pic;
     struct i8254     pit;

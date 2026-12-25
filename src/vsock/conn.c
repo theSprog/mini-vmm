@@ -239,7 +239,7 @@ static void on_timer(void *opaque, int fd, uint32_t events)
     (void)events;
     if (read(fd, &n, sizeof(n)) != sizeof(n))
         return;
-    pthread_mutex_lock(&v->vm->io_lock);
+    lock_take(&v->vm->io_lock);
     now = now_ms();
     for (i = 0; i < VSOCK_BUCKETS; i++)
         LIST_FOREACH(c, &v->table[i], link) {
@@ -263,7 +263,7 @@ static void on_timer(void *opaque, int fd, uint32_t events)
 
         timerfd_settime(v->timer_fd, 0, &ts, NULL);
     }
-    pthread_mutex_unlock(&v->vm->io_lock);
+    lock_release(&v->vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */

@@ -151,9 +151,9 @@ static int split_set_irq(struct vmm_vm *vm, int gsi, int level)
                 gsi, IOAPIC_NUM_PINS);
         return VMM_OK;
     }
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     set_line_locked(s, gsi, level);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
     return VMM_OK;
 }
 
@@ -272,10 +272,10 @@ static void pit_timer_cb(void *opaque, int fd, uint32_t events)
      * 别的线程重设过，计数已清零，照样按当前状态处理 */
     if (read(fd, &expirations, sizeof(expirations)) < 0 && errno != EAGAIN)
         vmm_err("split-irqchip: read(PIT timerfd) failed: %s", strerror(errno));
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     s->timer_armed = I8254_NO_EVENT;    /* 一次性定时器，到期后已停 */
     pit_service(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -287,11 +287,11 @@ static int port_read(void *opaque, uint64_t off, uint32_t size, void *data)
     struct split_port *p = opaque;
     int r;
 
-    pthread_mutex_lock(&p->s->lock);
+    lock_take(&p->s->lock);
     r = p->read(p->chip, off, size, data);
     /* 读 PIT 也可能改变状态（读回锁存、0x61 的 OUT2 采样会先同步计数器），
      * 但不会产生新的通道 0 边沿；只有写需要重算 */
-    pthread_mutex_unlock(&p->s->lock);
+    lock_release(&p->s->lock);
     return r;
 }
 
@@ -301,7 +301,7 @@ static int port_write(void *opaque, uint64_t off, uint32_t size,
     struct split_port *p = opaque;
     int r;
 
-    pthread_mutex_lock(&p->s->lock);
+    lock_take(&p->s->lock);
     /* 给通道 0 装数：先把旧计数下已经到期的 tick 按旧状态交出去，再清
      * 积压，和 KVM create_pit_timer 里的 kvm_pit_reset_reinject 对应 */
     if (p->kind == PORT_PIT && off == 0 && p->s->pit_reinject) {
@@ -313,7 +313,7 @@ static int port_write(void *opaque, uint64_t off, uint32_t size,
         pit_service(p->s);
     else if (p->kind == PORT_PIC_MASTER || p->kind == PORT_IOAPIC)
         pit_watch(p->s);
-    pthread_mutex_unlock(&p->s->lock);
+    lock_release(&p->s->lock);
     return r;
 }
 
@@ -353,7 +353,7 @@ static void split_irqchip_reset(void *opaque)
     struct split_irqchip *s = opaque;
     int pin;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     i8259_reset(&s->pic);
     ioapic_reset(&s->ioapic);
     i8254_reset(&s->pit);
@@ -364,7 +364,7 @@ static void split_irqchip_reset(void *opaque)
     pit_reinject_reset(s);
     pit_watch(s);
     pit_service(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
 }
 
 /* 开 KVM_CAP_SPLIT_IRQCHIP，初始化三颗芯片并提交初始路由，置 vm->split */
@@ -401,7 +401,7 @@ static int split_create(struct vmm_vm *vm)
     s->timer_armed = I8254_NO_EVENT;
     s->pit_reinject = vm->cfg.pit_reinject;
     s->pit_irq_ack = 1;
-    pthread_mutex_init(&s->lock, NULL);
+    lock_init(&s->lock, LOCK_IRQCHIP, "split_irqchip");
     ioapic_init(&s->ioapic, &ioapic_ops, s);
     i8259_init(&s->pic, &pic_ops, s);
     i8254_init(&s->pit, &pit_ops, s);
@@ -412,7 +412,7 @@ static int split_create(struct vmm_vm *vm)
     for (pin = 0; pin < IOAPIC_NUM_PINS; pin++)
         route_entry(s, pin, &s->routes[pin]);
     if (gsi_route_create(vm, s->routes, IOAPIC_NUM_PINS) != VMM_OK) {
-        pthread_mutex_destroy(&s->lock);
+        lock_destroy(&s->lock);
         free(s);
         return VMM_ERR_SYS;
     }
@@ -483,10 +483,10 @@ static int split_pre_run(struct vmm_vcpu *vcpu)
         return VMM_OK;
     }
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     /* 拿锁之前 INT 可能已经被 guest 屏蔽或别的线程撤掉 */
     if (!s->pic.int_out) {
-        pthread_mutex_unlock(&s->lock);
+        lock_release(&s->lock);
         run->request_interrupt_window = 0;
         return VMM_OK;
     }
@@ -502,12 +502,12 @@ static int split_pre_run(struct vmm_vcpu *vcpu)
          * 这个向量就丢了 */
         vmm_err("vCPU %d: ioctl(KVM_INTERRUPT vector=0x%x) failed: %s",
                 vcpu->id, irq.irq, strerror(errno));
-        pthread_mutex_unlock(&s->lock);
+        lock_release(&s->lock);
         return VMM_ERR_SYS;
     }
     s->extint_injected++;
     pending = s->pic.int_out;
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
     /* 还有别的 IRQ 在等：这一个被 guest 接受、槽位空出来时再退出 */
     run->request_interrupt_window = pending ? 1 : 0;
     return VMM_OK;
@@ -517,14 +517,14 @@ static int split_eoi(struct vmm_vcpu *vcpu, uint8_t vector)
 {
     struct split_irqchip *s = vcpu->vm->split;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     s->eoi_exits++;
     ioapic_eoi(&s->ioapic, vector);
     /* 和 KVM 内核 IOAPIC 一样按向量认引脚，不看触发方式
      * （ioapic.c kvm_ioapic_update_eoi_one 对每个向量相符的引脚发确认） */
     if (IOAPIC_RTE_VECTOR(s->ioapic.redtbl[0]) == vector)
         pit_acked(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
     return VMM_OK;
 }
 
@@ -534,7 +534,7 @@ static void split_report(struct vmm_vm *vm, FILE *f)
     struct split_irqchip *s = vm->split;
     int irq;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     fprintf(f, "split irqchip: LAPIC in KVM, PIC + IOAPIC + PIT in user space\n");
     fprintf(f, "pit: reinject %s, ticks %llu, irqs %llu, coalesced %llu, "
             "acks %llu, backlog %llu, dropped %llu\n",
@@ -558,7 +558,7 @@ static void split_report(struct vmm_vm *vm, FILE *f)
     for (irq = 0; irq < IOAPIC_NUM_PINS; irq++)
         fprintf(f, " %llu", (unsigned long long)s->ioapic.delivered[irq]);
     fprintf(f, "\n");
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
 }
 
 static void split_destroy(struct vmm_vm *vm)
@@ -569,7 +569,7 @@ static void split_destroy(struct vmm_vm *vm)
         return;
     if (s->timer_fd >= 0)
         close(s->timer_fd);
-    pthread_mutex_destroy(&s->lock);
+    lock_destroy(&s->lock);
     free(s);
     vm->split = NULL;
 }

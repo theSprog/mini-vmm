@@ -38,7 +38,7 @@
 #include <linux/virtio_ids.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "memory.h"
 #include "io/event_loop.h"
 #include "vhost/user.h"
@@ -1164,7 +1164,7 @@ int main(int argc, char **argv)
     T_MAIN_BEGIN();
     /* 正常几秒之内结束。front end 等回复和等在途请求都没有超时，等错了就一直等 */
     T_HANG_GUARD(30);
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     ram_init();
     test_open();
     test_open_refused();

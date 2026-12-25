@@ -22,7 +22,7 @@
 #include <linux/virtio_config.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "io/event_loop.h"
 #include "virtio/virtio.h"
 #include "harness.h"
@@ -122,7 +122,7 @@ static void drv_attach(struct virtio_dev *vd)
     static bool once;
 
     if (!once)
-        io_lock_init(&g_vm);
+        lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     once = true;
     vd->transport = &g_drv_transport;
     vd->mem.map = drv_map;

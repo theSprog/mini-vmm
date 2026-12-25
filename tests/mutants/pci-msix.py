@@ -58,8 +58,8 @@ MUTANTS = [
         name="clear-pending-ignored",
         breaks="6.8.3.5: the function clears a pending bit once the interrupt event is satisfied",
         file=MSI,
-        old="    d->msix_pba &= ~(1ULL << n);\n}\n",
-        new="    (void)n;\n}\n",
+        old="    d->msix_pba &= ~(1ULL << n);\n    lock_release",
+        new="    lock_release",
         tests=["pci_bus_test"],
     ),
     dict(

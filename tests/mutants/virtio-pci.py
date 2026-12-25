@@ -1,7 +1,7 @@
 # tests/mutants/virtio-pci.py — 里程碑 virtio-pci 的源码变异体，由 tests/mutate.py
 # 读取
 #
-# 中断映射、复位、kick 与复位的次序、io_lock 的让出由单元测试 virtio_pci_test
+# 中断映射、复位、kick 与复位的次序由单元测试 virtio_pci_test
 # 挡住（tests=），默认的 negctl 会跑。只有真实 vCPU 看得出来的错误（驱动的错误
 # 有没有被拒绝、复位时设备是否真的停下、批与批之间是否让出锁）由裸 payload
 # 挡住，是 e2e mutant（suite=），要跑它们：
@@ -12,7 +12,6 @@ VIO = "src/virtio/virtio.c"
 TRN = "src/virtio/pci_transport.c"
 RNG = "src/virtio/rng.c"
 VQ = "src/virtio/virtqueue.c"
-LOCK = "src/io_lock.c"
 T = ["virtio_pci_test"]
 
 MUTANTS = [
@@ -45,8 +44,8 @@ MUTANTS = [
         name="isr-read-keeps-level",
         breaks="4.1.4.5: reading ISR clears it and deasserts INTx",
         file=TRN,
-        old="        memcpy(data, &v, size);\n        isr_set(vp, 0);\n",
-        new="        memcpy(data, &v, size);\n",
+        old="        v = htole32(vp->isr);\n        isr_set(vp, 0);\n",
+        new="        v = htole32(vp->isr);\n",
         tests=T,
     ),
     dict(
@@ -109,8 +108,8 @@ MUTANTS = [
         name="batch-not-requeued",
         breaks="requests left after a batch are processed without another kick",
         file=VIO,
-        old="        queue_signal(q);\n        io_lock_yield(vd->vm);\n",
-        new="        io_lock_yield(vd->vm);\n",
+        old="        queue_signal(q);\n        lock_yield(&vd->vm->io_lock);\n",
+        new="        lock_yield(&vd->vm->io_lock);\n",
         tests=T,
     ),
     dict(
@@ -125,21 +124,13 @@ MUTANTS = [
             "        if (0)\n",
         tests=T,
     ),
-    dict(
-        name="yield-noop",
-        breaks="io_lock_yield lets a waiting vCPU take the lock before returning",
-        file=LOCK,
-        old="    if (atomic_load(&vm->io_waiting) == 0)\n",
-        new="    if (1)\n",
-        tests=T,
-    ),
 
     # ---- 裸 payload ----
     dict(
         name="no-yield-between-batches",
         breaks="a vCPU waiting for the lock gets it between two batches",
         file=VIO,
-        old="        io_lock_yield(vd->vm);\n",
+        old="        lock_yield(&vd->vm->io_lock);\n",
         new="",
         suite="virtio-pci",
     ),

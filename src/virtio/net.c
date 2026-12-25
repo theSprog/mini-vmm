@@ -286,7 +286,7 @@ enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
     enum netdev_rx_result r = NETDEV_RX_DROPPED;
     bool fixed;
 
-    pthread_mutex_lock(&n->vd.vm->io_lock);
+    lock_take(&n->vd.vm->io_lock);
     /* 不在用的那几对：TAP 队列摘下之前读出来的帧，见 virtio/net.h */
     if (qi >= n->pairs) {
         vmm_dbg("%s: dropped a frame from TAP queue %u, %u queue pairs in use",
@@ -308,7 +308,7 @@ enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
     if (r == NETDEV_RX_DONE && fixed)
         n->stats.rx_csum_fixed++;
 out:
-    pthread_mutex_unlock(&n->vd.vm->io_lock);
+    lock_release(&n->vd.vm->io_lock);
     return r;
 }
 
@@ -316,13 +316,13 @@ void virtio_net_rx_batch_end(void *opaque, unsigned qi)
 {
     struct virtio_net *n = opaque;
 
-    pthread_mutex_lock(&n->vd.vm->io_lock);
+    lock_take(&n->vd.vm->io_lock);
     if (n->rx_pushed[qi]) {
         n->rx_pushed[qi] = false;
         vq_flush(queue(n, 2 * qi));
         virtio_queue_notify(&n->vd, 2 * qi);
     }
-    pthread_mutex_unlock(&n->vd.vm->io_lock);
+    lock_release(&n->vd.vm->io_lock);
 }
 
 /* ------------------------------------------------------------------ */

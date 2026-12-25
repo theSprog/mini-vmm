@@ -31,7 +31,7 @@
  * 请求在 I/O 线程的回调里处理，同样持 io_lock。驱动写 status=0 时也持这把锁，
  * 所以写返回时设备已经停止访问队列和 buffer，驱动可以马上收回内存。
  * 一次回调处理的请求数由设备自己限制（handle_queue 返回 true 表示没处理完），
- * 没处理完就重新写 eventfd、把锁让给等着的 vCPU（io_lock.h）再来。否则 guest 的一个 vCPU 不停往队列里
+ * 没处理完就重新写 eventfd、把锁让给等着的线程（lock.h）再来。否则 guest 的一个 vCPU 不停往队列里
  * 放请求，就能让 I/O 线程一直占着 io_lock，别的 vCPU 的设备访问、其他后端、
  * monitor 全部停住。
  *
@@ -165,7 +165,9 @@ struct virtio_dev {
     struct virtio_queue queues[VIRTIO_MAX_QUEUES];
 };
 
-/* 初始化队列并把每个队列的 eventfd 登记到事件循环，必须在 evl_start 之前 */
+/* 初始化队列并把每个队列的 eventfd 登记到事件循环，必须在 evl_start 之前。设备回到
+ * 复位后的状态，但 transport 的状态由 transport 自己初始化：它要先有 kick eventfd
+ * 才能注册到总线，注册之后才能碰中断 */
 int  virtio_init(struct virtio_dev *vd, struct vmm_vm *vm,
                  struct event_loop *loop);
 

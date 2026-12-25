@@ -80,14 +80,15 @@ static void msi_deliver(struct pci_device *d, const char *what, uint64_t addr,
 
 void pci_msi_notify(struct pci_device *d)
 {
-    if (!pci_msi_enabled(d)) {
-        vmm_err("pci 00:%02x.0 %s: pci_msi_notify with MSI disabled",
-                d->slot, d->name);
-        return;
-    }
+    lock_take(&d->irq_lock);
     /* 数据寄存器只有 16 位，消息的高 16 位恒为 0（第 6.8.3.4 节）；
      * MME 为 0，设备不改数据的低位（第 6.8.1.6 节） */
-    msi_deliver(d, "MSI", msi_addr(d), cfg_get(d, MSI_DATA(d), 2));
+    if (pci_msi_enabled(d))
+        msi_deliver(d, "MSI", msi_addr(d), cfg_get(d, MSI_DATA(d), 2));
+    else
+        vmm_err("pci 00:%02x.0 %s: pci_msi_notify with MSI disabled",
+                d->slot, d->name);
+    lock_release(&d->irq_lock);
 }
 
 /* ------------------------------------------------------------------ */
@@ -127,10 +128,9 @@ static void msix_irqfd_detach(struct pci_device *d, unsigned n)
      * 里换成别的 eventfd。失败的 ioctl 已带 errno 记了日志 */
     gsi_route_irqfd(d->bus->vm, f->gsi, f->fd, false);
     f->attached = false;
+    d->irqfds_changed = true;
     vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd detached from GSI %d",
             d->slot, d->name, n, f->gsi);
-    if (d->msix_irqfd_changed)
-        d->msix_irqfd_changed(d);
 }
 
 /* 第一次该挂上时建 eventfd、分 GSI */
@@ -181,10 +181,19 @@ static void msix_irqfd_sync(struct pci_device *d, unsigned n)
     if (f->attached || gsi_route_irqfd(vm, f->gsi, f->fd, true) != VMM_OK)
         return;
     f->attached = true;
+    d->irqfds_changed = true;
     vmm_dbg("pci 00:%02x.0 %s: MSI-X entry %u irqfd attached to GSI %d, "
             "address 0x%llx data 0x%x", d->slot, d->name, n, f->gsi,
             (unsigned long long)addr, e->data);
-    if (d->msix_irqfd_changed)
+}
+
+void irq_release(struct pci_device *d)
+{
+    bool changed = d->irqfds_changed;
+
+    d->irqfds_changed = false;
+    lock_release(&d->irq_lock);
+    if (changed && d->msix_irqfd_changed)
         d->msix_irqfd_changed(d);
 }
 
@@ -252,7 +261,7 @@ void msix_flush(struct pci_device *d)
     }
 }
 
-void pci_msix_notify(struct pci_device *d, unsigned n)
+void pci_msix_notify_locked(struct pci_device *d, unsigned n)
 {
     if (n >= d->msix_vectors || !pci_msix_enabled(d)) {
         vmm_err("pci 00:%02x.0 %s: pci_msix_notify(%u) with %u entries, MSI-X %s",
@@ -267,6 +276,13 @@ void pci_msix_notify(struct pci_device *d, unsigned n)
     msix_send(d, n);
 }
 
+void pci_msix_notify(struct pci_device *d, unsigned n)
+{
+    lock_take(&d->irq_lock);
+    pci_msix_notify_locked(d, n);
+    lock_release(&d->irq_lock);
+}
+
 void pci_msix_clear_pending(struct pci_device *d, unsigned n)
 {
     if (n >= d->msix_vectors) {
@@ -274,7 +290,9 @@ void pci_msix_clear_pending(struct pci_device *d, unsigned n)
                 d->slot, d->name, n, d->msix_vectors);
         return;
     }
+    lock_take(&d->irq_lock);
     d->msix_pba &= ~(1ULL << n);
+    lock_release(&d->irq_lock);
 }
 
 /* 复位状态：每一项都屏蔽，地址和数据为 0，没有 pending（第 6.8.2.6 至
@@ -289,12 +307,19 @@ void msix_reset(struct pci_device *d)
     d->msix_pba = 0;
     d->msix_was_enabled = false;
     d->msix_bad_access_logged = false;
+    for (n = 0; n < d->msix_vectors; n++)
+        msix_irqfd_detach(d, n);
+}
+
+/* 摘下期间内核后端写进来的计数，KVM 会在下次挂上时补发（KVM_IRQFD 挂上时发现
+ * eventfd 已有计数就注入）。复位时那是复位之前的通知，读掉 */
+void msix_irqfd_drain(struct pci_device *d)
+{
+    unsigned n;
+
     for (n = 0; n < d->msix_vectors; n++) {
         uint64_t stale;
 
-        msix_irqfd_detach(d, n);
-        /* 摘下期间内核后端写进来的计数，KVM 会在下次挂上时补发（KVM_IRQFD
-         * 挂上时发现 eventfd 已有计数就注入）。那是复位之前的通知，读掉 */
         if (d->msix_irqfds[n].fd >= 0 &&
             read(d->msix_irqfds[n].fd, &stale, sizeof(stale)) < 0 && errno != EAGAIN)
             vmm_err("pci 00:%02x.0 %s: MSI-X entry %u: read(irqfd) failed: %s",
@@ -403,10 +428,12 @@ static int msix_bar_read(void *opaque, uint64_t off, uint32_t size, void *data)
         memset(data, 0xFF, size);
         return VMM_OK;
     }
+    lock_take(&d->irq_lock);
     for (i = 0; i < size; i += 4) {
         v = msix_dword_read(d, (uint32_t)off + i);
         memcpy((uint8_t *)data + i, &v, 4);
     }
+    lock_release(&d->irq_lock);
     return VMM_OK;
 }
 
@@ -418,10 +445,12 @@ static int msix_bar_write(void *opaque, uint64_t off, uint32_t size,
 
     if (!msix_access_ok(d, off, size, true))
         return VMM_OK;
+    lock_take(&d->irq_lock);
     for (i = 0; i < size; i += 4) {
         memcpy(&v, (const uint8_t *)data + i, 4);
         msix_dword_write(d, (uint32_t)off + i, v);
     }
+    irq_release(d);
     return VMM_OK;
 }
 

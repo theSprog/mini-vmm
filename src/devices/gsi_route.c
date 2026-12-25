@@ -58,7 +58,7 @@ int gsi_route_set_base(struct vmm_vm *vm, const struct kvm_irq_routing_entry *ba
                 GSI_ROUTE_MAX_BASE, GSI_ROUTE_MSI_BASE);
         return VMM_ERR_INVAL;
     }
-    pthread_mutex_lock(&r->lock);
+    lock_take(&r->lock);
     memcpy(old, r->base, sizeof(old));
     old_nr = r->nr_base;
     memcpy(r->base, base, nr * sizeof(base[0]));
@@ -68,7 +68,7 @@ int gsi_route_set_base(struct vmm_vm *vm, const struct kvm_irq_routing_entry *ba
         memcpy(r->base, old, sizeof(old));
         r->nr_base = old_nr;
     }
-    pthread_mutex_unlock(&r->lock);
+    lock_release(&r->lock);
     return ret;
 }
 
@@ -81,7 +81,7 @@ int gsi_route_create(struct vmm_vm *vm, const struct kvm_irq_routing_entry *base
     r = calloc(1, sizeof(*r));
     if (!r)
         return VMM_ERR_NOMEM;
-    pthread_mutex_init(&r->lock, NULL);
+    lock_init(&r->lock, LOCK_GSI, "gsi_router");
     r->vm_fd = vm->vm_fd;
     vm->gsi = r;
     ret = gsi_route_set_base(vm, base, nr);
@@ -96,7 +96,7 @@ void gsi_route_destroy(struct vmm_vm *vm)
 
     if (!r)
         return;
-    pthread_mutex_destroy(&r->lock);
+    lock_destroy(&r->lock);
     free(r);
     vm->gsi = NULL;
 }
@@ -109,9 +109,9 @@ int gsi_route_msi_alloc(struct vmm_vm *vm)
 
     if (!r)
         return VMM_ERR_UNSUPPORTED;
-    pthread_mutex_lock(&r->lock);
+    lock_take(&r->lock);
     if (r->nr_msi == GSI_ROUTE_MAX_MSI) {
-        pthread_mutex_unlock(&r->lock);
+        lock_release(&r->lock);
         vmm_err("gsi-route: all %u MSI routes are in use", GSI_ROUTE_MAX_MSI);
         return VMM_ERR_NOMEM;
     }
@@ -120,7 +120,7 @@ int gsi_route_msi_alloc(struct vmm_vm *vm)
     memset(e, 0, sizeof(*e));
     e->gsi  = (uint32_t)gsi;
     e->type = KVM_IRQ_ROUTING_MSI;
-    pthread_mutex_unlock(&r->lock);
+    lock_release(&r->lock);
     return gsi;
 }
 
@@ -130,9 +130,9 @@ int gsi_route_msi_set(struct vmm_vm *vm, int gsi, uint64_t addr, uint32_t data)
     struct kvm_irq_routing_entry *e;
     int ret = VMM_OK;
 
-    pthread_mutex_lock(&r->lock);
+    lock_take(&r->lock);
     if (gsi < GSI_ROUTE_MSI_BASE || gsi >= GSI_ROUTE_MSI_BASE + (int)r->nr_msi) {
-        pthread_mutex_unlock(&r->lock);
+        lock_release(&r->lock);
         vmm_err("gsi-route: GSI %d is not an allocated MSI route", gsi);
         return VMM_ERR_INVAL;
     }
@@ -148,7 +148,7 @@ int gsi_route_msi_set(struct vmm_vm *vm, int gsi, uint64_t addr, uint32_t data)
         if (ret != VMM_OK)
             *e = old;
     }
-    pthread_mutex_unlock(&r->lock);
+    lock_release(&r->lock);
     return ret;
 }
 
@@ -172,8 +172,8 @@ void gsi_route_report(struct vmm_vm *vm, FILE *out)
 {
     struct gsi_router *r = vm->gsi;
 
-    pthread_mutex_lock(&r->lock);
+    lock_take(&r->lock);
     fprintf(out, "gsi routing: %u base entries, %u MSI routes (GSI %u-), %llu commits\n",
             r->nr_base, r->nr_msi, GSI_ROUTE_MSI_BASE, (unsigned long long)r->commits);
-    pthread_mutex_unlock(&r->lock);
+    lock_release(&r->lock);
 }

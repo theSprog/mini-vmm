@@ -112,7 +112,7 @@ src/
   reset.c  power.c      整机复位与上电状态；ACPI 关机与复位请求
   mem.c  mem_backend.c  guest 内存区域与 GPA → HVA；承载 guest RAM 的 host 内存（--mem-backend）
   mem_plug.c            运行中按块插拔的内存，通知持有 guest 内存映射的后端
-  io_bus.c  io_lock.c   PIO/MMIO 地址表与分发；设备大锁及 I/O 线程对 vCPU 的让出
+  io_bus.c  lock.c      PIO/MMIO 地址表与分发；带层级检查和让出的锁
   kvm_wrappers.c        KVM ioctl 封装
   unix_listen.c         在一个路径上监听 unix socket
   log.c                 日志

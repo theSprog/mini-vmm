@@ -241,11 +241,11 @@ static void edu_on_wake(void *opaque, int fd, uint32_t events)
             vmm_err("edu: read(eventfd) failed: %s", strerror(errno));
         return;
     }
-    pthread_mutex_lock(&e->vm->io_lock);
+    lock_take(&e->vm->io_lock);
     /* 复位可能已经丢弃了这条命令 */
     if (e->dma_cmd & EDU_DMA_CMD_START)
         edu_run_dma(e);
-    pthread_mutex_unlock(&e->vm->io_lock);
+    lock_release(&e->vm->io_lock);
 }
 
 void edu_reset(void *opaque)

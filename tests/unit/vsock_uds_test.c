@@ -436,11 +436,11 @@ static void case_ends(void)
 static void *close_all(void *arg)
 {
     (void)arg;
-    pthread_mutex_lock(&g_vm.io_lock);
+    lock_take(&g_vm.io_lock);
     ops->close(g_conn[0].s);
     ops->close(g_conn[1].s);
     ops->listen(&g_u, false);
-    pthread_mutex_unlock(&g_vm.io_lock);
+    lock_release(&g_vm.io_lock);
     return NULL;
 }
 
@@ -511,7 +511,7 @@ int main(int argc, char **argv)
     if (!mkdtemp(g_dir) || (g_ep = epoll_create1(0)) < 0)
         return 2;
     snprintf(g_path, sizeof(g_path), "%s/v", g_dir);
-    pthread_mutex_init(&g_vm.io_lock, NULL);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     if (vsock_uds_open(&g_u) != VMM_OK) {
         fprintf(stderr, "%s\n", g_last_log);
         return 2;

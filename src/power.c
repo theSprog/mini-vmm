@@ -106,14 +106,14 @@ static int cmd_system_powerdown(struct mon_req *req, int argc, char **argv)
     (void)argc; (void)argv;
     if (!g_power.vm)
         return mon_err(req, "no ACPI power button (bare payload mode)");
-    pthread_mutex_lock(&g_power.vm->io_lock);
+    lock_take(&g_power.vm->io_lock);
     acpi_pm_press_power_button(pm);
     sts = pm->sts;
     en  = pm->en;
     sci = pm->sci;
     presses = pm->pwrbtn_presses;
     raises  = pm->sci_raises;
-    pthread_mutex_unlock(&g_power.vm->io_lock);
+    lock_release(&g_power.vm->io_lock);
 
     vmm_info("acpi: power button pressed (PM1_STS=0x%04x PM1_EN=0x%04x SCI=%d)",
              sts, en, sci);

@@ -45,7 +45,8 @@
  * device-specific configuration 例外，它的字段布局由设备类型决定，任意宽度
  * 都按字节拷贝。
  *
- * 所有回调都在持 vm->io_lock 时运行。
+ * 寄存器访问都在持 vm->io_lock 时运行；队列通知可能在别的线程上发出，中断状态由 PCI
+ * 设备的 irq_lock 保护。
  *
  * 参考：OASIS VirtIO 1.3 第 4.1 节（Virtio Over PCI Bus）；linux/virtio_pci.h。
  */

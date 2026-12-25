@@ -26,7 +26,7 @@
 #include "vmm.h"
 #include "memory.h"
 #include "opts.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "io/event_loop.h"
 #include "boot/boot_devices.h"
 #include "devices/device.h"
@@ -321,7 +321,7 @@ static void world_init(void)
     struct opts o;
 
     g_vm.kvm_fd = g_vm.vm_fd = -1;
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
     g_vcpu.vm = &g_vm;
     g_vcpu.fd = -1;
 

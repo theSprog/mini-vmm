@@ -86,14 +86,20 @@ void msi_setup(struct pci_device *d, unsigned *link, unsigned *pos);
 void msix_cap_setup(struct pci_device *d, unsigned *link, unsigned *pos);
 int  msix_bar_claim(struct pci_device *d);
 
+/* 放开 irq_lock。持锁期间有 irqfd 挂上或摘下时接着调设备的 msix_irqfd_changed。
+ * 会改动 irqfd 的地方都用它放锁 */
+void irq_release(struct pci_device *d);
+
 /* 配置空间写之后：MSI / MSI-X Enable 的切换记日志，irqfd 跟着 table 和
- * 屏蔽状态走，解除屏蔽时补发挂起的消息 */
+ * 屏蔽状态走，解除屏蔽时补发挂起的消息。都持 irq_lock */
 void msi_note_enable(struct pci_device *d);
 void msix_note_enable(struct pci_device *d);
 void msix_irqfd_sync_all(struct pci_device *d);
 void msix_flush(struct pci_device *d);
 
-/* 复位时：table 和 PBA 回到初值，摘下 irqfd */
+/* 复位时：table 和 PBA 回到初值，摘下 irqfd，持 irq_lock；放锁之后读掉 irqfd 里
+ * 剩下的计数 */
 void msix_reset(struct pci_device *d);
+void msix_irqfd_drain(struct pci_device *d);
 
 #endif /* PCI_PCI_INTERNAL_H */

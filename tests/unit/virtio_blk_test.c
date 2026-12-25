@@ -22,7 +22,7 @@
 #include <linux/virtio_config.h>
 
 #include "vmm.h"
-#include "io_lock.h"
+#include "lock.h"
 #include "opts.h"
 #include "block/blockdev.h"
 #include "io/event_loop.h"
@@ -846,7 +846,7 @@ int main(int argc, char **argv)
     }
     snprintf(g_img, sizeof(g_img), "%s/disk.img", g_dir);
     image_fill(SECTORS * 512);
-    io_lock_init(&g_vm);
+    lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
 
     case_config();
     case_framing();

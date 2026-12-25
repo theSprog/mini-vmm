@@ -164,7 +164,7 @@ static int serial_read(void *opaque, uint64_t off, uint32_t size, void *data)
         return VMM_OK;
     }
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     switch (off) {
     case UART_RX:
         if (s->lcr & UART_LCR_DLAB) {
@@ -203,7 +203,7 @@ static int serial_read(void *opaque, uint64_t off, uint32_t size, void *data)
         break;
     }
     update_irq(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
 
     *(uint8_t *)data = v;
     return VMM_OK;
@@ -218,7 +218,7 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
     if (size != 1)
         return VMM_OK;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     switch (off) {
     case UART_TX:
         if (s->lcr & UART_LCR_DLAB) {
@@ -263,7 +263,7 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
         break;
     }
     update_irq(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
     return VMM_OK;
 }
 
@@ -287,7 +287,7 @@ int serial8250_init(struct serial8250 *s, int out_fd)
     s->out_fd = out_fd;
     s->irq    = -1;
     serial_power_on(s);
-    pthread_mutex_init(&s->lock, NULL);
+    lock_init(&s->lock, LOCK_SERIAL, "serial8250");
     return VMM_OK;
 }
 
@@ -295,11 +295,11 @@ void serial8250_reset(void *opaque)
 {
     struct serial8250 *s = opaque;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     serial_power_on(s);
     update_irq(s);
     rx_notify(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
 }
 
 int serial8250_attach(struct vmm_vm *vm, struct serial8250 *s,
@@ -324,7 +324,7 @@ size_t serial8250_receive(struct serial8250 *s, const uint8_t *buf, size_t len)
 {
     size_t n = 0;
 
-    pthread_mutex_lock(&s->lock);
+    lock_take(&s->lock);
     while (n < len && !(s->mcr & UART_MCR_LOOP)) {
         uint32_t next = (s->rx_head + 1) % SERIAL_RX_BUF;
 
@@ -334,6 +334,6 @@ size_t serial8250_receive(struct serial8250 *s, const uint8_t *buf, size_t len)
         s->rx_head = next;
     }
     update_irq(s);
-    pthread_mutex_unlock(&s->lock);
+    lock_release(&s->lock);
     return n;
 }
