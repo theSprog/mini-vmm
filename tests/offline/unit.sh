@@ -64,11 +64,15 @@ head1 "回归：曾经让加载器崩掉的输入"
 
 local f bin
 for f in "$ROOT"/tests/fuzz/regress/*.bin; do
-    [ -e "$f" ] || { skip_case "regress" "tests/fuzz/regress 里没有输入"; break; }
     case "$(basename "$f")" in
     elf-*) bin="$ROOT/build/fuzz/elf_loader_fuzz" ;;
     bz-*)  bin="$ROOT/build/fuzz/bzimage_fuzz" ;;
-    *)     continue ;;
+    vq-*)  bin="$ROOT/build/fuzz/virtqueue_fuzz" ;;
+    *)     # 目录里没有输入时也走到这里，$f 是没有展开的通配符
+           begin_case "regress $(basename "$f")"
+           check "no fuzz target takes this input" false
+           end_case
+           continue ;;
     esac
     if [ ! -x "$bin" ]; then
         skip_case "regress $(basename "$f")" "$(basename "$bin") 未构建（需要 clang）"
