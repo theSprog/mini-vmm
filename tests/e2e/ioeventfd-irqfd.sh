@@ -140,8 +140,10 @@ if [ "$fp" = on ]; then
         test "${last:-0}" -gt "${first:-0}"
 else
     expect_has "virtio-blk-pci: queue notifications via MMIO exits, MSI-X via KVM_SIGNAL_MSI"
-    check "bar0 write exits (${bar0_w:-none}) at least the completions (${blk_irqs:-none})" \
-        test "${bar0_w:-0}" -ge "${blk_irqs:-1}"
+    # 次数不会正好相等：设备处理队列期间不要求通知，这时提交的请求没有 exit，但有中断。
+    # host 越忙这样的请求越多。这里只要和快路差着量级
+    check "bar0 write exits (${bar0_w:-none}) at least half of the completions (${blk_irqs:-none})" \
+        test $(( ${bar0_w:-0} * 2 )) -ge "${blk_irqs:-1}"
     expect_re '^  00:01\.0 virtio-blk-pci: MSI-X via KVM_SIGNAL_MSI, messages sent [1-9][0-9]* \(irqfd 0\)'
     expect_re '^  gsi routing: [0-9]+ base entries, 0 MSI routes'
     # 没有 MSI 路由时改目标 CPU 不碰路由表

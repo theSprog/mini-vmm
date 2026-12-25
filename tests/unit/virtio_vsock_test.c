@@ -490,6 +490,26 @@ static void case_connect_timeout(void)
     CHECK(!s->closed, "an answer cancels the deadline");
 }
 
+static void case_two_deadlines(void)
+{
+    struct vsock_stream *first, *second;
+    unsigned ms = g_s.proto.timeout_ms;
+    uint32_t p1, p2;
+
+    T_CASE("two connects time out one after the other");
+    restart(4);
+    first = host_asks(80, &p1);
+    /* 期限差得远，机器再忙，定时器为第一条响的时候第二条也没有到期 */
+    g_s.proto.timeout_ms = 15 * ms;
+    second = host_asks(81, &p2);
+    g_s.proto.timeout_ms = ms;
+    wait_timer();
+    expect(RST, p1, 80);
+    expect_reset(second, p2, 81);
+    CHECK(first->closed, "both are closed");
+    CHECK_U64(g_s.proto.nr_conns, 0, "nothing left behind");
+}
+
 /* ------------------------------------------------------------------ */
 /* 用例：流控                                                          */
 /* ------------------------------------------------------------------ */
@@ -1075,6 +1095,7 @@ int main(int argc, char **argv)
     case_small_buffers();
     case_host_connects();
     case_connect_timeout();
+    case_two_deadlines();
     case_credit_to_guest();
     case_credit_from_guest();
     case_order();

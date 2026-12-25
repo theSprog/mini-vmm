@@ -317,7 +317,9 @@ def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1:print_stacktrace=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
-    r = subprocess.run([str(tree / "build" / "tests" / test)], cwd=tree,
+    # 测试自己会发现卡死并记成失败。这个时限只在变异让那个机制也失效时起作用，否则一个
+    # 停不下来的进程会让整轮测试等下去；没有 FAIL 行，结果是 BAD-RED，不会算作抓到
+    r = subprocess.run(["timeout", "-s", "KILL", "180", str(tree / "build" / "tests" / test)], cwd=tree,
                        capture_output=True, text=True, env=env)
     return "run", r.returncode, r.stdout + r.stderr
 

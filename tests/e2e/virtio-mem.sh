@@ -89,6 +89,9 @@ set_size() { echo "$CLIENT $1 'virtio-mem $2 $3' && $(wait_plugged "$1" "$2" "$3
 
 # ---- guest 一侧 ----
 TOTAL='t() { awk "/^MemTotal/{print int(\$2 / 1024)}" /proc/meminfo; }; '
+# 等到整个 guest 恰好有 $1 个内存块在线，每块 128 MiB。驱动先向设备申请、再把内存交给内核
+# 上线，所以设备说插好了的时候 MemTotal 可能还差最后一块。上限兜的是上线失败
+ONLINE='u() { for i in $(seq 200); do [ $(grep -lx online /sys/devices/system/memory/memory*/state | wc -l) = $1 ] && break; usleep 100000; done; }'
 OOMS='o() { awk "/^oom_kill /{print \$2}" /proc/vmstat; }; '
 SHA='s() { sha256sum < $1 | cut -c1-64; }; '
 
@@ -124,23 +127,28 @@ end_case
 # 256 MiB 的 guest，最多再插 512 MiB。文件系统 /m 能用到九成内存，keep 一直留着，fill 用来
 # 把插上的内存写满
 size_tests() {
-local type="$1" back="$2" name="$3" m="$WORK/mon-$2" keep; shift 3
+local type="$1" back="$2" name="$3" m="$WORK/mon-$2" keep blocks=2; shift 3
+case "$*" in *id=n,*) blocks=3 ;; esac      # 开机时的 256 MiB，加上设备 n 的 128 MiB
 
 head1 "改变大小：$name"
 boot --host "$(wait_plugged "$m" m 128)" \
-     --cmd "dmesg -n 1; $TOTAL $SHA echo TOTAL0-\$(t)" \
+     --cmd "dmesg -n 1; $TOTAL $SHA $ONLINE" \
+     --cmd "u $((blocks + 1)); echo TOTAL0-\$(t)" \
      --host "$(set_size "$m" m 512)" \
-     --cmd 'echo TOTAL1-$(t); mkdir /m; mount -t tmpfs -o size=600m none /m; head -c 41943040 /dev/urandom > /m/keep; echo KEEP-$(s /m/keep); dd if=/dev/zero of=/m/fill bs=1M count=440 2>/dev/null; echo FILL-$?' \
+     --cmd "u $((blocks + 4)); echo TOTAL1-\$(t)" \
+     --cmd 'mkdir /m; mount -t tmpfs -o size=600m none /m; head -c 41943040 /dev/urandom > /m/keep; echo KEEP-$(s /m/keep); dd if=/dev/zero of=/m/fill bs=1M count=440 2>/dev/null; echo FILL-$?' \
      --host "$(report_rss RSSFULL); $(report_file FILEFULL 512)" \
      --cmd 'rm /m/fill' \
      --host "$(set_size "$m" m 0)" \
      --host "$(report_rss RSSSMALL); $(report_file FILESMALL 512)" \
      --cmd 'echo TOTAL2-$(t); echo KEEP1-$(s /m/keep); grep -c "System RAM (virtio_mem)" /proc/iomem | sed s/^/RANGES-/' \
      --host "$(set_size "$m" m 256)" \
-     --cmd 'echo TOTAL3-$(t); echo KEEP2-$(s /m/keep)' \
+     --cmd "u $((blocks + 2)); echo TOTAL3-\$(t)" \
+     --cmd 'echo KEEP2-$(s /m/keep)' \
      --cmd 'reboot -f' \
      --host "$(wait_plugged "$m" m 256)" \
-     --cmd "dmesg -n 1; $TOTAL echo TOTAL4-\$(t)" \
+     --cmd "dmesg -n 1; $TOTAL $ONLINE" \
+     --cmd "u $((blocks + 2)); echo TOTAL4-\$(t)" \
      --stop 'poweroff -f' \
      -- "$VMM" --mode linux --smp 2 --mem 256M --mem-backend "$back" --monitor "$m" \
         --device "$type,id=m,size=512M,requested-size=128M" "$@" \
