@@ -54,6 +54,36 @@ void vmm_device_list_types(FILE *f)
         fprintf(f, "  %-18s %s\n", sorted[i]->name, sorted[i]->desc);
 }
 
+/* 段里在 i 之前的类型是否已经给出过同一个函数 */
+static bool monitor_seen(size_t i)
+{
+    size_t j;
+
+    for (j = 0; j < i; j++)
+        if (__start_vmm_device_types[j]->monitor == __start_vmm_device_types[i]->monitor)
+            return true;
+    return false;
+}
+
+int vmm_device_monitor_register(struct monitor *m)
+{
+    size_t i;
+    int r;
+
+    for (i = 0; i < NR_DEVICE_TYPES; i++) {
+        const struct vmm_device_type *t = __start_vmm_device_types[i];
+
+        if (!t->monitor || monitor_seen(i))
+            continue;
+        r = t->monitor(m);
+        if (r != VMM_OK) {
+            vmm_err("%s: cannot register its monitor commands", t->name);
+            return r;
+        }
+    }
+    return VMM_OK;
+}
+
 /* 类型自己的属性，加上每种设备都有的 id */
 static int check_keys(const struct opts *o, const struct vmm_device_type *t)
 {

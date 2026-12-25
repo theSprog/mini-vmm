@@ -142,39 +142,6 @@ void virtio_balloon_stop(void)
     lock_release(&g_balloon->vm->io_lock);
 }
 
-#define BALLOON_PROPS "deflate-on-oom", "free-page-reporting"
-
-static const char *const balloon_pci_props[] = {
-    "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, BALLOON_PROPS, NULL
-};
-
-static const char *const balloon_mmio_props[] = {
-    "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, BALLOON_PROPS, NULL
-};
-
-#define BALLOON_DESC "memory balloon: returns guest memory to the host, see the monitor "       \
-                     "commands balloon and info balloon; deflate-on-oom=on lets the guest "     \
-                     "take pages back when it runs out, free-page-reporting=on returns free "   \
-                     "pages all the time"
-
-VMM_DEVICE_TYPE(virtio_balloon_pci_device_type) = {
-    .name   = "virtio-balloon-pci",
-    .desc   = "virtio (modern virtio-pci) " BALLOON_DESC,
-    .props  = balloon_pci_props,
-    .create = balloon_pci_create,
-    .attach = balloon_attach,
-    .reset  = balloon_dev_reset,
-};
-
-VMM_DEVICE_TYPE(virtio_balloon_mmio_device_type) = {
-    .name   = "virtio-balloon-mmio",
-    .desc   = "virtio (virtio-mmio) " BALLOON_DESC,
-    .props  = balloon_mmio_props,
-    .create = balloon_mmio_create,
-    .attach = balloon_attach,
-    .reset  = balloon_dev_reset,
-};
-
 /* ------------------------------------------------------------------ */
 /* monitor                                                             */
 /* ------------------------------------------------------------------ */
@@ -279,7 +246,7 @@ static int info_balloon(struct mon_req *req, int argc, char **argv)
     return MON_OK;
 }
 
-int virtio_balloon_monitor_register(struct monitor *m)
+static int balloon_monitor(struct monitor *m)
 {
     const struct mon_cmd cmd = {
         "balloon", "<MiB>", "ask the guest to give back all memory above this size", 1, 1,
@@ -293,3 +260,42 @@ int virtio_balloon_monitor_register(struct monitor *m)
 
     return r == VMM_OK ? monitor_register(m, MON_INFO, &info) : r;
 }
+
+/* ------------------------------------------------------------------ */
+/* 类型                                                                */
+/* ------------------------------------------------------------------ */
+
+#define BALLOON_PROPS "deflate-on-oom", "free-page-reporting"
+
+static const char *const balloon_pci_props[] = {
+    "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, BALLOON_PROPS, NULL
+};
+
+static const char *const balloon_mmio_props[] = {
+    "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, BALLOON_PROPS, NULL
+};
+
+#define BALLOON_DESC "memory balloon: returns guest memory to the host, see the monitor "       \
+                     "commands balloon and info balloon; deflate-on-oom=on lets the guest "     \
+                     "take pages back when it runs out, free-page-reporting=on returns free "   \
+                     "pages all the time"
+
+VMM_DEVICE_TYPE(virtio_balloon_pci_device_type) = {
+    .name   = "virtio-balloon-pci",
+    .desc   = "virtio (modern virtio-pci) " BALLOON_DESC,
+    .props  = balloon_pci_props,
+    .create = balloon_pci_create,
+    .attach = balloon_attach,
+    .reset  = balloon_dev_reset,
+    .monitor = balloon_monitor,
+};
+
+VMM_DEVICE_TYPE(virtio_balloon_mmio_device_type) = {
+    .name   = "virtio-balloon-mmio",
+    .desc   = "virtio (virtio-mmio) " BALLOON_DESC,
+    .props  = balloon_mmio_props,
+    .create = balloon_mmio_create,
+    .attach = balloon_attach,
+    .reset  = balloon_dev_reset,
+    .monitor = balloon_monitor,
+};

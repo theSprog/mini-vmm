@@ -480,7 +480,7 @@ int main(int argc, char **argv)
     mem_add_listener(&g_vm, &l);
     virtio_mem_init(&g_m, "mem", &g_vm, BASE, BLK);
     drv_attach(&g_m.vd);
-    virtio_mem_monitor_register(NULL);
+    CHECK_U64((uint64_t)virtio_mem_pci_device_type.monitor(NULL), VMM_OK, "register");
 
     case_identity();
     case_requests();

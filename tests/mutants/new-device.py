@@ -49,6 +49,22 @@ MUTANTS = [
         tests=["device_test"],
     ),
     dict(
+        name="commands-registered-per-type",
+        breaks="the types of one device share a monitor hook, which runs once",
+        file=DEV,
+        old="        if (!t->monitor || monitor_seen(i))",
+        new="        (void)monitor_seen;\n        if (!t->monitor)",
+        tests=["device_test"],
+    ),
+    dict(
+        name="monitor-error-dropped",
+        breaks="a failed registration stops the start",
+        file=DEV,
+        old="            return r;\n        }\n    }\n    return VMM_OK;",
+        new="        }\n    }\n    return VMM_OK;",
+        tests=["device_test"],
+    ),
+    dict(
         name="unknown-key-ignored",
         breaks="a misspelt property is reported",
         file=DEV,

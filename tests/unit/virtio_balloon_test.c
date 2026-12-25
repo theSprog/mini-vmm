@@ -549,7 +549,7 @@ static void case_no_device(void)
     struct mon_req r;
 
     T_CASE("commands without a device");
-    virtio_balloon_monitor_register(NULL);
+    CHECK_U64((uint64_t)virtio_balloon_pci_device_type.monitor(NULL), VMM_OK, "register");
     CHECK_U64((uint64_t)mon_run(&r, &g_cmd, "5"), MON_ERR, "balloon");
     CHECK(strstr(r.err, "no virtio-balloon device"), "%s", r.err);
     mon_done(&r);

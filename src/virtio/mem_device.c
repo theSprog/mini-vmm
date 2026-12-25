@@ -113,38 +113,6 @@ static void mem_dev_reset(void *dev)
     virtio_mem_system_reset(&d->mem);
 }
 
-#define MEM_PROPS "size", "requested-size", "block-size"
-
-static const char *const mem_pci_props[] = {
-    "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, MEM_PROPS, NULL
-};
-
-static const char *const mem_mmio_props[] = {
-    "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, MEM_PROPS, NULL
-};
-
-#define MEM_DESC "memory that can be added and removed while the guest runs: id= and size= (the " \
-                 "most it can hold) are required, requested-size= is plugged from the start, "    \
-                 "see the monitor command virtio-mem"
-
-VMM_DEVICE_TYPE(virtio_mem_pci_device_type) = {
-    .name   = "virtio-mem-pci",
-    .desc   = "virtio (modern virtio-pci) " MEM_DESC,
-    .props  = mem_pci_props,
-    .create = mem_pci_create,
-    .attach = mem_attach,
-    .reset  = mem_dev_reset,
-};
-
-VMM_DEVICE_TYPE(virtio_mem_mmio_device_type) = {
-    .name   = "virtio-mem-mmio",
-    .desc   = "virtio (virtio-mmio) " MEM_DESC,
-    .props  = mem_mmio_props,
-    .create = mem_mmio_create,
-    .attach = mem_attach,
-    .reset  = mem_dev_reset,
-};
-
 /* ------------------------------------------------------------------ */
 /* monitor                                                             */
 /* ------------------------------------------------------------------ */
@@ -192,7 +160,7 @@ static int info_virtio_mem(struct mon_req *req, int argc, char **argv)
     return MON_OK;
 }
 
-int virtio_mem_monitor_register(struct monitor *m)
+static int mem_monitor(struct monitor *m)
 {
     const struct mon_cmd cmd = {
         "virtio-mem", "<id> <MiB>", "ask the guest to use this much memory of a virtio-mem device",
@@ -206,3 +174,41 @@ int virtio_mem_monitor_register(struct monitor *m)
 
     return r == VMM_OK ? monitor_register(m, MON_INFO, &info) : r;
 }
+
+/* ------------------------------------------------------------------ */
+/* 类型                                                                */
+/* ------------------------------------------------------------------ */
+
+#define MEM_PROPS "size", "requested-size", "block-size"
+
+static const char *const mem_pci_props[] = {
+    "driver", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, MEM_PROPS, NULL
+};
+
+static const char *const mem_mmio_props[] = {
+    "driver", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, MEM_PROPS, NULL
+};
+
+#define MEM_DESC "memory that can be added and removed while the guest runs: id= and size= (the " \
+                 "most it can hold) are required, requested-size= is plugged from the start, "    \
+                 "see the monitor command virtio-mem"
+
+VMM_DEVICE_TYPE(virtio_mem_pci_device_type) = {
+    .name   = "virtio-mem-pci",
+    .desc   = "virtio (modern virtio-pci) " MEM_DESC,
+    .props  = mem_pci_props,
+    .create = mem_pci_create,
+    .attach = mem_attach,
+    .reset  = mem_dev_reset,
+    .monitor = mem_monitor,
+};
+
+VMM_DEVICE_TYPE(virtio_mem_mmio_device_type) = {
+    .name   = "virtio-mem-mmio",
+    .desc   = "virtio (virtio-mmio) " MEM_DESC,
+    .props  = mem_mmio_props,
+    .create = mem_mmio_create,
+    .attach = mem_attach,
+    .reset  = mem_dev_reset,
+    .monitor = mem_monitor,
+};

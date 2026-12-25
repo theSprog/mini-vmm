@@ -91,13 +91,7 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
     if (r == VMM_OK && m->pci.vm)
         r = chardev_monitor_register(mon, loop);
     if (r == VMM_OK && m->pci.vm)
-        r = virtio_serial_monitor_register(mon);
-    if (r == VMM_OK && m->pci.vm)
-        r = virtio_vsock_monitor_register(mon);
-    if (r == VMM_OK && m->pci.vm)
-        r = virtio_balloon_monitor_register(mon);
-    if (r == VMM_OK && m->pci.vm)
-        r = virtio_mem_monitor_register(mon);
+        r = vmm_device_monitor_register(mon);
     if (r == VMM_OK && m->pci.vm)
         r = virtio_faults_monitor_register(mon, m->vm);
     if (r == VMM_OK)

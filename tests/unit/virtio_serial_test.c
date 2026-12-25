@@ -23,6 +23,7 @@
 
 #include "vmm.h"
 #include "opts.h"
+#include "monitor.h"
 #include "io/event_loop.h"
 #include "chardev/chardev.h"
 #include "virtio/bind.h"
@@ -116,6 +117,13 @@ int  virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, con
     b->name = name;
     return VMM_OK;
 }
+
+int monitor_register(struct monitor *m, enum mon_table t, const struct mon_cmd *c)
+{
+    (void)m; (void)t; (void)c;
+    abort();
+}
+FILE *mon_out(struct mon_req *r) { (void)r; abort(); }
 
 static unsigned g_notify[VIRTIO_MAX_QUEUES];
 static unsigned g_notify_config;

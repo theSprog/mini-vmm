@@ -1,6 +1,4 @@
-/* src/virtio/serial_monitor.c — monitor 的 info virtio-serial
- *
- * 和 serial.c 分开放：serial.c 被单元测试单独链接，那里没有 monitor。 */
+/* src/virtio/serial_monitor.c — monitor 的 info virtio-serial */
 #include "vmm.h"
 #include "monitor.h"
 #include "virtio/serial.h"

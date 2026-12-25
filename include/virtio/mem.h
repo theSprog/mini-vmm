@@ -43,7 +43,6 @@
 #include "virtio/msgq.h"
 #include "virtio/virtio.h"
 
-struct monitor;
 
 /* 请求一次一个，驱动等到应答才发下一个 */
 #define VIRTIO_MEM_QUEUE_SIZE 128
@@ -74,8 +73,5 @@ void virtio_mem_system_reset(struct virtio_mem *m);
  *   block-size=       默认 2M。越小，guest 越容易腾出整块；后端的映射和请求也越多 */
 extern const struct vmm_device_type virtio_mem_pci_device_type;
 extern const struct vmm_device_type virtio_mem_mmio_device_type;
-
-/* monitor 的 virtio-mem 和 info virtio-mem */
-int virtio_mem_monitor_register(struct monitor *m);
 
 #endif /* VMM_VIRTIO_MEM_H */

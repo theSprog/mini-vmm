@@ -754,6 +754,7 @@ VMM_DEVICE_TYPE(virtio_serial_pci_device_type) = {
     .create = ser_pci_create,
     .attach = ser_attach,
     .reset  = ser_dev_reset,
+    .monitor = virtio_serial_monitor_register,
 };
 
 VMM_DEVICE_TYPE(virtio_serial_mmio_device_type) = {
@@ -764,6 +765,7 @@ VMM_DEVICE_TYPE(virtio_serial_mmio_device_type) = {
     .create = ser_mmio_create,
     .attach = ser_attach,
     .reset  = ser_dev_reset,
+    .monitor = virtio_serial_monitor_register,
 };
 
 /* ------------------------------------------------------------------ */

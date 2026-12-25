@@ -64,17 +64,28 @@ static int t_attach(const struct vmm_device *d, const struct vmm_attach_ctx *ctx
 }
 
 static void t_reset(void *dev) { (void)dev; }
+
+static struct monitor *g_mon;
+static int g_mon_calls, g_mon_result;
+
+static int t_monitor(struct monitor *m)
+{
+    g_mon = m;
+    g_mon_calls++;
+    return g_mon_result;
+}
+
 static void t_unplug(const struct vmm_device *d) { (void)d; }
 
 static const char *const t_props[] = { "driver", "size", "drive", "netdev", "chardev", "iothreads", NULL };
 
 VMM_DEVICE_TYPE(zeta_type) = {
     .name = "zeta", .desc = "last in the list", .props = t_props,
-    .create = t_create, .attach = t_attach, .reset = t_reset,
+    .create = t_create, .attach = t_attach, .reset = t_reset, .monitor = t_monitor,
 };
 VMM_DEVICE_TYPE(alpha_type) = {
     .name = "alpha", .desc = "can be unplugged", .props = t_props,
-    .create = t_create, .attach = t_attach, .unplug = t_unplug,
+    .create = t_create, .attach = t_attach, .unplug = t_unplug, .monitor = t_monitor,
 };
 VMM_DEVICE_TYPE(twin_a_type) = { .name = "twin", .desc = "one", .props = t_props, .create = t_create };
 VMM_DEVICE_TYPE(twin_b_type) = { .name = "twin", .desc = "other", .props = t_props, .create = t_create };
@@ -176,6 +187,18 @@ static void case_attach(void)
     CHECK(!g_reset_fn, "a type without reset");
 }
 
+static void case_monitor(void)
+{
+    struct monitor *const m = (struct monitor *)&g_dev;
+
+    T_CASE("commands shared by two types are registered once, a failure is reported");
+    CHECK_U64(vmm_device_monitor_register(m), VMM_OK, "register");
+    CHECK_U64((uint64_t)g_mon_calls, 1, "calls");
+    CHECK_PTR(g_mon, m, "monitor");
+    g_mon_result = VMM_ERR_INVAL;
+    CHECK_U64(vmm_device_monitor_register(m), VMM_ERR_INVAL, "the error is passed on");
+}
+
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
@@ -184,5 +207,6 @@ int main(int argc, char **argv)
     case_errors();
     case_hotplug();
     case_attach();
+    case_monitor();
     return T_SUMMARY();
 }

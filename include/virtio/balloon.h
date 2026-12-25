@@ -42,7 +42,6 @@
 #include "devices/device.h"
 #include "virtio/virtio.h"
 
-struct monitor;
 
 #define VIRTIO_BALLOON_QUEUE_SIZE  128
 /* 一个 inflate/deflate 请求最多带的页号数。协议没有规定上限；一个请求在持 io_lock 时一
@@ -103,8 +102,6 @@ bool virtio_balloon_request_stats(struct virtio_balloon *b);
 extern const struct vmm_device_type virtio_balloon_pci_device_type;
 extern const struct vmm_device_type virtio_balloon_mmio_device_type;
 
-/* monitor 的 balloon 和 info balloon */
-int  virtio_balloon_monitor_register(struct monitor *m);
 /* I/O 线程停下之后、monitor_close 之前调用：结束还在等统计的 info balloon */
 void virtio_balloon_stop(void);
 

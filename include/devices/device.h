@@ -22,6 +22,7 @@ struct boot_devices;
 struct blockdev;
 struct chardev;
 struct event_loop;
+struct monitor;
 struct netdev;
 struct opts;
 struct pci_bus;
@@ -57,6 +58,9 @@ struct vmm_device_type {
      * 在 I/O 线程上调用，撤销 attach 做的一切并释放 d->dev。可热插拔的
      * 类型没有 reset：复位回调登记了就撤不掉，它的状态由所在的总线复位 */
     void (*unplug)(const struct vmm_device *d);
+    /* 登记这种设备的 monitor 命令，可选。每个类型都登记，与命令行上有没有这种设备无关，命令
+     * 自己报告没有设备；这样 help 列出的命令不随命令行变。几个类型共用一个函数时只调一次 */
+    int  (*monitor)(struct monitor *m);
 };
 
 /* 定义一个设备类型并登记，写在设备自己的 .c 里：
@@ -108,6 +112,9 @@ int  vmm_device_attach(const struct vmm_device *d,
 
 /* 释放 vmm_device_parse 分配的属性拷贝（不碰 d->dev） */
 void vmm_device_free_props(struct vmm_device *d);
+
+/* 调用各类型的 monitor。失败时已打印原因 */
+int  vmm_device_monitor_register(struct monitor *m);
 
 /* --device help 的输出 */
 void vmm_device_list_types(FILE *f);

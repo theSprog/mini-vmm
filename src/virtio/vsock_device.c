@@ -160,6 +160,47 @@ void virtio_vsock_close_all(void)
     }
 }
 
+/* ------------------------------------------------------------------ */
+/* info vsock                                                          */
+/* ------------------------------------------------------------------ */
+
+static void vsock_report_all(FILE *f)
+{
+    struct vsock_glue *d;
+
+    for (d = g_devices; d; d = d->next) {
+        /* 连接在 host 内核里，本进程看不到 */
+        if (d->vhost) {
+            fprintf(f, "%s: guest-cid %u, handled by vhost-vsock, connections are in the "
+                    "host kernel\n", d->bind.name, d->cid);
+            continue;
+        }
+        lock_take(&d->uds.vm->io_lock);
+        vsock_report(&d->dev.proto, f);
+        lock_release(&d->uds.vm->io_lock);
+    }
+}
+
+static int info_vsock(struct mon_req *req, int argc, char **argv)
+{
+    (void)argc; (void)argv;
+    vsock_report_all(mon_out(req));
+    return MON_OK;
+}
+
+static int vsock_monitor(struct monitor *m)
+{
+    const struct mon_cmd c = {
+        "vsock", "", "connections of each vsock device", 0, 0, info_vsock, NULL,
+    };
+
+    return monitor_register(m, MON_INFO, &c);
+}
+
+/* ------------------------------------------------------------------ */
+/* 类型                                                                */
+/* ------------------------------------------------------------------ */
+
 #define VSOCK_PROPS "guest-cid", "uds-path", "vhost"
 
 static const char *const vsock_pci_props[] = {
@@ -181,6 +222,7 @@ VMM_DEVICE_TYPE(virtio_vsock_pci_device_type) = {
     .create = vsock_pci_create,
     .attach = vsock_attach,
     .reset  = vsock_dev_reset,
+    .monitor = vsock_monitor,
 };
 
 VMM_DEVICE_TYPE(virtio_vsock_mmio_device_type) = {
@@ -190,41 +232,5 @@ VMM_DEVICE_TYPE(virtio_vsock_mmio_device_type) = {
     .create = vsock_mmio_create,
     .attach = vsock_attach,
     .reset  = vsock_dev_reset,
+    .monitor = vsock_monitor,
 };
-
-/* ------------------------------------------------------------------ */
-/* info vsock                                                          */
-/* ------------------------------------------------------------------ */
-
-void virtio_vsock_report(FILE *f)
-{
-    struct vsock_glue *d;
-
-    for (d = g_devices; d; d = d->next) {
-        /* 连接在 host 内核里，本进程看不到 */
-        if (d->vhost) {
-            fprintf(f, "%s: guest-cid %u, handled by vhost-vsock, connections are in the "
-                    "host kernel\n", d->bind.name, d->cid);
-            continue;
-        }
-        lock_take(&d->uds.vm->io_lock);
-        vsock_report(&d->dev.proto, f);
-        lock_release(&d->uds.vm->io_lock);
-    }
-}
-
-static int info_vsock(struct mon_req *req, int argc, char **argv)
-{
-    (void)argc; (void)argv;
-    virtio_vsock_report(mon_out(req));
-    return MON_OK;
-}
-
-int virtio_vsock_monitor_register(struct monitor *m)
-{
-    const struct mon_cmd c = {
-        "vsock", "", "connections of each vsock device", 0, 0, info_vsock, NULL,
-    };
-
-    return monitor_register(m, MON_INFO, &c);
-}

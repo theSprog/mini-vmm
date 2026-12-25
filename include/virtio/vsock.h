@@ -19,14 +19,12 @@
 #ifndef VMM_VIRTIO_VSOCK_H
 #define VMM_VIRTIO_VSOCK_H
 
-#include <stdio.h>
 #include <linux/virtio_vsock.h>
 
 #include "devices/device.h"
 #include "virtio/virtio.h"
 #include "vsock/conn.h"
 
-struct monitor;
 
 enum { VSOCK_RXQ, VSOCK_TXQ, VSOCK_EVENTQ, VSOCK_NR_QUEUES };
 
@@ -56,9 +54,5 @@ extern const struct vmm_device_type virtio_vsock_mmio_device_type;
 
 /* 进程退出、I/O 线程停下之后：关闭连接，删除 socket 文件 */
 void virtio_vsock_close_all(void);
-/* 每个设备和它的连接 */
-void virtio_vsock_report(FILE *f);
-/* monitor 的 info vsock */
-int  virtio_vsock_monitor_register(struct monitor *m);
 
 #endif /* VMM_VIRTIO_VSOCK_H */
