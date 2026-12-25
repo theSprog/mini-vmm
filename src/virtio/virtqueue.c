@@ -505,9 +505,14 @@ void vq_kick_disable(struct vq *q)
         vqp_kick_disable(q);
         return;
     }
-    /* EVENT_IDX 时驱动只在 avail idx 越过 avail_event 时 kick，不更新
-     * avail_event 就等于不再请求 kick；flags 此时由 spec 规定设备不用 */
-    if (!q->cfg.event_idx)
+    /* EVENT_IDX 时 flags 由 spec 规定设备不用，驱动只看 avail_event。只是不再
+     * 更新它不够：vq_kick_enable 之后驱动可能还没有越过它，下一次发布照样 kick。
+     * 所以把它移到离驱动当前位置最远的地方，驱动再发布 32768 项（队列大小的
+     * 上限）以内都不会越过 */
+    if (q->cfg.event_idx)
+        vq_st16(avail_event(q),
+                (uint16_t)(vq_ld16_acquire(&q->split.avail->idx) + 0x8000));
+    else
         vq_st16(&q->split.used->flags, VQ_USED_F_NO_NOTIFY);
 }
 

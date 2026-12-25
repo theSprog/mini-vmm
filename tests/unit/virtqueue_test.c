@@ -492,6 +492,24 @@ static void test_notify_event_idx(void)
     CHECK(need_event(avail_event(&d), d.avail_idx, (uint16_t)(d.avail_idx - 1)),
           "the driver kicks for the next buffer (avail_event %u, avail idx %u)",
           avail_event(&d), d.avail_idx);
+
+    /* 刚请求过 kick 又关掉（复查时发现了新 buffer，或者改为轮询）：驱动还没有
+     * 越过 avail_event，设备必须把它移开，否则下一次发布照样 kick */
+    T_CASE("EVENT_IDX: kick disable takes back a request not used yet");
+    vq_kick_enable(&q);
+    vq_kick_disable(&q);
+    avail_add(&d, 2);
+    CHECK(!need_event(avail_event(&d), d.avail_idx, (uint16_t)(d.avail_idx - 1)),
+          "no kick for the next buffer (avail_event %u, avail idx %u)",
+          avail_event(&d), d.avail_idx);
+    /* 一次发布能放的 buffer 不超过队列大小，上限是 32768 */
+    CHECK(!need_event(avail_event(&d), (uint16_t)(d.avail_idx - 1 + 32768),
+                      (uint16_t)(d.avail_idx - 1)),
+          "no kick for the largest batch a driver can publish");
+    CHECK(vq_kick_enable(&q), "buffers are waiting");
+    avail_add(&d, 3);
+    CHECK(need_event(avail_event(&d), d.avail_idx, (uint16_t)(d.avail_idx - 1)),
+          "enable asks for a kick again");
 }
 
 /* vq_rewind 退回 first 和它之后取出的全部 chain，下次从 first 重新取 */

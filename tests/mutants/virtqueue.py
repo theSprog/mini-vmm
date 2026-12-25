@@ -167,6 +167,24 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="kick-disable-keeps-request",
+        breaks="2.7.10: with EVENT_IDX a kick asked for and not used yet stays "
+               "asked for until avail_event moves away",
+        file=VQ,
+        old="(uint16_t)(vq_ld16_acquire(&q->split.avail->idx) + 0x8000)",
+        new="vq_ld16_acquire(&q->split.avail->idx)",
+        tests=T,
+    ),
+    dict(
+        name="kick-disable-too-near",
+        breaks="a batch may be as large as the queue, up to 32768 buffers, and "
+               "must not reach the avail_event of a device that wants no kick",
+        file=VQ,
+        old="vq_ld16_acquire(&q->split.avail->idx) + 0x8000)",
+        new="vq_ld16_acquire(&q->split.avail->idx) + 0x4000)",
+        tests=T,
+    ),
+    dict(
         name="kick-event-at-last-avail",
         breaks="2.7.10: avail_event asks for the next buffer the driver adds, "
                "not the next one the device will take",
