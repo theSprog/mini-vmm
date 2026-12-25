@@ -5,8 +5,10 @@
  * pthread_kill 是未定义行为（glibc 会访问已经释放的线程栈）。
  *
  * 出错的窗口很短：一个 vCPU 线程看到目标线程还在，正要发信号，目标线程这时结束并被 join。
- * pthread_kill 的替身把窗口撑开：先等目标线程被 join，再判断还能不能发。踢人的一方按约定
- * 挡住了目标线程结束时，这个等待等不到，到时限才继续，所以时限只影响测试的耗时。
+ * pthread_kill 的替身把第一次发信号的窗口撑开：先等目标线程被 join，再判断还能不能发。踢人
+ * 的一方按约定挡住了目标线程结束时，这个等待等不到，到时限才继续，所以时限只影响测试的耗
+ * 时。只撑开第一次，因为每个线程结束之前自己也要踢一遍别人，都等的话目标线程在时限内结束
+ * 不了。
  */
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -25,7 +27,7 @@
 #include "harness.h"
 
 #define NR_VCPUS   4
-#define WINDOW_MS  20
+#define WINDOW_MS  300
 
 int vmm_log_level = -1;
 void vmm_log(int level, const char *file, int line, const char *fmt, ...)
@@ -68,12 +70,11 @@ int pthread_join(pthread_t t, void **ret)
 /* 目标线程不需要真的收到信号，替身的运行循环自己看 should_stop */
 int pthread_kill(pthread_t t, int sig)
 {
-    int left;
+    int left = __atomic_fetch_add(&g_nr_kills, 1, __ATOMIC_RELAXED) ? 0 : WINDOW_MS;
 
     (void)sig;
-    for (left = WINDOW_MS; left && !joined(t); left--)
+    for (; left && !joined(t); left--)
         usleep(1000);
-    __atomic_add_fetch(&g_nr_kills, 1, __ATOMIC_RELAXED);
     if (joined(t))
         __atomic_add_fetch(&g_dead_kills, 1, __ATOMIC_RELAXED);
     return 0;
