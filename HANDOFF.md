@@ -86,6 +86,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | virtio-balloon：向 guest 要回内存，空闲页上报，把页还给 host 的方法和它的前提 | `include/virtio/balloon.h`、`include/memory.h`、`src/virtio/balloon.c` | `blog/64` |
 | virtio-mem：按块插拔的内存，插拔与通知后端、还页的次序，vhost 内存表和 vDPA IOTLB 跟着变 | `include/mem_plug.h`、`src/mem_plug.c`、`include/virtio/mem.h`、`src/virtio/mem.c` | `blog/65` |
 | 锁的层级与让出，virtio 队列的分组、停下数据面的 pause，多个 I/O 线程 | `include/lock.h`、`include/virtio/virtio.h` 的“线程模型”、`src/virtio/virtio.c`、`include/io/iothread.h` | `blog/66` |
+| guest-runner：在指定内核上跑一个测试，内核报告、崩溃、卡死的判定，同步点事件，基线对比 | `tools/guest_run/`（`--help`）、`tools/guest_run/guest/proto.h`、`tools/debug-kernel.config` | `blog/67` |
 | chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/53` |
 
 ## 已知的小缺口

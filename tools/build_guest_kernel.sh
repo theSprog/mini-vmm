@@ -34,7 +34,7 @@ readonly BASE_FRAGMENT="$ROOT/tools/guest-kernel.config"
 
 usage() {
     cat <<EOF
-Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [--fragment FILE]... [-j N]
+Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [--fragment FILE]... [--any-version] [-j N]
 
 Build the guest kernel used by mini-vmm's e2e tests: $BASE_DEFCONFIG plus
 tools/guest-kernel.config, built out of tree. Prints the paths of vmlinux and
@@ -45,13 +45,20 @@ Options:
                    ($KERNEL_VERSION), or set LINUX_SRC; it is never written to
   --out DIR        build directory (default: guest-kernel/ in the repository)
   --fragment FILE  extra Kconfig fragment applied after tools/guest-kernel.config,
-                   for debug configurations such as KASAN; may be repeated
+                   for debug configurations such as KASAN (see
+                   tools/debug-kernel.config); may be repeated
+  --any-version    accept a source tree that is not the pinned commit, for a
+                   kernel under test (mainline tip, a maintainer tree). The
+                   fragments are still checked option by option; the e2e tests'
+                   expected kernel messages are only valid for the pinned one
   -j N             parallel jobs (default: number of CPUs, at most 8)
   -h, --help       show this help
 
 EXAMPLE:
   git -C ~/linux worktree add --detach ~/linux-guest $KERNEL_COMMIT
   tools/build_guest_kernel.sh --src ~/linux-guest
+  tools/build_guest_kernel.sh --src ~/linux-next --any-version \\
+      --fragment tools/debug-kernel.config --out ~/build/next-debug
   LINUX_SRC=~/linux-guest tools/build_guest_kernel.sh -j 4
   VMLINUX=guest-kernel/vmlinux make test linux-boot
 
@@ -90,12 +97,14 @@ out="$ROOT/guest-kernel"
 fragments=("$BASE_FRAGMENT")
 ncpu="$(nproc)"
 jobs=$(( ncpu < 8 ? ncpu : 8 ))
+pinned=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
     --src)  [ $# -ge 2 ] || usage_error "--src needs a directory"; src="$2"; shift 2 ;;
     --out)  [ $# -ge 2 ] || usage_error "--out needs a directory"; out="$2"; shift 2 ;;
     --fragment) [ $# -ge 2 ] || usage_error "--fragment needs a file"; fragments+=("$2"); shift 2 ;;
+    --any-version) pinned=0; shift ;;
     -j)     [ $# -ge 2 ] || usage_error "-j needs a number"; jobs="$2"; shift 2 ;;
     -h|--help) usage; exit "$EXIT_OK" ;;
     *)      usage_error "unknown argument: $1" ;;
@@ -105,22 +114,28 @@ done
 [ -n "$src" ] || usage_error "no source tree given: use --src DIR or set LINUX_SRC"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || usage_error "-j expects a positive integer, got '$jobs'"
 [ -f "$src/Makefile" ] && [ -f "$src/Kconfig" ] || die "$src does not look like a Linux source tree"
-for fragment in "${fragments[@]}"; do
-    [ -f "$fragment" ] || die "config fragment missing: $fragment"
+for i in "${!fragments[@]}"; do
+    [ -f "${fragments[i]}" ] || die "config fragment missing: ${fragments[i]}"
+    # merge_config.sh 在源码目录里运行，相对路径到那里就指向别处了
+    fragments[i]="$(realpath -- "${fragments[i]}")"
 done
 src="$(cd "$src" && pwd)"
 
 version="$(make -s -C "$src" kernelversion)"
-[ "$version" = "$KERNEL_VERSION" ] ||
-    die "$src is Linux $version, but the fragment is written for $KERNEL_VERSION at $KERNEL_COMMIT (see KERNEL_COMMIT in this script)"
-# rc 版本号在两个 rc 之间的所有 commit 上都一样，只有 git 能确认是哪一个；
-# 不是 git 检出（例如解压的源码包）时无从核对，只提示
-if head="$(git -C "$src" rev-parse HEAD 2>/dev/null)"; then
-    [ "$head" = "$KERNEL_COMMIT" ] ||
-        die "$src is at $head, expected $KERNEL_COMMIT; check it out in a separate worktree: git -C $src worktree add --detach DIR $KERNEL_COMMIT"
-else
-    log "warning: $src is not a git checkout, cannot verify it is $KERNEL_COMMIT"
-fi
+
+check_pinned() {
+    [ "$version" = "$KERNEL_VERSION" ] ||
+        die "$src is Linux $version, but the fragment is written for $KERNEL_VERSION at $KERNEL_COMMIT (see KERNEL_COMMIT in this script; --any-version builds another tree)"
+    # rc 版本号在两个 rc 之间的所有 commit 上都一样，只有 git 能确认是哪一个；
+    # 不是 git 检出（例如解压的源码包）时无从核对，只提示
+    if head="$(git -C "$src" rev-parse HEAD 2>/dev/null)"; then
+        [ "$head" = "$KERNEL_COMMIT" ] ||
+            die "$src is at $head, expected $KERNEL_COMMIT; check it out in a separate worktree: git -C $src worktree add --detach DIR $KERNEL_COMMIT"
+    else
+        log "warning: $src is not a git checkout, cannot verify it is $KERNEL_COMMIT"
+    fi
+}
+[ "$pinned" -eq 0 ] || check_pinned
 
 if [ -e "$src/.config" ] || [ -d "$src/include/config" ]; then
     die "$src has in-tree build artifacts and kbuild will refuse an O= build; run 'make mrproper' there first"

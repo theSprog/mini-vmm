@@ -72,6 +72,15 @@ guest 内核的配置是 `x86_64_defconfig` 加 `tools/guest-kernel.config`，�
 
 用 `timeout` 包着运行时要加 `--foreground`，否则 VMM 处于后台进程组，guest 输入会被禁用。
 
+## 在指定内核上跑一个测试
+
+```sh
+make
+tools/guest_run/guest_run.py --programs tests/mine -- ./run.sh
+```
+
+它起一个干净的 guest，把程序目录只读、结果目录可写地共享进去，跑完以命令的退出码退出；guest 内核打出报告、崩溃、卡死各有自己的退出码。被测内核可以换成别的树、叠加调试选项，测试可以停在同步点上让 host 改 guest 的内存，再和不加事件的基线对比。用法和退出码见 `--help`。
+
 ## 测试
 
 ```sh

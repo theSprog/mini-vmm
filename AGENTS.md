@@ -133,7 +133,7 @@ src/
   gdb/                  gdb 远程协议与 guest 调试
 include/                与 src/ 同构的头文件
 tests/                  见 tests/README.md
-tools/                  guest 内核、initramfs、rootfs 构建脚本，trace 解码
+tools/                  guest 内核、initramfs、rootfs 构建脚本，trace 解码，在指定内核上跑测试的运行器（guest_run/）
 workloads/              在 guest 里运行的项目，VMM 不依赖它们，见 workloads/README.md
 ref/                    入库的硬件手册，来源和校验和见 ref/README.md
 ```

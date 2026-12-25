@@ -4,7 +4,8 @@
 Each mutant in tests/mutants/<set>.py replaces one exact piece of source text
 with a deliberately wrong version. For every mutant this script makes a
 scratch copy of the build inputs and applies the replacement. A unit mutant
-builds the listed unit tests with the Makefile's own rules and runs them; it
+builds the listed unit tests with the Makefile's own rules and runs them (a
+test ending in .py is a Python unit test and is just run); it
 is CAUGHT when at least one exits non-zero with an assertion FAIL line. An
 e2e mutant builds build/vmm and runs one tests/e2e/<suite>.sh; it is CAUGHT
 as soon as one case of the suite reports FAIL.
@@ -60,16 +61,17 @@ class Exit(IntEnum):
 ROOT = Path(__file__).resolve().parent.parent
 SETS_DIR = ROOT / "tests" / "mutants"
 # 单元测试的构建只读这些路径
-COPY_PATHS = ["Makefile", "include", "src", "tests/unit"]
+COPY_PATHS = ["Makefile", "include", "src", "tests/unit", "tools/guest_run", "tests/guest_run"]
 # 单元测试的对象文件所在的目录
 OBJ_DIRS = ["build/asan", "build/tsan", "build/tests"]
 # e2e suite 还要 tests/ 下的公共脚本和 tools/ 里的 initramfs 构建脚本
 E2E_COPY_PATHS = ["Makefile", "include", "src", "tests", "tools"]
 # suite 用 build/ 下的 initramfs，复制过去免得每个副本都重新打包
 E2E_COPY_FILES = ["build/initramfs.cpio.gz"]
-# 单测的两种失败行：tests/unit/harness.h 的 "  FAIL <用例>" 后面缩进一行
-# "file.c:N: msg"；boot_tables_test 自带的 CHECK 打一行 "FAIL [表] file.c:N: msg"
-FAIL_LINE = re.compile(r"^(?:  FAIL |FAIL \[)", re.M)
+# 单测的三种失败行：tests/unit/harness.h 的 "  FAIL <用例>" 后面缩进一行
+# "file.c:N: msg"；boot_tables_test 自带的 CHECK 打一行 "FAIL [表] file.c:N: msg"；
+# Python 的 unittest 打 "FAIL: 用例 (类)"
+FAIL_LINE = re.compile(r"^(?:  FAIL |FAIL \[|FAIL: )", re.M)
 SITE_LINE = re.compile(r"^(?:\s+|FAIL \[[^]]*\] )(\S+\.c:\d+): (.*)$", re.M)
 # tests/lib.sh 的 summary() 打印的汇总行和失败用例列表
 SUMMARY_LINE = re.compile(r"^  PASS (\d+)  FAIL (\d+)  SKIP (\d+)$", re.M)
@@ -288,6 +290,8 @@ def e2e_env() -> dict[str, str]:
             env[var] = str(kdir / rel)
     if not env.get("ARCH_IMAGE") and (ROOT / "arch-image").is_dir():
         env["ARCH_IMAGE"] = str(ROOT / "arch-image")
+    if not env.get("GUEST_RUN_DEBUG_KERNEL") and (ROOT / "guest-kernel-debug").is_dir():
+        env["GUEST_RUN_DEBUG_KERNEL"] = str(ROOT / "guest-kernel-debug")
     return env
 
 
@@ -315,7 +319,15 @@ def run_suite(tree: Path, suite: str, stop_on_fail: bool) -> tuple[int, str]:
     return rc, text
 
 
+def is_script(test: str) -> bool:
+    """tests= 里以 .py 结尾的是相对仓库根目录的 Python 单元测试，不用构建。"""
+    return test.endswith(".py")
+
+
 def build_tests(tree: Path, tests: list[str], jobs: int) -> tuple[int, str]:
+    tests = [t for t in tests if not is_script(t)]
+    if not tests:
+        return 0, ""
     b = subprocess.run(["make", "-s", f"-j{jobs}", *(f"build/tests/{t}" for t in tests)],
                        cwd=tree, capture_output=True, text=True)
     return b.returncode, b.stdout + b.stderr
@@ -329,9 +341,13 @@ def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1:print_stacktrace=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
+    # 改过的源文件旁边不能用旧的 __pycache__
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
     # 测试自己会发现卡死并记成失败。这个时限只在变异让那个机制也失效时起作用，否则一个
     # 停不下来的进程会让整轮测试等下去；没有 FAIL 行，结果是 BAD-RED，不会算作抓到
-    r = subprocess.run(["timeout", "-s", "KILL", "180", str(tree / "build" / "tests" / test)], cwd=tree,
+    command = ([sys.executable, str(tree / test)] if is_script(test)
+               else [str(tree / "build" / "tests" / test)])
+    r = subprocess.run(["timeout", "-s", "KILL", "180", *command], cwd=tree,
                        capture_output=True, text=True, env=env)
     return "run", r.returncode, r.stdout + r.stderr
 

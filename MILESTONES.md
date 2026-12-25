@@ -36,7 +36,7 @@
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
-| 16 | vf-migration · guest-runner |
+| 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject |
 
 层级表由 `tools/check_milestones.py --write` 生成，增删里程碑或改依赖后重新生成；`make test milestones` 会检查依赖有没有写错、表有没有过时。层级只说明“能不能开始”，不是推荐顺序。
@@ -45,13 +45,13 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. guest-runner → virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
+1. virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
 2. custom-virtio → viommu → virtio-net-rss → vduse
 3. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
 4. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 5. pcie-ecam → sriov-emu → virtio-admin-vq
 
-guest-runner 完成之后，`workloads/` 里的项目就可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
+`workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
 ---
 
@@ -1210,11 +1210,11 @@ TDX 用一个 CPU 里的受保护模块（TDX module）管理 guest 的状态和
 
 只是换一个内核跑一条命令，virtme-ng 已经做得很好。这里多出来的是同步点：测试进行到指定的一步时停下来，由 VMM 改变硬件环境，再让它继续。现成的测试集大多在安静的机器上跑，内存热插拔、设备复位这类事件发生在它们中间的情形很少被测到。
 
-- [ ] 一条命令完成：启动干净的 guest（对磁盘的改动用完即弃），只读共享程序目录、可写共享结果目录，运行命令，以它的退出码退出
-- [ ] guest 内核的报告（Oops、KASAN、lockdep、hung task 等）即使在命令成功时也算失败；guest 崩溃、卡死、测试失败三者有不同的结果；保存内核日志和重现用的命令
-- [ ] 被测内核可以是钉住 commit 以外的树（主线最新、子系统维护者的树），并能叠加调试配置片段（KASAN、`DMA_API_DEBUG`、`DEBUG_SG`、lockdep）
-- [ ] guest 里的测试经 vsock 报告到达同步点并等待，host 执行指定的 monitor 命令之后放行；同一组步骤重跑时，事件落在同一个位置
-- [ ] 同一个测试先不加事件跑出基线，再加上内存热插拔、气球等事件，只报告多出来的失败；用 kselftest 的一个子集演示
+- [x] 一条命令完成：启动干净的 guest（对磁盘的改动用完即弃），只读共享程序目录、可写共享结果目录，运行命令，以它的退出码退出
+- [x] guest 内核的报告（Oops、KASAN、lockdep、hung task 等）即使在命令成功时也算失败；guest 崩溃、卡死、测试失败三者有不同的结果；保存内核日志和重现用的命令
+- [x] 被测内核可以是钉住 commit 以外的树（主线最新、子系统维护者的树），并能叠加调试配置片段（KASAN、`DMA_API_DEBUG`、`DEBUG_SG`、lockdep）
+- [x] guest 里的测试经 vsock 报告到达同步点并等待，host 执行指定的 monitor 命令之后放行；同一组步骤重跑时，事件落在同一个位置
+- [x] 同一个测试先不加事件跑出基线，再加上内存热插拔、气球等事件，只报告多出来的失败；用 kselftest 的一个子集演示
 
 ### virtio-fault-inject — 合法但少见的设备时序，和 guest 驱动的健壮性
 

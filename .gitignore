@@ -9,6 +9,7 @@
 /compile_commands.json
 /vmlinux
 /guest-kernel
+/guest-kernel-debug
 /nested-kernel
 /arch-image
 __pycache__/
