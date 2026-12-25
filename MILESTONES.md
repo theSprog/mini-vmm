@@ -47,9 +47,9 @@
 
 1. guest-runner → virtio-fault-inject：尽早能用上游内核做实验，后面的设备各自补上注入点
 2. custom-virtio → viommu → virtio-net-rss → vduse
-3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-4. pcie-ecam → sriov-emu → virtio-admin-vq
-5. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+3. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+4. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+5. pcie-ecam → sriov-emu → virtio-admin-vq
 
 guest-runner 完成之后，`workloads/` 里的项目就可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -1216,12 +1216,18 @@ TDX 用一个 CPU 里的受保护模块（TDX module）管理 guest 的状态和
 - [ ] guest 里的测试经 vsock 报告到达同步点并等待，host 执行指定的 monitor 命令之后放行；同一组步骤重跑时，事件落在同一个位置
 - [ ] 同一个测试先不加事件跑出基线，再加上内存热插拔、气球等事件，只报告多出来的失败；用 kselftest 的一个子集演示
 
-### virtio-fault-inject — 不守约定的设备与 guest 驱动的加固
+### virtio-fault-inject — 合法但少见的设备时序，和 guest 驱动的健壮性
 
-依赖: virtio-blk, virtio-net, guest-runner · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`
+依赖: virtio-blk, virtio-net, guest-runner · 参考: OASIS VirtIO Spec（各设备的 Device Requirements）、Linux `drivers/virtio/virtio_ring.c`、`drivers/block/virtio_blk.c`、`drivers/net/virtio_net.c`、`Documentation/fault-injection/fault-injection.rst`、`Documentation/dev-tools/gcov.rst`
 
-- [ ] virtio 设备有故障注入选项，可单独开关每一种违规：used 环的 `len` 超过 buffer、`id` 越界或重复、used idx 跳跃、配置变更中断风暴、`FEATURES_OK` 之后改变 feature；每次注入的位置和次数有日志
-- [ ] 每种注入下 guest 的结果分成三类记录：报错并停用设备、静默容忍、崩溃或调试选项报告；后两类整理成可复现用例，按上游流程报告或修复
+平时的设备很少乱序、很少变慢，也很少在请求进行到一半时消失，驱动里对应的代码因此很少运行，错误大多藏在拆除、恢复和出错的路径上。这里让设备在规范允许的范围内尽量难伺候，再和日常的管理操作撞在一起。重点不放在违反规范的设备上：那样找到的问题没有真实的设备会触发，上游维护者不会当成 bug。
+
+- [ ] 设备可以按指令改变完成的时机和次序：延迟、乱序、攒成一批，多余的和合并的中断，任意时刻的配置变更。每一种都写明规范里允许它的条款和真实设备上会出现的场景；打开时数据内容始终正确；每次注入的位置有日志，同一个种子重现同一组步骤
+- [ ] 上面的每一种都能和管理操作组合：请求进行中拔设备、解绑驱动、改队列数、休眠恢复，以及 guest 内存分配失败（`fail-nth`）。probe 和拆除过程里的注入点逐个枚举，不靠随机碰运气
+- [ ] 判据有三条，缺一不可：内核调试选项没有报告；数据正确；注入停止后设备能重新使用，移除时不卡死
+- [ ] 能说明查得有多全：撤掉若干历史 bug 的修复，统计能重新找到几个；用 gcov 列出驱动里从没执行过的出错分支。没找到的和没执行到的写进笔记并说明原因
+- [ ] 在主线内核上对现有的各种 virtio 设备跑完一遍。发现的问题先在 QEMU 上用普通操作重现，再按上游流程报告或修复
+- [ ] 违反规范的设备只作演示：used 环的 `len` 超过 buffer、`id` 越界或重复时，看清驱动已有的检查怎样反应，写进笔记
 
 ---
 
