@@ -90,6 +90,7 @@ class Kind:
     # 同步点后缀 -> 这时执行的 monitor 命令
     steps: dict = field(default_factory=dict)
     start: Callable | None = None     # start(dir)：host 一侧要先准备的
+    build: Callable | None = None     # build(kernel, dir)：为这个内核编译的模块和程序，放进 dir
     append: str = ""            # guest 内核命令行
     mib: int = 768
 
@@ -103,6 +104,14 @@ def make_tap(_):
 
 def make_share(directory):
     os.mkdir(os.path.join(directory, "share"))
+
+
+def build_kv(kernel_path, directory):
+    config = kernel.locate(kernel_path).config
+    if not config:
+        raise RuntimeError("building a module needs a kernel build directory")
+    subprocess.run([os.path.join(ROOT, "tools", "guest", "kv", "build.sh"),
+                    os.path.dirname(config), directory], check=True)
 
 
 def memory_steps(command, start, other):
@@ -137,6 +146,7 @@ KINDS = {
                     start=lambda d: echo.follow_unix(os.path.join(d, "port"))),
     "vsock": Kind(("--vsock-path", "{dir}/vsock"), "vsock", dut="grunvsock", unordered=False,
                   start=lambda d: echo.serve_unix(os.path.join(d, "vsock_5000"))),
+    "kv": Kind(("--device", "virtio-kv-pci,id=dut"), "kv", build=build_kv),
     "rng": Kind(("--device", "virtio-rng-pci,id=dut"), "rng"),
     "fs": Kind(("--device", "virtio-fs-pci,shared-dir={dir}/share,tag=dut,id=dut"),
                "fs", OPS_WITHOUT_PM, start=make_share),
@@ -209,6 +219,8 @@ class Bench:
                 src = os.path.join(self.programs, name)
                 subprocess.run(["cc", "-O1", "-static", "-pthread", "-o", src[:-2], src],
                                check=True)
+        if self.kind.build:
+            self.kind.build(self.args.kernel, self.programs)
         with open(os.path.join(self.data, "disk.img"), "wb") as f:
             f.truncate(64 << 20)
         if self.kind.start:

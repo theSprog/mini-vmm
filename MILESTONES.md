@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. custom-virtio → viommu → virtio-net-rss → vduse
+1. viommu → virtio-net-rss → vduse
 2. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
 3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 4. pcie-ecam → sriov-emu → virtio-admin-vq
@@ -690,9 +690,9 @@ virgl 转发的是 GL 命令流，数据靠 transfer 命令在 guest 内存和 h
 
 依赖: virtio-pci, edu-dev · 参考: OASIS VirtIO Spec、Linux `include/linux/virtio.h`、`Documentation/driver-api/virtio/writing_virtio_drivers.rst`
 
-- [ ] 自己定义一个 virtio 设备类型（device ID、feature 位、配置空间、队列语义），规范写进仓库
-- [ ] guest 驱动模块用 virtio core API（`virtio_find_vqs`、`virtqueue_add_sgs` 等）完成 feature 协商和请求收发
-- [ ] 设备复位、模块卸载重载后状态正确
+- [x] 自己定义一个 virtio 设备类型（device ID、feature 位、配置空间、队列语义），规范写进仓库
+- [x] guest 驱动模块用 virtio core API（`virtio_find_vqs`、`virtqueue_add_sgs` 等）完成 feature 协商和请求收发
+- [x] 设备复位、模块卸载重载后状态正确
 
 ---
 

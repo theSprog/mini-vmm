@@ -143,6 +143,7 @@ restore_function() {
     virtio_rng) echo virtrng_restore ;;
     virtio_balloon) echo virtballoon_restore ;;
     virtio_pmem) echo virtio_pmem_restore ;;
+    virtio_kv) echo kv_restore ;;
     vmw_vsock_virtio_transport) echo virtio_vsock_restore ;;
     esac
 }

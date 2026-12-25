@@ -127,10 +127,11 @@ declare -A CELLS=(
     [9p]="none.all.s1 rebind.all.s1 replug.reorder.s1"
     [balloon]="none.all.s1 rebind.all.s1 suspend.irq.s1"
     [mem]="none.all.s1 none.irq.s1"
+    [kv]="none.all.s1 rebind.all.s1 suspend.batch.s1 transport_rebind.reorder.s1 replug.all.s1"
     [blk-mmio]="none.all.s1 transport_rebind.all.s1 suspend.reorder.s1"
     [blk-packed]="none.all.s1 rebind.reorder.s1 suspend.all.s1"
 )
-local kinds=(blk scsi pmem net console vsock rng fs 9p balloon mem blk-mmio blk-packed)
+local kinds=(blk scsi pmem net console vsock rng fs 9p balloon mem kv blk-mmio blk-packed)
 unshare -rn true 2>/dev/null || kinds=("${kinds[@]/net}")
 
 # 起 guest 的时间占了大头，几个一起跑

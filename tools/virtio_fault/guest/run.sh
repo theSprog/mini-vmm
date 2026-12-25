@@ -16,6 +16,7 @@ OPS_KEEPING_LOAD="none suspend hibernate cpus"       # 做这些操作时负载�
 before_op() { :; }                              # 注入开着、操作之前要做的事
 
 HANG_SECONDS=30
+LOADS="blkcheck echocheck memcheck kvcheck"     # 负载程序的名字，收到 SIGTERM 就结束
 
 # virtio 9p 驱动不支持挂起，恢复之后共享目录再也没有响应。所以先整个搬进内存，再放开它们
 if [ ! -d /run/virtio-fault ]; then
@@ -89,7 +90,7 @@ wait_load() {
 }
 
 stop_load() {
-    killall -q -TERM blkcheck echocheck memcheck
+    killall -q -TERM $LOADS
     wait_load
 }
 
@@ -127,7 +128,7 @@ hang() {
     log "not ok $id $op: $1 did not finish in $HANG_SECONDS s"
     echo w > /proc/sysrq-trigger
     # 能被信号打断的等待不算 blocked，负载的线程单独打印
-    for t in $(pidof blkcheck echocheck memcheck | xargs -n 1 -I{} sh -c 'ls -d /proc/{}/task/*'); do
+    for t in $(pidof $LOADS | xargs -n 1 -I{} sh -c 'ls -d /proc/{}/task/*'); do
         { echo "$t $(cat "$t/comm") $(cut -d' ' -f3 "$t/stat")"; cat "$t/stack"; }
     done > /dev/kmsg
     stop_guest
