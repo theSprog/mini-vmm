@@ -167,7 +167,8 @@ end_case
 
 # ------------------------------------------------------------------
 # guest 自己的 /proc/meminfo 是对照。两次查询之间 guest 拿走 100 MiB，第二次的数字必须
-# 反映它：只报上次缓存的统计就会露馅
+# 反映它：只报上次缓存的统计就会露馅，那时两次的差是 0。差不会正好是 100：MemFree 不算各
+# CPU 缓存着的空闲页，它们随时可能回到伙伴系统
 stats_tests() {
 head1 "统计"
 local m="$WORK/mon-stats" mark='s() { sed -n "s/^ *$2  *\([0-9]*\)\$/$1-\1/p" '"$WORK/info"'; }; '
@@ -187,7 +188,7 @@ boot --cmd 'dmesg -n 1; awk "/^MemTotal/{print \"GUESTTOTAL-\" \$2 * 1024}" /pro
 check_case "info balloon 的数字和 guest 自己看到的一致，每次都是现报的"
 expect_rc 0
 expect_num "total memory" "$(val TOTAL)" -eq "$(val GUESTTOTAL)"
-expect_num "100 MiB less is free" "$(diff_of FREEA FREEB 1048576)" -ge 95
+expect_num "100 MiB less is free" "$(diff_of FREEA FREEB 1048576)" -ge 50
 expect_num "free memory is close to /proc/meminfo" "$(diff_of FREEB GUESTFREE 1048576)" -le 8
 expect_num "and not far below it" "$(diff_of GUESTFREE FREEB 1048576)" -le 8
 expect_num "the file counts as cache" "$(val CACHES)" -ge 104857600
