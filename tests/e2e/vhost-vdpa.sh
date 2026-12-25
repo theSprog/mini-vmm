@@ -55,16 +55,6 @@ msix_sent() {
         sed -n "s/^  [0-9a-f:.]* $1: MSI-X .*messages sent \([0-9]*\).*/\1/p" | tail -1
 }
 
-# vDPA 设备 $1 的 /dev 节点；没有、没绑到 vhost_vdpa 或当前用户打不开时为空
-vdpa_node() {
-    local d node
-    for d in /sys/bus/vdpa/devices/"$1"/vhost-vdpa-*; do
-        [ -e "$d" ] || continue
-        node="/dev/${d##*/}"
-        [ -r "$node" ] && [ -w "$node" ] && echo "$node"
-    done
-}
-
 # vdpa 工具读到的设备配置里 $2 的值
 vdpa_cfg() {
     vdpa -j dev config show "$1" 2>/dev/null |
@@ -218,32 +208,37 @@ check "no MSI-X message went through the VMM (${msgs:-none})" test "${msgs:-x}" 
 end_case
 }
 
-guest_tests() {
-head1 "vdpa_sim 上的 Linux guest"
-
-guest_ready || return 0
-
-local net blk mac
-blk="$(vdpa_node vdpa-blk0)"
-if [ -n "$blk" ]; then
-    blk_boot "$blk" on
-    blk_boot "$blk" off
-else
+blk_tests() {
+local node="$1"
+if [ -z "$node" ]; then
     skip_case "vdpa_sim 磁盘用例" "vdpa-blk0 missing or not accessible: $SETUP_HINT"
+    return
 fi
+blk_boot "$node" on
+blk_boot "$node" off
+}
 
-net="$(vdpa_node vdpa-net0)"
-mac="$(vdpa_cfg vdpa-net0 mac)"
-if [ -z "$net" ]; then
+net_tests() {
+local node="$1" mac
+if [ -z "$node" ]; then
     skip_case "vdpa_sim 网卡用例" "vdpa-net0 missing or not accessible: $SETUP_HINT"
     return
 fi
-mismatch_case "$net"
+mismatch_case "$node"
+mac="$(vdpa_cfg vdpa-net0 mac)"
 if [ -z "$mac" ] || [ "$mac" = 00:00:00:00:00:00 ]; then
     skip_case "vdpa_sim 网卡收发" "vdpa-net0 has no MAC address: $SETUP_HINT"
     return
 fi
-net_boot "$net" "$mac"
+net_boot "$node" "$mac"
+}
+
+guest_tests() {
+head1 "vdpa_sim 上的 Linux guest"
+
+guest_ready || return 0
+with_vdpa vdpa-blk0 blk_tests
+with_vdpa vdpa-net0 net_tests
 }
 
 auto_tests() {

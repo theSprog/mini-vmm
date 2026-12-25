@@ -85,6 +85,31 @@ build_lock() {
     ( flock 9; "$@" 9>&- ) 9> "$ROOT/build/.on-demand.lock"
 }
 
+# vDPA 设备 $1 的 /dev 节点；没有、没绑到 vhost_vdpa 或当前用户打不开时为空
+vdpa_node() {
+    local d node
+    for d in /sys/bus/vdpa/devices/"$1"/vhost-vdpa-*; do
+        [ -e "$d" ] || continue
+        node="/dev/${d##*/}"
+        [ -r "$node" ] && [ -w "$node" ] && echo "$node"
+    done
+}
+
+# with_vdpa 设备 函数 [参数...]：以设备的 /dev 节点（没有时是空串）为第一个参数执行函数。
+# 节点同一时刻只能打开一次，第二个 VMM 得到 EBUSY，而 suite 是同时跑的，所以先拿这个设备的
+# 锁。锁按机器一把，别的 worktree 里的测试用的是同一个设备
+with_vdpa() {
+    local dev="$1" func="$2" fd rc; shift 2
+    exec {fd}> "${TMPDIR:-/tmp}/mini-vmm-$UID.$dev.lock"
+    flock "$fd"
+    "$func" "$(vdpa_node "$dev")" "$@"
+    rc=$?
+    # 函数留下的后台进程也继承了这个描述符，只关闭它放不掉锁
+    flock -u "$fd"
+    exec {fd}>&-
+    return $rc
+}
+
 need_build() {
     if [ ! -x "$VMM_BIN" ]; then
         log "${C_YEL}build/vmm 不存在，先编译${C_RST}"

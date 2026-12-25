@@ -203,16 +203,6 @@ end_case
 }
 
 # ------------------------------------------------------------------
-# vDPA 磁盘的 /dev 节点；没有、没绑到 vhost_vdpa 或当前用户打不开时为空
-vdpa_blk_node() {
-    local d node
-    for d in /sys/bus/vdpa/devices/vdpa-blk0/vhost-vdpa-*; do
-        [ -e "$d" ] || continue
-        node="/dev/${d##*/}"
-        [ -r "$node" ] && [ -w "$node" ] && echo "$node"
-    done
-}
-
 # 三轮：插上之后，拔出之后，再插上之后。每一轮对每块盘写 32 MiB 新的随机数据再读回来，都是
 # direct I/O；vsock 两个方向各传 16 MiB
 backend_round() {   # $1 轮次，$2 盘的个数
@@ -228,7 +218,7 @@ backend_round() {   # $1 轮次，$2 盘的个数
 }
 
 backend_tests() {
-local m="$WORK/mon-be" i r n=2 steps=() devs=() node vu="$WORK/vu.sock"
+local node="$1" m="$WORK/mon-be" i r n=2 steps=() devs=() vu="$WORK/vu.sock"
 
 head1 "后端访问插上的内存"
 truncate -s 64M "$WORK/a.img" "$WORK/b.img"
@@ -238,7 +228,6 @@ BLK_PID=$!
 # 上限兜的是它起不来
 for i in $(seq 100); do [ -S "$vu" ] && break; sleep 0.05; done
 
-node="$(vdpa_blk_node)"
 if [ -n "$node" ]; then
     n=3
     devs+=(--device "virtio-blk-pci,vdpa=$node")
@@ -298,7 +287,7 @@ size_tests virtio-mem-pci anon "PCI，匿名内存"
 size_tests virtio-mem-mmio memfd "MMIO，memfd，旁边还有一个设备" \
     --device virtio-mem-pci,id=n,size=128M,requested-size=128M
 busy_tests
-backend_tests
+with_vdpa vdpa-blk0 backend_tests
 }
 
 manual_guide() {

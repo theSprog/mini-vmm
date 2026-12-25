@@ -260,19 +260,8 @@ end_case
 }
 
 # ------------------------------------------------------------------
-# vDPA 设备 $1 的 /dev 节点；没有、没绑到 vhost_vdpa 或当前用户打不开时为空
-vdpa_node() {
-    local d node
-    for d in /sys/bus/vdpa/devices/"$1"/vhost-vdpa-*; do
-        [ -e "$d" ] || continue
-        node="/dev/${d##*/}"
-        [ -r "$node" ] && [ -w "$node" ] && echo "$node"
-    done
-}
-
 vdpa_boot() {
-local node
-node="$(vdpa_node vdpa-blk0)"
+local node="$1"
 if [ -z "$node" ]; then
     skip_case "vdpa= 的磁盘挂在 MMIO 上" "no usable vdpa-blk0; $SETUP_HINT"
     return
@@ -311,7 +300,7 @@ else
     skip_case "virtio-net-mmio" "unprivileged user namespaces are not available (unshare -rn)"
 fi
 head1 "vhost-vdpa"
-vdpa_boot
+with_vdpa vdpa-blk0 vdpa_boot
 }
 
 manual_guide() {
