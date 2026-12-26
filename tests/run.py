@@ -11,8 +11,10 @@ import dataclasses
 import json
 import os
 import re
+import shutil
 import signal
 import sys
+import tempfile
 import threading
 import time
 from pathlib import Path
@@ -24,6 +26,8 @@ TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
 LOGS = ROOT / "build" / "test-logs"
 DURATIONS = LOGS / "durations.json"
+FAILURES = ROOT / "build" / "test-failures"
+KEEP_FAILURES = 10      # 每个 suite 留下最近几次失败
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 SUMMARY = re.compile(r"^  PASS (\d+)  FAIL (\d+)  SKIP (\d+)$", re.M)
@@ -43,11 +47,17 @@ NOTE
 
   Suites run in parallel, except those that load all CPUs or judge by time; these run
   alone at the end. With one suite its output goes to the terminal, with several there is
-  one line per suite. build/test-logs/SUITE.log always has the whole output.
+  one line per suite. build/test-logs/SUITE.log has the whole output of the last run.
+
+  A run that fails leaves build/test-failures/SUITE/TIME/: this log and the output of each
+  failed case. Later runs do not touch it, the last 10 failures of a suite are kept.
 
   A suite that prints nothing for its limit (see --hang-after) counts as hung. The state of
-  its processes and their stacks go to build/test-logs/SUITE.hang, then it is stopped and
+  its processes and their stacks are saved next to the log, then it is stopped and
   counts as failed.
+
+  Nothing starts when the file system for temporary files (TMPDIR) or the one of build/
+  is nearly full: guests would fail in ways that do not look like a full disk.
 
   Runs on the same machine wait for each other: with one e2e suite the lock is shared,
   with several, or with one that judges by time, it is exclusive.
@@ -59,7 +69,7 @@ ENVIRONMENT
   IRQCHIP            on or split: the --kernel-irqchip of every Linux guest
 
 EXIT CODE
-  0 all suites passed, 1 a suite failed or hung, 2 wrong usage
+  0 all suites passed, 1 a suite failed or hung, 2 wrong usage or not enough space
 """
 
 
@@ -145,6 +155,7 @@ def run_suite(s, hang_after, live):
     log = LOGS / f"{s.name}.log"
     hang = LOGS / f"{s.name}.hang"
     hang.unlink(missing_ok=True)
+    kept = FAILURES / s.name / f"{time.strftime('%Y%m%d-%H%M%S')}-{os.getpid()}"
     text = bytearray()
 
     with open(log, "wb") as f:
@@ -160,16 +171,28 @@ def run_suite(s, hang_after, live):
             say(f"  {s.name}: no output for {seconds:.0f} s, last line: {last_line(text)}")
 
         start = time.monotonic()
-        env = dict(os.environ, TEST_COLOR="1" if live and say.tty else "0")
+        env = dict(os.environ, TEST_COLOR="1" if live and say.tty else "0", TEST_FAIL_DIR=str(kept))
         rc, hung = watch.run(["bash", str(s.path), "-a"], env, hang_after, str(hang),
                              on_output, note_every=120, on_note=on_note)
     seconds = time.monotonic() - start
     out = ANSI.sub("", text.decode(errors="replace"))
+    if hung or rc:
+        keep_failure(kept, log, hang)
     if hung:
-        return Result("HUNG", seconds, out, f"no output for {hang_after} s, see {hang.relative_to(ROOT)}")
+        return Result("HUNG", seconds, out, f"no output for {hang_after} s, see {kept.relative_to(ROOT)}/hang")
     if rc:
-        return Result("FAIL", seconds, out, f"exit code {rc}, see {log.relative_to(ROOT)}")
+        return Result("FAIL", seconds, out, f"exit code {rc}, see {kept.relative_to(ROOT)}/log")
     return Result("PASS", seconds, out)
+
+
+def keep_failure(kept, log, hang):
+    """Put the log next to the outputs of the failed cases and drop the oldest failures."""
+    kept.mkdir(parents=True, exist_ok=True)     # 没有失败用例就退出的 suite 没有建它
+    shutil.copy(log, kept / "log")
+    if hang.exists():
+        shutil.move(hang, kept / "hang")
+    for old in sorted(kept.parent.iterdir())[:-KEEP_FAILURES]:
+        shutil.rmtree(old, ignore_errors=True)
 
 
 def last_line(text):
@@ -242,11 +265,28 @@ def list_suites():
         print(f"  {s.name:<17} {s.desc}{flags}")
 
 
+# 几个 suite 同时跑时最多一起占用多少 MiB，留了余量。加了占用大的 suite 之后重新量：
+# 一边跑 e2e，一边看这两个文件系统的剩余空间最低到多少
+SPACE = ((tempfile.gettempdir(), 1024), (ROOT / "build", 8192))
+
+
 def available_gib():
     """一个 suite 的 guest 和它用到的页缓存按 1 GiB 估。内存不够时并行只会换来换出，guest 反而超时"""
     with open("/proc/meminfo") as f:
         kib = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:"))
     return kib >> 20
+
+
+def missing_space(places):
+    """(directory, needed MiB) pairs; the ones that have less, as text, None if all have enough."""
+    short = []
+    for path, need in places:
+        fs = os.statvfs(path)
+        free = fs.f_bavail * fs.f_frsize >> 20
+        if free < need:
+            short.append(f"{path} has {free} MiB free, the tests need {need} MiB "
+                         f"(what takes it: du -xsh {path}/* | sort -h)")
+    return "\n".join(short) or None
 
 
 def parse_args(argv):
@@ -299,6 +339,10 @@ def main(argv):
             say(f"/dev/kvm is not usable (module loaded? in group kvm?), skipped: {' '.join(results)}")
     exclusive = any(s.alone for s in runnable) or sum(s.e2e for s in runnable) > 1
     with machine_lock("exclusive" if exclusive else "shared"):
+        # 拿到锁才看：之前占着空间的可能是正在跑的另一轮测试
+        if short := missing_space(SPACE):
+            print(short, file=sys.stderr)
+            return 2
         start = time.monotonic()
         results |= run_all(runnable, a.jobs, a.hang_after)
         return summarize(a.suites, results, time.monotonic() - start)

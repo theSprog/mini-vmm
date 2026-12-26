@@ -52,11 +52,12 @@ N_SKIP=0
 FAILED_CASES=""
 
 # 失败用例的完整输出另存一份：终端上的输出常被调用方过滤或截断，现场丢了
-# 就只能重跑碰运气，偶发失败尤其如此。目录按 suite 分，只保留最近一次运行：
-# 本次第一个失败时清空，整个 suite 通过时在 summary 里删除，所以目录里有
-# 文件就说明最近一次运行有失败。不在 source 时清空，因为有的 suite 会在
-# namespace 里把自己再执行一次，那次 source 会删掉同一次运行刚写下的现场
-FAIL_DIR="$ROOT/build/test-failures/$(basename "$0" .sh)"
+# 就只能重跑碰运气，偶发失败尤其如此。每次运行一个目录，后来的运行通过与否都不动它：
+# 失败的原因往往要等重跑通过之后才去查。
+# tests/run.py 用 TEST_FAIL_DIR 指定目录，它把整个 suite 的日志也放进去。取走后就 unset，
+# 否则这个 suite 再启动的测试会写进同一个目录
+FAIL_DIR="${TEST_FAIL_DIR:-$ROOT/build/test-failures/$(basename "$0" .sh)/$(date +%Y%m%d-%H%M%S)-$$}"
+unset TEST_FAIL_DIR
 FAIL_SEQ=0
 
 # 当前 case 的上下文
@@ -355,7 +356,6 @@ save_failure() {
     local f
 
     if [ "$FAIL_SEQ" -eq 0 ]; then
-        rm -rf "$FAIL_DIR"
         mkdir -p "$FAIL_DIR" || return 0
     fi
     FAIL_SEQ=$((FAIL_SEQ + 1))
@@ -390,7 +390,6 @@ summary() {
         printf 'full outputs of failed cases: %s\n' "$FAIL_DIR"
         return 1
     fi
-    rm -rf "$FAIL_DIR"
     printf '%s全部通过%s\n' "$C_GRN" "$C_RST"
     return 0
 }

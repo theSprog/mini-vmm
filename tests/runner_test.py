@@ -159,16 +159,16 @@ class Lock(Dir):
 class Runner(Dir):
     def setUp(self):
         super().setUp()
-        saved = run.LOGS, run.DURATIONS, run.ROOT
-        self.addCleanup(lambda: (setattr(run, "LOGS", saved[0]), setattr(run, "DURATIONS", saved[1]),
-                                 setattr(run, "ROOT", saved[2])))
-        run.LOGS, run.DURATIONS, run.ROOT = self.dir, self.dir / "durations.json", self.dir
+        for name, value in (("LOGS", self.dir), ("DURATIONS", self.dir / "durations.json"),
+                            ("FAILURES", self.dir / "failures"), ("ROOT", self.dir)):
+            self.addCleanup(setattr, run, name, getattr(run, name))
+            setattr(run, name, value)
 
     def suites(self, **scripts):
         made = []
         for name, (body, alone) in scripts.items():
             f = self.dir / f"{name}.sh"
-            f.write_text(f'source "{TESTS}/lib.sh"\nFAIL_DIR={self.dir}/failures\ncd {self.dir}\nauto_tests() {{\n{body}\n}}\noffline_main "$@"\n')
+            f.write_text(f'source "{TESTS}/lib.sh"\ncd {self.dir}\nauto_tests() {{\n{body}\n}}\noffline_main "$@"\n')
             made.append(run.Suite(f, "", False, alone=alone))
         return made
 
@@ -200,8 +200,54 @@ class Runner(Dir):
     def test_hung_suite_fails(self):
         rc, status, out = self.run_all(self.suites(stuck=('run_case "x" sleep 75; end_case', False)), hang_after=1)
         self.assertEqual((rc, status), (1, {"stuck": "HUNG"}))
-        self.assertIn("see stuck.hang", out)
-        self.assertIn("sleep 75", (self.dir / "stuck.hang").read_text())
+        kept, = self.kept("stuck")
+        self.assertIn(f"see failures/stuck/{kept.name}/hang", out)
+        self.assertIn("sleep 75", (kept / "hang").read_text())
+        self.assertIn("x", (kept / "log").read_text())
+
+    def kept(self, name):
+        return sorted((self.dir / "failures" / name).glob("*"))
+
+    def test_a_failure_survives_the_runs_after_it(self):
+        flaky = self.suites(flaky=('run_case "two" cat state; expect_has "fine"; end_case', False))
+        (self.dir / "state").write_text("the evidence")
+        rc, _, out = self.run_all(flaky)
+        first, = self.kept("flaky")
+        self.assertIn(f"see failures/flaky/{first.name}/log", out)
+        (self.dir / "state").write_text("fine")
+        self.assertEqual(self.run_all(flaky)[0], 0)
+        self.assertEqual(self.kept("flaky"), [first])       # 通过的运行不留东西，也不删
+        self.assertEqual(sorted(p.name for p in first.iterdir()), ["01.txt", "log"])
+        for p in first.iterdir():
+            self.assertIn("the evidence", p.read_text())
+
+    def test_old_failures_are_dropped(self):
+        for n in range(run.KEEP_FAILURES + 2):
+            (self.dir / "failures" / "bad" / f"20000101-0000{n:02}-1").mkdir(parents=True)
+        self.run_all(self.suites(bad=("exit 9", False)))
+        kept = self.kept("bad")
+        self.assertEqual(len(kept), run.KEEP_FAILURES)
+        self.assertEqual(kept[0].name, "20000101-000003-1")
+        self.assertTrue((kept[-1] / "log").exists())
+
+    def test_a_suite_does_not_pass_its_directory_on(self):
+        # negctl 这样的 suite 会再启动别的 suite，它们的失败不属于这一次运行
+        self.run_all(self.suites(outer=('run_case "env" env; expect_has "nowhere"; end_case', False)))
+        self.assertNotIn("TEST_FAIL_DIR", (self.kept("outer")[0] / "01.txt").read_text())
+
+    def test_not_enough_space(self):
+        self.assertIsNone(run.missing_space([(self.dir, 0)]))
+        short = run.missing_space([(self.dir, 0), (self.dir, 1 << 40)])
+        self.assertRegex(short, rf"^{self.dir} has \d+ MiB free, the tests need {1 << 40} MiB")
+        self.assertEqual(short.count("\n"), 0)
+
+    def test_nothing_starts_without_space(self):
+        # 一个真的写满的文件系统，在自己的 namespace 里
+        script = (f"mount -t tmpfs -o size=1m none {self.dir} && "
+                  f"TMPDIR={self.dir} {machine_lock.HELD}=shared {sys.executable} {TESTS}/run.py grun")
+        p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True)
+        self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
+        self.assertIn(f"{self.dir} has 1 MiB free", p.stderr)
 
     def test_alone_means_alone(self):
         # 两个并行的互相等对方出现；单独跑的看不到任何别的 suite 在场

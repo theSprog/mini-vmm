@@ -16,7 +16,8 @@ IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kerne
 退出码：`0` 全过，`1` 有 suite 失败或卡死，`2` 用法错。
 
 - **并行**：几个 suite 同时跑，每个结束时打一行结果，完整输出在 `build/test-logs/<suite>.log`。会占满所有 CPU 的和按时间判定的 suite 放在最后逐个单独跑，它们的脚本开头写着 `# suite: alone`：新写的用例如果判据里有时间，就给它的 suite 也标上。
-- **卡死报警**：一个 suite 一直没有输出时，每两分钟提示一次；到了 `--hang-after` 就判为 `HUNG`，先把它所有进程的现场写进 `build/test-logs/<suite>.hang`（每个线程是在空转还是在等、等在内核的哪个函数，装了 gdb 时还有 C 程序的用户态栈），再停掉它们，接着跑别的 suite。判据是没有输出而不是总时长，因为总时长随机器和负载变。
+- **空间检查**：临时目录或 `build/` 所在的文件系统快满时一个 suite 也不启动。空间不够时 guest 里看到的是盘坏了、文件不见了，和被测代码的 bug 分不开；临时目录常常是内存盘，占满它还会挤掉 guest 的内存。
+- **卡死报警**：一个 suite 一直没有输出时，每两分钟提示一次；到了 `--hang-after` 就判为 `HUNG`，先保存它所有进程的现场（每个线程是在空转还是在等、等在内核的哪个函数，装了 gdb 时还有 C 程序的用户态栈），再停掉它们，接着跑别的 suite。判据是没有输出而不是总时长，因为总时长随机器和负载变。
 - **机器锁**：同一台机器上几个 worktree 的测试共用一把锁，跑一个 suite 时共享，跑多个或含单独跑的 suite 时独占，`mutate.py` 也用它。别的会占用很多 CPU 的命令（编译内核、性能对比）用 `tests/machine_lock.py shared|exclusive 命令...` 包起来，就不会让正在跑的 guest 超时。
 - **加一个 suite**：脚本放进 `e2e/` 或 `offline/`，文件名就是 suite 名，第二行是 `# tests/e2e/NAME.sh — 检查什么`。
 - **加一个单元测试**：`unit/NAME_test.c` 会自动构建和运行；名字以 `_threads_test.c` 结尾的用 ThreadSanitizer 构建，别的用 ASan 和 UBSan。PCI 设备的测试用 `unit/pci_guest.h`，virtio 设备的用 `unit/virtio_driver.h`。
@@ -92,7 +93,7 @@ check "说明" 命令...             # 命令成功；expect_test "说明" 是 t
 end_case                         # 判定；失败时自动打印完整实际输出
 ```
 
-失败用例的完整输出还会原样（保留 `\r` 和终端转义序列）写到 `build/test-failures/<suite>/NN.txt`，开头是用例名和退出码，失败信息里打印路径。终端输出常被调用方过滤或截断，偶发失败重跑不一定复现，这份文件就是留下来的现场。每个 suite 只保留最近一次运行：本次第一个失败时清空，整个 suite 通过时删除，所以目录里有文件就说明最近一次运行有失败。
+失败用例的完整输出还会原样（保留 `\r` 和终端转义序列）写到 `build/test-failures/<suite>/<时间>/NN.txt`，开头是用例名和退出码，失败信息里打印路径。终端输出常被调用方过滤或截断，偶发失败重跑不一定复现，这份文件就是留下来的现场。经 `tests/run.py` 运行时，整个 suite 的日志和卡死的现场也在同一个目录里。每次失败的运行一个目录，后来的运行不覆盖它，旧的由 `tests/run.py` 清理。
 
 `expect_not` 同样重要：`kvm-basics.sh` 里 `expect_not "SHUTDOWN"` 才能区分
 “跑对了”和“跑飞了但恰好也打印了那行日志”。
