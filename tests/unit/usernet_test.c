@@ -262,8 +262,9 @@ static void case_ipv4_bad(void)
         { IP_SRC + 3, 0, USERNET_IPV4_BAD_SOURCE, "from the network address" },
         { IP_SRC, 11, USERNET_IPV4_BAD_SOURCE, "from another network" },
         { IP_DST + 3, 9, USERNET_IPV4_NOT_FOR_US, "to another host" },
-        { IP_FRAG, 0x20, USERNET_IPV4_FRAGMENT, "first fragment" },
-        { IP_FRAG + 1, 0x01, USERNET_IPV4_FRAGMENT, "last fragment" },
+        { IP_DST, 127, USERNET_IPV4_NOT_FOR_US, "to a loopback address" },
+        { IP_DST, 0, USERNET_IPV4_NOT_FOR_US, "to 0.0.2.2" },
+        { IP_DST, 224, USERNET_IPV4_NOT_FOR_US, "to a multicast group" },
         { IP_SRC + 3, 3, USERNET_IPV4_BAD_SOURCE, "from the DNS server" },
         { ETH_DST, 0xff, USERNET_IPV4_LINK_BROADCAST, "in a broadcast frame" },
     };
@@ -404,16 +405,36 @@ static void case_resolve(void)
     T_CASE("ARP: an address is asked for again after 60 seconds without news");
     fresh();
     INPUT(arp_request);
-    usernet_set_time(g_un, 1059999);
+    usernet_set_time(g_un, START_MS + 59999);
     INPUT(ping);
-    EXPECT_ONE(pong, "still known");
-    usernet_set_time(g_un, 1060000);
+    EXPECT_ONE(pong, "still fresh");
+    usernet_set_time(g_un, START_MS + 60000);
     INPUT(ping);
-    EXPECT_ONE(arp_question, "too old");
+    CHECK_U64(g_nr_out, 2, "the old address is good while the question is open");
+    expect_out(0, pong, sizeof(pong), "to the old address");
+    expect_out(1, arp_question, sizeof(arp_question), "question");
+    INPUT(ping);
+    EXPECT_ONE(pong, "one question per second");
     INPUT(arp_answer);
-    EXPECT_ONE(pong, "confirmed");
+    CHECK_U64(g_nr_out, 0, "nothing waited");
+    usernet_set_time(g_un, START_MS + 119999);
     INPUT(ping);
-    EXPECT_ONE(pong, "known again");
+    EXPECT_ONE(pong, "confirmed for another minute");
+
+    T_CASE("ARP: an address whose owner does not answer for 5 seconds is given up");
+    fresh();
+    INPUT(arp_request);
+    usernet_set_time(g_un, START_MS + 500000);
+    INPUT(ping);
+    CHECK_U64(g_nr_out, 2, "old address used, question asked");
+    usernet_set_time(g_un, START_MS + 504999);
+    INPUT(ping);
+    CHECK_U64(g_nr_out, 2, "still used, asked once more");
+    usernet_set_time(g_un, START_MS + 505999);
+    INPUT(ping);
+    EXPECT_ONE(arp_question, "given up");
+    INPUT(arp_answer);
+    EXPECT_ONE(pong, "the packet waited");
 }
 
 static void case_learn(void)

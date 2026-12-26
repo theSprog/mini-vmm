@@ -14,7 +14,7 @@ packed 的 chain、indirect 和跨 wrap），
 fuzz 从合法输入出发，变异一两个字段就能走到各条拒绝路径。
 
 usernet 的种子是几段 guest 和网关之间的对话：先问地址再 ping、没问就 ping、带 IP 选项、地址表
-放满。校验和由 fuzz target 填，这里留 0。
+放满、乱序和重叠的分片、经 host 的 socket 往返。校验和由 fuzz target 填，这里留 0。
 
 用法：mkseeds.py <输出目录>          可选 VMLINUX= / BZIMAGE= 环境变量
 """
@@ -144,6 +144,7 @@ def vq_packed_image(num, descs, event_idx=False, indirect=False, cap=8,
 
 # usernet_fuzz 的记录：标志、长度、帧，标志的含义见 tests/fuzz/usernet_fuzz.c
 UN_FIX, UN_REFUSE, UN_LATER, UN_MUCH = 3, 4, 8, 16
+UN_HOST, UN_NO_SOCKET, UN_SEND_FAIL = 32, 64, 128
 UN_GATEWAY_MAC = bytes([0x52, 0x55, 10, 0, 2, 2])
 
 
@@ -163,11 +164,11 @@ def un_arp(op, host=15):
                      mac + bytes([10, 0, 2, host]) + UN_GATEWAY_MAC + bytes([10, 0, 2, 2]))
 
 
-def un_ping(host=15, data=b"ping data", options=b"", pad=0, flags=UN_FIX):
+def un_ping(host=15, data=b"ping data", options=b"", pad=0, flags=UN_FIX, dst=(10, 0, 2, 2)):
     icmp = struct.pack(">BBHHH", 8, 0, 0, 0x1234, 1) + data
     hdr_len = 20 + len(options)
     ip = struct.pack(">BBHHHBBH4B4B", 0x40 | hdr_len // 4, 0, hdr_len + len(icmp), 0, 0x4000,
-                     64, 1, 0, 10, 0, 2, host, 10, 0, 2, 2) + options
+                     64, 1, 0, 10, 0, 2, host, *dst) + options
     return un_record(flags, UN_GATEWAY_MAC + un_guest_mac(host) + b"\x08\x00" + ip + icmp +
                      b"\x00" * pad)
 
@@ -177,6 +178,18 @@ def un_udp(dport, data, src=(10, 0, 2, 15), dst=(10, 0, 2, 2), host=15, flags=UN
     ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(udp), 0, 0x4000, 64, 17, 0, *src, *dst)
     mac = b"\xff" * 6 if dst[3] == 255 else UN_GATEWAY_MAC
     return un_record(flags, mac + un_guest_mac(host) + b"\x08\x00" + ip + udp)
+
+
+def un_frag(first, data, more, proto=17, ident=7, dst=(192, 0, 2, 7)):
+    ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(data), ident,
+                     first // 8 | (0x2000 if more else 0), 64, proto, 0, 10, 0, 2, 15, *dst)
+    return un_record(1, UN_GATEWAY_MAC + un_guest_mac(15) + b"\x08\x00" + ip + data)
+
+
+def un_host(sock, data, kind=0, code=0, addr=(192, 0, 2, 7), port=9, reporter=(198, 51, 100, 1)):
+    """第 sock 个 socket 收到一个数据报，或者（kind 不为 0）一条 ICMP 类型为 kind 的差错。"""
+    return un_record(UN_HOST, bytes([sock, kind, code, *addr]) + struct.pack(">H", port) +
+                     bytes(reporter) + data)
 
 
 def un_dhcp(kind, options=b"", ciaddr=None, host=15, bcast=False, flags=UN_FIX, fields=b""):
@@ -312,6 +325,30 @@ def main():
     seeds[os.path.join(un_dir, "dhcp_overload")] = un_dhcp(
         1, b"\x34\x01\x03", fields=b"\x33\x04\0\0\x01\0\xff".ljust(64, b"\0") +
         un_opt_ip(50, 20) + b"\xff")
+    away = (192, 0, 2, 7)
+    seeds[os.path.join(un_dir, "udp_away")] = (
+        un_arp(1) + un_udp(9, b"question", dst=away) + un_host(0, b"answer") +
+        un_host(0, b"x" * 3000) + un_host(0, b"question", kind=11) + un_host(0, b"", kind=3, code=4))
+    seeds[os.path.join(un_dir, "udp_loopback_dns")] = (
+        un_arp(1) + un_udp(9, b"question") + un_host(0, b"answer", addr=(127, 0, 0, 1)) +
+        un_udp(53, b"query", dst=(10, 0, 2, 3)) +
+        un_host(1, b"reply", addr=(203, 0, 113, 53), port=53))
+    seeds[os.path.join(un_dir, "send_fails")] = un_arp(1) + b"".join(
+        un_udp(9, b"q" * n, dst=away, flags=UN_FIX | UN_SEND_FAIL) for n in range(5)) + (
+        un_udp(10, b"question", dst=away, host=16, src=(10, 0, 2, 16),
+               flags=UN_FIX | UN_NO_SOCKET))
+    whole = struct.pack(">HHHH", 68, 9, 64, 0) + bytes(range(56))
+    seeds[os.path.join(un_dir, "fragments")] = (
+        un_arp(1) + un_frag(40, whole[40:], False) + un_frag(0, whole[:24], True) +
+        un_frag(16, whole[16:48], True) + un_frag(24, whole[24:32], True, ident=8) +
+        un_ping(flags=UN_FIX | UN_LATER | UN_MUCH))
+    echo = struct.pack(">BBHHH", 8, 0, 0xffff - 0x0800 - 0x1234 - 1, 0x1234, 1) + bytes(3000)
+    seeds[os.path.join(un_dir, "long_ping")] = un_arp(1) + b"".join(
+        un_frag(i, echo[i:i + 1480], i + 1480 < len(echo), proto=1, dst=(10, 0, 2, 2))
+        for i in range(0, len(echo), 1480))
+    seeds[os.path.join(un_dir, "ping_away")] = (
+        un_arp(1) + un_ping(dst=away) +
+        un_host(0, struct.pack(">BBHHH", 0, 0, 0, 1, 1) + b"ping", port=0))
     seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异

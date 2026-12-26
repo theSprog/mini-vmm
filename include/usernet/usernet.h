@@ -9,8 +9,14 @@
  *   10.0.2.3        DNS 服务器，和网关是同一台主机，所以 MAC 也相同
  *   10.0.2.15 起    由 DHCP 分给 guest
  *
- * 协议栈是纯粹的计算：输入一帧，经回调输出零到多帧，不碰 fd、不看时钟、不开线程。时间由调用者
- * 告诉它，所以单元测试和 fuzz 直接喂字节就行，超时不必真的等。
+ * 发往别处的 UDP 和 ping 由网关转发，像家里的路由器那样做地址转换：guest 的每个（地址，端口）
+ * 对应一条流，每条流占用 host 的一个 socket，外面的主机看到的是 host 自己在通信。两个地址有特别
+ * 的含义：发给网关而它自己不处理的，送到 host 的 127.0.0.1；发给 10.0.2.3 的 DNS 查询，送到 host
+ * 正在用的 DNS 服务器。
+ *
+ * 协议栈是纯粹的计算：输入一帧或者外面来的一个数据报，经回调输出，不碰 fd、不看时钟、不开线程。
+ * 时间和 socket 都由调用者提供（struct usernet_ops），所以单元测试和 fuzz 直接喂字节就行，超时
+ * 不必真的等，“host 报告不可达”这样的事也能随意制造。
  *
  * 一个实例的所有函数都在同一个线程上调用，里面没有锁。输入的内容完全由 guest 决定，任何字节都
  * 不能让它越界；不合规矩的帧在认出问题的那一层丢掉，记进那一层的计数。
@@ -30,71 +36,137 @@
  * 正好对齐到 4，里面的 32 位字段可以直接读 */
 #define USERNET_FRAME_ALIGN 2
 
-/* 每个计数的名字是“层.事件”。除了 rx、tx、echo、ack 和 nak，别的都是一帧被丢弃的原因 */
+/* 每个计数的名字是“层.事件”。标着 DROP 的是一个包被丢弃的原因，EVENT 是正常的事件 */
 #define USERNET_COUNTERS(X)                                                             \
-    X(ETH_RX,              "eth.rx")            /* 收到的帧，好坏都算 */                \
-    X(ETH_TX,              "eth.tx")            /* 生成的帧 */                          \
-    X(ETH_TX_DROPPED,      "eth.tx_dropped")    /* 对方收不下，丢了 */                  \
-    X(ETH_BAD_LENGTH,      "eth.bad_length")    /* 短于以太网头，或长于 MTU 允许的 */   \
-    X(ETH_BAD_SOURCE,      "eth.bad_source")    /* 源地址是组播或广播 */                \
-    X(ETH_NOT_FOR_US,      "eth.not_for_us")                                            \
-    X(ETH_UNKNOWN_TYPE,    "eth.unknown_type")                                          \
-    X(ARP_RX,              "arp.rx")            /* 合格的 ARP 包 */                     \
-    X(ARP_BAD_PACKET,      "arp.bad_packet")    /* 太短，或不是以太网上的 IPv4 */       \
-    X(ARP_BAD_SENDER,      "arp.bad_sender")    /* 发送者的地址不可能是一台主机的 */    \
-    X(ARP_CONFLICT,        "arp.conflict")      /* 有人声称这台主机的 IP 是它的 */      \
-    X(ARP_UNRESOLVED,      "arp.unresolved")    /* 等地址时被更新的包顶掉的包 */        \
-    X(IPV4_RX,             "ipv4.rx")           /* 合格的、发给这台主机的包 */          \
-    X(IPV4_BAD_VERSION,    "ipv4.bad_version")                                          \
-    X(IPV4_BAD_HEADER_LEN, "ipv4.bad_header_len")                                       \
-    X(IPV4_BAD_LENGTH,     "ipv4.bad_length")   /* 总长度和收到的字节数矛盾 */          \
-    X(IPV4_BAD_CHECKSUM,   "ipv4.bad_checksum")                                         \
-    X(IPV4_BAD_SOURCE,     "ipv4.bad_source")   /* 不是这个网络里别的主机 */            \
-    X(IPV4_NOT_FOR_US,     "ipv4.not_for_us")                                           \
-    X(IPV4_LINK_BROADCAST, "ipv4.link_broadcast") /* 装在广播帧里的单播包 */            \
-    X(IPV4_FRAGMENT,       "ipv4.fragment")     /* 还不会重组 */                        \
-    X(IPV4_UNKNOWN_PROTO,  "ipv4.unknown_protocol")                                     \
-    X(ICMP_ECHO,           "icmp.echo")         /* 回答了的 ping */                     \
-    X(ICMP_BAD_LENGTH,     "icmp.bad_length")                                           \
-    X(ICMP_BAD_CHECKSUM,   "icmp.bad_checksum")                                         \
-    X(ICMP_BROADCAST,      "icmp.broadcast")    /* 广播 ping，不回答 */                 \
-    X(ICMP_UNKNOWN_TYPE,   "icmp.unknown_type")                                         \
-    X(UDP_RX,              "udp.rx")            /* 合格的 UDP 包 */                     \
-    X(UDP_BAD_LENGTH,      "udp.bad_length")                                            \
-    X(UDP_BAD_CHECKSUM,    "udp.bad_checksum")                                          \
-    X(UDP_NO_LISTENER,     "udp.no_listener")   /* 端口上没有服务 */                    \
-    X(DHCP_RX,             "dhcp.rx")           /* 合格的、发给这个服务器的消息 */      \
-    X(DHCP_ACK,            "dhcp.ack")          /* 分出或延长了一个地址 */              \
-    X(DHCP_NAK,            "dhcp.nak")          /* 要的地址不是它的 */                  \
-    X(DHCP_BAD_MESSAGE,    "dhcp.bad_message")                                          \
-    X(DHCP_RELAYED,        "dhcp.relayed")      /* 替别的网络里的客户端转来的 */        \
-    X(DHCP_OTHER_SERVER,   "dhcp.other_server")                                         \
-    X(DHCP_UNKNOWN_CLIENT, "dhcp.unknown_client") /* 要续一个没有记录的租约 */          \
-    X(DHCP_NO_ADDRESS,     "dhcp.no_address")   /* 地址都分出去了 */
+    X(EVENT, ETH_RX,              "eth.rx")     /* 收到的帧，好坏都算 */                \
+    X(EVENT, ETH_TX,              "eth.tx")     /* 生成的帧 */                          \
+    X(DROP,  ETH_TX_DROPPED,      "eth.tx_dropped") /* 对方收不下，丢了 */              \
+    X(DROP,  ETH_BAD_LENGTH,      "eth.bad_length") /* 短于以太网头，或长于 MTU 允许的 */ \
+    X(DROP,  ETH_BAD_SOURCE,      "eth.bad_source") /* 源地址是组播或广播 */            \
+    X(DROP,  ETH_NOT_FOR_US,      "eth.not_for_us")                                     \
+    X(DROP,  ETH_UNKNOWN_TYPE,    "eth.unknown_type")                                   \
+    X(EVENT, ARP_RX,              "arp.rx")     /* 合格的 ARP 包 */                     \
+    X(DROP,  ARP_BAD_PACKET,      "arp.bad_packet") /* 太短，或不是以太网上的 IPv4 */   \
+    X(DROP,  ARP_BAD_SENDER,      "arp.bad_sender") /* 发送者的地址不可能是一台主机的 */ \
+    X(DROP,  ARP_CONFLICT,        "arp.conflict") /* 有人声称这台主机的 IP 是它的 */    \
+    X(DROP,  ARP_UNRESOLVED,      "arp.unresolved") /* 等地址时被更新的包顶掉的包 */    \
+    X(EVENT, IPV4_RX,             "ipv4.rx")    /* 合格的、完整的包 */                  \
+    X(DROP,  IPV4_BAD_VERSION,    "ipv4.bad_version")                                   \
+    X(DROP,  IPV4_BAD_HEADER_LEN, "ipv4.bad_header_len")                                \
+    X(DROP,  IPV4_BAD_LENGTH,     "ipv4.bad_length") /* 总长度和收到的字节数矛盾 */     \
+    X(DROP,  IPV4_BAD_CHECKSUM,   "ipv4.bad_checksum")                                  \
+    X(DROP,  IPV4_BAD_SOURCE,     "ipv4.bad_source") /* 不是这个网络里别的主机 */       \
+    X(DROP,  IPV4_NOT_FOR_US,     "ipv4.not_for_us") /* 不该由网关转发的地址 */         \
+    X(DROP,  IPV4_LINK_BROADCAST, "ipv4.link_broadcast") /* 装在广播帧里的单播包 */     \
+    X(DROP,  IPV4_TTL_EXPIRED,    "ipv4.ttl_expired")                                   \
+    X(DROP,  IPV4_UNKNOWN_PROTO,  "ipv4.unknown_protocol")                              \
+    X(EVENT, FRAG_RX,             "frag.rx")    /* 合格的分片 */                        \
+    X(EVENT, FRAG_REASSEMBLED,    "frag.reassembled")                                   \
+    X(EVENT, FRAG_TX,             "frag.tx")    /* 生成的分片 */                        \
+    X(DROP,  FRAG_BAD,            "frag.bad")   /* 长度不可能，或和别的片矛盾 */        \
+    X(DROP,  FRAG_TIMEOUT,        "frag.timeout") /* 没有在时限内到齐 */                \
+    X(DROP,  FRAG_EVICTED,        "frag.evicted") /* 同时重组的包太多，最早的让位 */    \
+    X(EVENT, ICMP_ECHO,           "icmp.echo")  /* 回答了的 ping */                     \
+    X(EVENT, ICMP_ERROR_TX,       "icmp.error_tx") /* 发给 guest 的差错消息 */          \
+    X(DROP,  ICMP_BAD_LENGTH,     "icmp.bad_length")                                    \
+    X(DROP,  ICMP_BAD_CHECKSUM,   "icmp.bad_checksum")                                  \
+    X(DROP,  ICMP_BROADCAST,      "icmp.broadcast") /* 广播 ping，不回答 */             \
+    X(DROP,  ICMP_UNKNOWN_TYPE,   "icmp.unknown_type")                                  \
+    X(EVENT, UDP_RX,              "udp.rx")     /* 合格的 UDP 包 */                     \
+    X(DROP,  UDP_BAD_LENGTH,      "udp.bad_length")                                     \
+    X(DROP,  UDP_BAD_CHECKSUM,    "udp.bad_checksum")                                   \
+    X(DROP,  UDP_NO_LISTENER,     "udp.no_listener") /* 端口上没有服务 */               \
+    X(EVENT, FLOW_OPENED,         "flow.opened")                                        \
+    X(EVENT, FLOW_EXPIRED,        "flow.expired") /* 太久没有包经过 */                  \
+    X(EVENT, FLOW_EVICTED,        "flow.evicted") /* 流太多，最久没用的让位 */          \
+    X(EVENT, FLOW_TX,             "flow.tx")    /* 交给 host 发出去的数据报 */          \
+    X(EVENT, FLOW_RX,             "flow.rx")    /* 从外面收到、转给 guest 的数据报 */   \
+    X(EVENT, FLOW_ERROR,          "flow.error") /* 外面报告的差错，转给了 guest */      \
+    X(DROP,  FLOW_NO_SOCKET,      "flow.no_socket") /* host 不给 socket */              \
+    X(DROP,  FLOW_SEND_FAILED,    "flow.send_failed")                                   \
+    X(DROP,  FLOW_BAD_SENDER,     "flow.bad_sender") /* 外面来的，地址在 guest 看来不成立 */ \
+    X(DROP,  FLOW_BAD_DATA,       "flow.bad_data") /* 外面来的，不是要的那种消息 */     \
+    X(EVENT, DHCP_RX,             "dhcp.rx")    /* 合格的、发给这个服务器的消息 */      \
+    X(EVENT, DHCP_ACK,            "dhcp.ack")   /* 分出或延长了一个地址 */              \
+    X(EVENT, DHCP_NAK,            "dhcp.nak")   /* 要的地址不是它的 */                  \
+    X(DROP,  DHCP_BAD_MESSAGE,    "dhcp.bad_message")                                   \
+    X(DROP,  DHCP_RELAYED,        "dhcp.relayed") /* 替别的网络里的客户端转来的 */      \
+    X(DROP,  DHCP_OTHER_SERVER,   "dhcp.other_server")                                  \
+    X(DROP,  DHCP_UNKNOWN_CLIENT, "dhcp.unknown_client") /* 要续一个没有记录的租约 */   \
+    X(DROP,  DHCP_NO_ADDRESS,     "dhcp.no_address") /* 地址都分出去了 */
 
 enum usernet_counter {
-#define X(sym, name) USERNET_##sym,
+#define X(kind, sym, name) USERNET_##sym,
     USERNET_COUNTERS(X)
 #undef X
     USERNET_NR_COUNTERS
 };
 
 struct usernet;
+struct usernet_flow;            /* 协议栈的一条流 */
+struct usernet_socket;          /* 替一条流和外面通信的 socket，由调用者定义 */
 
-/* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了 */
-typedef bool (*usernet_output_fn)(void *opaque, const uint8_t *frame, size_t len);
+/* 一个数据报，地址和端口是外面那一端的，主机字节序。协议是 ICMP 时 data 从 ICMP 首部开始，没有
+ * 端口；协议是 UDP 时 data 不含首部 */
+struct usernet_dgram {
+    uint32_t    addr;
+    uint16_t    port;
+    uint8_t     ttl;            /* 只在发送时有意义，至少是 1 */
+    bool        dont_fragment;  /* 同上 */
+    const void *data;
+    size_t      len;
+};
 
-/* name 出现在日志里，要一直有效。内存不足时返回 NULL */
-struct usernet *usernet_create(const char *name, usernet_output_fn output, void *opaque);
+/* 外面传回来的一条 ICMP 差错消息，说的是一条流之前发出的某个数据报 */
+struct usernet_error {
+    uint8_t     type, code;
+    uint16_t    mtu;            /* 只在“需要分片”时有意义 */
+    uint32_t    reporter;       /* 谁报告的，路上的一台路由器或者目的主机 */
+    struct usernet_dgram about; /* 出错的那个：发往哪里，以及内容的开头，可能一个字节也没有 */
+};
+
+/* 协议栈要调用者做的事。都在调用协议栈的函数期间被调用，不能在里面再调用协议栈 */
+struct usernet_ops {
+    /* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了 */
+    bool (*output)(void *opaque, const uint8_t *frame, size_t len);
+    /* 为 flow 开一个数据报 socket，protocol 是 IPPROTO_UDP 或 IPPROTO_ICMP。之后这个 socket 上
+     * 来的东西带着 flow 交给 usernet_flow_input 和 usernet_flow_error。开不了时返回 NULL */
+    struct usernet_socket *(*open)(void *opaque, int protocol, struct usernet_flow *flow);
+    /* 发送一个数据报。返回 0，或者负的 errno；-EMSGSIZE 时在 *mtu 里给出能通过的大小 */
+    int (*send)(struct usernet_socket *s, const struct usernet_dgram *d, uint16_t *mtu);
+    /* 返回之后不会再有这条流的输入 */
+    void (*close)(struct usernet_socket *s);
+    /* host 现在用的 DNS 服务器，没有时返回 0 */
+    uint32_t (*resolver)(void *opaque);
+};
+
+/* name 出现在日志里，和 ops 一样要一直有效。内存不足时返回 NULL */
+struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque);
+/* 关闭还开着的 socket */
 void usernet_destroy(struct usernet *un);
 
-/* 告诉协议栈现在的时间，单位毫秒，只能不变或增加，从哪里算起都行。输入一批帧之前调用一次 */
+/* 告诉协议栈现在的时间，单位毫秒，只能不变或增加，从哪里算起都行。调用下面任何一个 usernet_
+ * 函数输入一批东西之前调用一次 */
 void usernet_set_time(struct usernet *un, uint64_t now_ms);
+
+/* 到这个时刻要调用 usernet_expire，没有要等的事时是 UINT64_MAX。输入之后可能提前，调用者要重新
+ * 问；晚一点调用没有害处，早了什么也不会发生 */
+uint64_t usernet_deadline(const struct usernet *un);
+/* 处理已经到时限的事：收回空闲的流，放弃没有到齐的分片 */
+void usernet_expire(struct usernet *un);
 
 /* guest 发来一帧。回应在返回之前就经 output 送出 */
 void usernet_input(struct usernet *un, const uint8_t *frame, size_t len);
 
+/* flow 的 socket 收到了一个数据报，或者一条差错消息 */
+void usernet_flow_input(struct usernet *un, struct usernet_flow *flow,
+                        const struct usernet_dgram *d);
+void usernet_flow_error(struct usernet *un, struct usernet_flow *flow,
+                        const struct usernet_error *e);
+
 uint64_t    usernet_counter(const struct usernet *un, enum usernet_counter c);
 const char *usernet_counter_name(enum usernet_counter c);
+/* 这个计数是不是一种丢弃的原因 */
+bool        usernet_counter_is_drop(enum usernet_counter c);
 
 #endif /* USERNET_USERNET_H */

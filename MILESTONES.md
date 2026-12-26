@@ -30,7 +30,7 @@
 | 7 | arch-distro ✓ |
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
-| 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
+| 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-udp 起，按文档顺序）
+1. 用户态网络协议栈（从 usernet-tcp 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -860,10 +860,10 @@ TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处
 
 依赖: usernet-dhcp · 参考: RFC 4787（UDP NAT 行为）、RFC 5508（ICMP NAT 行为）、RFC 815（重组）、RFC 1035（DNS）、RFC 1191（路径 MTU）；`udp(7)`、`icmp(7)`
 
-- [ ] guest 的每条 UDP 流对应一个 host socket，回包送回原来的地址和端口；空闲的流按时限回收，流的数量有上限
-- [ ] 虚拟 DNS 地址把查询转给 host 当前使用的解析器，guest 能解析域名
-- [ ] guest 能 ping 外面的主机（非特权 ICMP socket）；host 报告的不可达、超过 MTU 等错误变成对应的 ICMP 消息送给 guest，`traceroute` 能看到结果
-- [ ] IPv4 分片能重组和产生；重组有时限和内存上限，重叠、缺片、超长的分片都不能越界或耗尽内存
+- [x] guest 的每条 UDP 流对应一个 host socket，回包送回原来的地址和端口；空闲的流按时限回收，流的数量有上限
+- [x] 虚拟 DNS 地址把查询转给 host 当前使用的解析器，guest 能解析域名
+- [x] guest 能 ping 外面的主机（非特权 ICMP socket）；host 报告的不可达、超过 MTU 等错误变成对应的 ICMP 消息送给 guest，`traceroute` 能看到结果
+- [x] IPv4 分片能重组和产生；重组有时限和内存上限，重叠、缺片、超长的分片都不能越界或耗尽内存
 
 ### usernet-tcp — TCP 连接的一生
 

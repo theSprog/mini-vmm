@@ -1,0 +1,192 @@
+/* tests/unit/netdev_user_test.c — --netdev user 怎样替协议栈计时（src/net/user.c）
+ *
+ * 协议栈是替身，它想等到什么时候由测试指定，所以不必真的等上几分钟；测试定义的 usernet_* 代替库
+ * 里的。真的协议栈接在同一个位置上，由 netdev_test 和 e2e 验证。
+ *
+ * 判据来源：include/usernet/usernet.h 对 usernet_deadline 和 usernet_expire 的约定：到了时刻一定
+ * 调用，输入之后时刻可能提前。
+ */
+#define _GNU_SOURCE
+#include <errno.h>
+#include <semaphore.h>
+#include <stdarg.h>
+#include <stdatomic.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+
+#include "vmm.h"
+#include "io/event_loop.h"
+#include "net/netdev.h"
+#include "net/user_sockets.h"
+#include "usernet/usernet.h"
+#include "harness.h"
+
+int vmm_log_level = 3;
+
+void vmm_log(int level, const char *file, int line, const char *fmt, ...)
+{
+    (void)level; (void)file; (void)line; (void)fmt;
+}
+
+/* ------------------------------------------------------------------ */
+/* 替身：协议栈。只在 I/O 线程上被调用                                 */
+/* ------------------------------------------------------------------ */
+
+struct usernet { uint64_t now_ms; };
+
+static struct usernet g_stack;
+static uint64_t g_deadline = UINT64_MAX;
+/* 收到一帧之后把时刻改到这么多毫秒以后 */
+static _Atomic uint64_t g_next_in_ms;
+/* 不为 0 时，下一次被叫醒的那一刻发现时限已经推后了这么多毫秒 */
+static _Atomic uint64_t g_put_off_ms;
+static uint64_t g_expected;             /* 应该在什么时候调用 usernet_expire */
+static uint64_t g_expired_at;
+static unsigned g_expired;
+static sem_t g_input, g_expire;
+
+struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
+{
+    (void)name; (void)ops; (void)opaque;
+    return &g_stack;
+}
+
+void usernet_destroy(struct usernet *un)
+{
+    (void)un;
+}
+
+void usernet_set_time(struct usernet *un, uint64_t now_ms)
+{
+    un->now_ms = now_ms;
+}
+
+uint64_t usernet_deadline(const struct usernet *un)
+{
+    (void)un;
+    return g_deadline;
+}
+
+void usernet_expire(struct usernet *un)
+{
+    uint64_t put_off = atomic_exchange(&g_put_off_ms, 0);
+
+    if (put_off)
+        g_deadline = g_expected = un->now_ms + put_off;
+    if (un->now_ms < g_deadline)
+        return;
+    g_deadline = UINT64_MAX;
+    g_expired_at = un->now_ms;
+    g_expired++;
+    sem_post(&g_expire);
+}
+
+void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
+{
+    (void)frame; (void)len;
+    g_deadline = g_expected = un->now_ms + atomic_load(&g_next_in_ms);
+    sem_post(&g_input);
+}
+
+void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct usernet_dgram *d)
+{
+    (void)un; (void)f; (void)d;
+}
+
+void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct usernet_error *e)
+{
+    (void)un; (void)f; (void)e;
+}
+
+uint64_t usernet_counter(const struct usernet *un, enum usernet_counter c)
+{
+    (void)un; (void)c;
+    return 0;
+}
+
+const char *usernet_counter_name(enum usernet_counter c)
+{
+    (void)c;
+    return "";
+}
+
+/* ------------------------------------------------------------------ */
+
+/* 上限只兜事件永远不来的情况 */
+static void wait_for(sem_t *s, const char *what)
+{
+    struct timespec t;
+
+    clock_gettime(CLOCK_REALTIME, &t);
+    t.tv_sec += 10;
+    CHECK(sem_timedwait(s, &t) == 0, "%s did not come", what);
+}
+
+/* 发一帧，协议栈因此想在 in_ms 毫秒之后被叫醒 */
+static void send_frame(struct netdev *nd, uint64_t in_ms)
+{
+    uint8_t frame[60] = { 0 };
+    struct iovec iov = { frame, sizeof(frame) };
+
+    atomic_store(&g_next_in_ms, in_ms);
+    CHECK_U64(netdev_send(nd, 0, &iov, 1), VMM_OK, "netdev_send");
+    wait_for(&g_input, "the frame");
+}
+
+static enum netdev_rx_result ignore_frame(void *opaque, unsigned qi, const uint8_t *frame,
+                                          size_t len)
+{
+    (void)opaque; (void)qi; (void)frame; (void)len;
+    return NETDEV_RX_DONE;
+}
+
+static void expect_expired(const char *what)
+{
+    wait_for(&g_expire, what);
+    CHECK(g_expired_at >= g_expected, "%s: %llu ms too early", what,
+          (unsigned long long)(g_expected - g_expired_at));
+}
+
+int main(int argc, char **argv)
+{
+    static const struct netdev_frontend fe = { .receive = ignore_frame };
+    static struct event_loop loop;
+    struct netdev *nd = NULL;
+
+    T_MAIN_BEGIN();
+    /* 只兜挂死，正常不到一秒 */
+    T_HANG_GUARD(60);
+    sem_init(&g_input, 0, 0);
+    sem_init(&g_expire, 0, 0);
+
+    T_CASE("timer: the stack is called when the moment it waits for has come");
+    CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "parse");
+    if (!nd)
+        return T_SUMMARY();
+    netdev_set_frontend(nd, &fe, NULL);
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
+    send_frame(nd, 30);
+    expect_expired("first deadline");
+
+    T_CASE("timer: an input may bring the moment forward");
+    send_frame(nd, 3600 * 1000);
+    send_frame(nd, 30);
+    expect_expired("the earlier one");
+
+    /* 推后不重新设定，所以会在旧的时刻白醒一次，那之后必须设成新的。推后由替身在醒来的那一刻做，
+     * 而不是在旧的时刻之前再发一帧：机器忙的时候赶不上 */
+    T_CASE("timer: a moment that was put off still comes");
+    atomic_store(&g_put_off_ms, 30);
+    send_frame(nd, 30);
+    expect_expired("the later one");
+    evl_stop(&loop);
+    CHECK_U64(g_expired, 3, "calls after a deadline");
+    netdev_close(nd);
+    evl_destroy(&loop);
+    free(nd);
+    return T_SUMMARY();
+}

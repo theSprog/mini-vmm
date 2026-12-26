@@ -1,8 +1,7 @@
-/* src/usernet/icmp.c — 回答 ping，报告送不到的包（RFC 792、RFC 1122 3.2.2） */
+/* src/usernet/icmp.c — 回答和转发 ping，生成差错消息（RFC 792、RFC 1122 3.2.2、RFC 1191） */
 #include <string.h>
 #include <arpa/inet.h>
 #include <linux/icmp.h>
-#include <linux/ip.h>
 
 #include "usernet/stack.h"
 
@@ -11,39 +10,59 @@
  * 576 字节 */
 #define ICMP_QUOTE_MAX  (576 - sizeof(struct iphdr) - sizeof(struct icmphdr))
 
-/* 标识、序号和数据原样送回：发送方用标识找到是哪个 ping 进程，用序号对上是哪一次，有的还会把
- * 发送时间放在数据里、或者逐字节比较数据 */
-static void icmp_echo_reply(struct usernet *un, const struct icmphdr *request,
-                            const struct rx_pkt *data, const struct ipv4_info *ip)
+/* 发出一条消息，icmp 是首部，校验和由这里填。ping 的数据可以很长 */
+static void icmp_output(struct usernet *un, uint32_t src, uint32_t dst, struct icmphdr icmp,
+                        const void *data, size_t len)
 {
-    struct tx_pkt p;
-    struct icmphdr *reply;
-
-    tx_init(&p);
-    reply = tx_append(&p, sizeof(*reply));
-    *reply = (struct icmphdr){ .type = ICMP_ECHOREPLY, .un.echo = request->un.echo };
-    memcpy(tx_append(&p, data->len), data->data, data->len);
-    reply->checksum = un_checksum(p.data, p.len);
-    un->counters[USERNET_ICMP_ECHO]++;
-    un_ipv4_output(un, &p, ip->dst, ip->src, IPPROTO_ICMP);
+    icmp.checksum = 0;
+    icmp.checksum = (uint16_t)~un_sum(un_sum(0, &icmp, sizeof(icmp)), data, len);
+    un_ipv4_output_long(un, src, dst, IPPROTO_ICMP, &icmp, sizeof(icmp), data, len);
 }
 
-void un_icmp_unreachable(struct usernet *un, const struct ipv4_info *ip, uint8_t code)
-{
-    size_t quote = ip->packet.len < ICMP_QUOTE_MAX ? ip->packet.len : ICMP_QUOTE_MAX;
-    struct tx_pkt p;
-    struct icmphdr *icmp;
+/* ------------------------------------------------------------------ */
+/* 差错消息                                                            */
+/* ------------------------------------------------------------------ */
 
+void un_icmp_error_output(struct usernet *un, uint32_t src, uint32_t dst, uint8_t type,
+                          uint8_t code, uint16_t mtu, const struct rx_pkt *packet)
+{
+    struct icmphdr icmp = { .type = type, .code = code };
+
+    if (type == ICMP_DEST_UNREACH && code == ICMP_FRAG_NEEDED)
+        icmp.un.frag.mtu = htons(mtu);
+    un->counters[USERNET_ICMP_ERROR_TX]++;
+    icmp_output(un, src, dst, icmp, packet->data,
+                packet->len < ICMP_QUOTE_MAX ? packet->len : ICMP_QUOTE_MAX);
+}
+
+/* packet 本身是不是一条差错消息。不能对它再报错，否则两台主机可以没完没了地互相报错 */
+static bool is_icmp_error(const struct ipv4_info *ip)
+{
+    size_t hdr_len = (ip->packet.data[0] & 15) * 4u;
+    uint8_t type;
+
+    if (ip->protocol != IPPROTO_ICMP || ip->packet.len <= hdr_len)
+        return false;
+    type = ip->packet.data[hdr_len];
+    return type == ICMP_DEST_UNREACH || type == ICMP_SOURCE_QUENCH || type == ICMP_REDIRECT ||
+           type == ICMP_TIME_EXCEEDED || type == ICMP_PARAMETERPROB;
+}
+
+void un_icmp_error(struct usernet *un, const struct ipv4_info *ip, uint8_t type, uint8_t code,
+                   uint16_t mtu)
+{
     /* 对广播的包报错，会让一个包引来网络里每台主机的一个回应（RFC 1122 3.2.2） */
-    if (un_is_broadcast(ip->dst))
+    if (un_is_broadcast(ip->dst) || is_icmp_error(ip))
         return;
-    tx_init(&p);
-    icmp = tx_append(&p, sizeof(*icmp));
-    *icmp = (struct icmphdr){ .type = ICMP_DEST_UNREACH, .code = code };
-    memcpy(tx_append(&p, quote), ip->packet.data, quote);
-    icmp->checksum = un_checksum(p.data, p.len);
-    un_ipv4_output(un, &p, ip->dst, ip->src, IPPROTO_ICMP);
+    /* 发给这台主机的包由收包的那个地址报告；要转发出去的由网关报告，它是路上的一台路由器，不能
+     * 冒充目的主机 */
+    un_icmp_error_output(un, un_is_outside(ip->dst) ? UN_GATEWAY : ip->dst, ip->src, type, code,
+                         mtu, &ip->packet);
 }
+
+/* ------------------------------------------------------------------ */
+/* ping                                                                */
+/* ------------------------------------------------------------------ */
 
 void un_icmp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip)
 {
@@ -59,13 +78,40 @@ void un_icmp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *
         un_drop(un, ICMP_BAD_CHECKSUM, "0x%04x", ntohs(icmp->checksum));
         return;
     }
-    if (icmp->type != ICMP_ECHO) {
-        un_drop(un, ICMP_UNKNOWN_TYPE, "%u", icmp->type);
+    /* guest 报告的差错（例如回包到的时候程序已经退出）送不出去：非特权的 socket 只能发 ping */
+    if (icmp->type != ICMP_ECHO || icmp->code) {
+        un_drop(un, ICMP_UNKNOWN_TYPE, "type %u code %u", icmp->type, icmp->code);
         return;
     }
     if (un_is_broadcast(ip->dst)) {
         un_drop(un, ICMP_BROADCAST, "from " IPV4_FMT, IPV4_ARG(ip->src));
         return;
     }
-    icmp_echo_reply(un, icmp, &p, ip);
+    if (!un_is_local(ip->dst)) {
+        un_flow_output(un, ip, ntohs(icmp->un.echo.id), 0, &whole);
+        return;
+    }
+    /* 标识、序号和数据原样送回：发送方用标识找到是哪个 ping 进程，用序号对上是哪一次，有的还会
+     * 把发送时间放在数据里、或者逐字节比较数据 */
+    un->counters[USERNET_ICMP_ECHO]++;
+    icmp_output(un, ip->dst, ip->src,
+                (struct icmphdr){ .type = ICMP_ECHOREPLY, .un.echo = icmp->un.echo },
+                p.data, p.len);
+}
+
+void un_icmp_from_host(struct usernet *un, const struct usernet_flow *f, uint32_t src,
+                       const struct usernet_dgram *d)
+{
+    struct rx_pkt p = { .data = d->data, .len = d->len };
+    const struct icmphdr *icmp = rx_pull(&p, sizeof(*icmp));
+    struct icmphdr reply = { .type = ICMP_ECHOREPLY, .un.echo.id = htons(f->id) };
+
+    if (!icmp || icmp->type != ICMP_ECHOREPLY) {
+        un_drop(un, FLOW_BAD_DATA, "%zu bytes are no echo reply", d->len);
+        return;
+    }
+    /* 标识不能照抄，host 的内核把它换成了给这个 socket 分配的 */
+    reply.un.echo.sequence = icmp->un.echo.sequence;
+    un->counters[USERNET_FLOW_RX]++;
+    icmp_output(un, src, f->guest, reply, p.data, p.len);
 }

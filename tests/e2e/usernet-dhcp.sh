@@ -48,7 +48,7 @@ boot_udhcpc() {
         --cmd "TAG=MAIN udhcpc -i eth0 -s /tmp/apply -x lease:$LEASE -p /tmp/pid" \
         --cmd "ip -4 addr show dev eth0; ip route; ping -c 1 -W 5 $GATEWAY && echo PING-ok" \
         --cmd "traceroute -n -w 2 $DNS" \
-        --cmd "nslookup example.com $GATEWAY" \
+        --cmd "udpping $DNS 9 10" \
         --cmd "$(wait_event 1 MAIN-renew); $GUEST_ERRORS" \
         --cmd "TAG=AGAIN udhcpc -i eth0 -s /tmp/log -p /tmp/pid2" \
         --cmd "kill -USR2 \$(cat /tmp/pid2); $(wait_event 2 AGAIN-deconfig); kill \$(cat /tmp/pid2)" \
@@ -141,7 +141,7 @@ expect_not "^ 2  "
 end_case
 
 check_case "没有服务的 UDP 端口立刻报错，不必等超时"
-expect_has "nslookup: read: Connection refused"
+expect_re "^UDP 10 error ECONNREFUSED icmp 3/3 from $DNS "
 end_case
 
 check_case "释放之后，指名要这个地址的另一个客户端得到它，原来的客户端换一个"

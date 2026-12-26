@@ -200,7 +200,7 @@ head1 "命令行约束"
 
 run_case "--netdev help 列出 user，并说明 pcap=" "$VMM" --netdev help
 expect_rc 0
-expect_re '^  user +a gateway and DHCP server inside this process'
+expect_re '^  user +a gateway inside this process at 10.0.2.2 with DHCP and DNS'
 expect_has "Every type takes pcap=FILE"
 end_case
 

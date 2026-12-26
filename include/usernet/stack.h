@@ -5,6 +5,9 @@
  *   收  un_eth_input → un_ipv4_input → un_udp_input → 应用     每层从前面取走自己的头
  *   发  应用 → un_udp_header → un_ipv4_output → un_eth_output  每层在前面加上自己的头
  *
+ * “应用”是 DHCP 服务器、回答 ping 的代码，或者一条流：它把内容交给 host 的 socket，外面来的内容
+ * 再从它这里往下走。
+ *
  * 两种动作对应下面的两个类型：struct rx_pkt 只会变短，struct tx_pkt 只会变长。IP 地址在函数
  * 之间一律用主机字节序的 uint32_t 传，只有读写包里的字段时才转换。
  */
@@ -16,6 +19,7 @@
 #include <stdint.h>
 #include <netinet/in.h>
 #include <linux/if_ether.h>
+#include <linux/ip.h>
 
 #include "vmm.h"
 #include "usernet/usernet.h"
@@ -54,6 +58,14 @@ static inline bool un_is_broadcast(uint32_t ip)
 static inline bool un_in_net(uint32_t ip)
 {
     return (ip & UN_NETMASK) == UN_NET;
+}
+
+/* 是不是这个网络之外的一台主机的地址，网关要把发给它的包转发出去。127.0.0.0/8 不能出现在一台
+ * 主机之外（RFC 1122 3.2.1.3 (g)），转发的话 guest 就能冒充 host 自己的程序；0.0.0.0/8 不是目的
+ * 地址；224.0.0.0 起是组播和保留的地址 */
+static inline bool un_is_outside(uint32_t ip)
+{
+    return !un_in_net(ip) && ip >> 24 != 0 && ip >> 24 != 127 && ip < IPV4(224, 0, 0, 0);
 }
 
 /* 是不是这个网络里的另一台主机的地址 */
@@ -117,10 +129,12 @@ void *tx_push(struct tx_pkt *p, size_t n);
 /* Internet 校验和（RFC 1071）：16 位反码和的反码，直接写进首部的字段。对校验和字段填好了的
  * 数据再算一次，结果是 0 */
 uint16_t un_checksum(const void *data, size_t len);
-/* UDP 和 TCP 的校验和：data 是上层的头和数据，前面当作还有一个伪首部（RFC 768）。它把两个 IP
- * 地址也算进来，IP 首部传错了地址时由此发现 */
-uint16_t un_checksum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, const void *data,
-                            size_t len);
+
+/* 分几段累加：un_sum(sum, ...) 把一段加进去，最后取反就是校验和。除了最后一段，长度都要是偶数 */
+uint16_t un_sum(uint16_t sum, const void *data, size_t len);
+/* UDP 和 TCP 的校验和从这个值开始累加：首部和数据前面当作还有一个伪首部（RFC 768），len 是它们
+ * 的总长度。它把两个 IP 地址也算进来，IP 首部传错了地址时由此发现 */
+uint16_t un_sum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, size_t len);
 
 /* ------------------------------------------------------------------ */
 /* 实例                                                                */
@@ -134,8 +148,9 @@ struct arp_entry {
     uint32_t ip;                /* 0 表示空项 */
     uint8_t  mac[ETH_ALEN];
     bool     resolved;          /* mac 有效 */
-    bool     requested;         /* requested_ms 有效 */
+    bool     requested;         /* 在问，还没有回答。asked_ms 和 requested_ms 有效 */
     uint64_t updated_ms;        /* 上次从 ARP 包里得知 mac 的时间 */
+    uint64_t asked_ms;          /* 开始问的时间 */
     uint64_t requested_ms;      /* 上次发出请求的时间 */
     bool     has_waiting;       /* waiting 里有一个等着地址的 IP 包 */
     struct tx_pkt waiting;
@@ -153,14 +168,39 @@ struct dhcp_lease {
     uint8_t  client[UINT8_MAX]; /* 客户端标识 */
 };
 
+/* 同时开着多少条流，也就是占用 host 多少个 socket。满了就关掉最久没用的：正在用的流不受影响，
+ * 而拒绝新的流会让 guest 在几分钟里什么也连不上 */
+#define FLOW_TABLE_SIZE 256
+
+/* guest 的一个端点（地址加 UDP 端口，或者地址加 ping 的标识）和 host 的一个 socket。它发往任何
+ * 地方的包都用同一个 socket，外面看到的就是同一个端点，这是 RFC 4787 REQ-1 要求的 */
+struct usernet_flow {
+    struct usernet_socket *socket;      /* NULL 表示空项 */
+    uint64_t               used_ms;     /* 上次有包经过 */
+    uint32_t               guest;
+    uint16_t               id;          /* UDP 端口，或者 ping 的标识 */
+    uint8_t                protocol;
+    /* 不为 0 表示这条流在向 10.0.2.3 查询 DNS，这是替它回答的服务器。和同一个端点发往别处的包
+     * 分开，否则这个服务器的回答到了，分不清 guest 当初问的是 10.0.2.3 还是它 */
+    uint32_t               resolver;
+};
+
+/* 同时重组多少个 IP 包，每个最多占用 64 KiB */
+#define REASM_TABLE_SIZE  8
+
+struct reasm;                   /* 见 reasm.c */
+
 struct usernet {
-    const char       *name;
-    usernet_output_fn output;
-    void             *opaque;
-    uint64_t          now_ms;
-    uint64_t          counters[USERNET_NR_COUNTERS];
-    struct arp_entry  arp[ARP_TABLE_SIZE];
-    struct dhcp_lease leases[DHCP_POOL_SIZE];
+    const char               *name;
+    const struct usernet_ops *ops;
+    void                     *opaque;
+    uint64_t                  now_ms;
+    uint64_t                  counters[USERNET_NR_COUNTERS];
+    struct arp_entry          arp[ARP_TABLE_SIZE];
+    struct dhcp_lease         leases[DHCP_POOL_SIZE];
+    struct usernet_flow       flows[FLOW_TABLE_SIZE];
+    struct reasm             *reasm[REASM_TABLE_SIZE];  /* NULL 表示空项 */
+    uint16_t                  next_ip_id;               /* 下一个要分片的包的标识 */
 };
 
 /* 记下一帧为什么丢掉。计数总是有，细节只在 debug 日志里：内容由 guest 决定，它可以一直发 */
@@ -184,31 +224,69 @@ void un_arp_input(struct usernet *un, struct rx_pkt p);
 /* 把一个 IP 包送给同一网络里的 dst。不知道它的 MAC 时发出 ARP 请求，包先留着，等到回答再送 */
 void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst);
 
-/* 上层看到的 IP 包。src 是一台主机，或者（只在 dst 是广播时）是 0，表示发送者还没有地址。所以
- * dst 不是广播时，总可以把回应从 dst 送到 src */
+/* 上层看到的 IP 包，已经重组好。src 是一台主机，或者（只在 dst 是广播时）是 0，表示发送者还没有
+ * 地址。dst 是这台主机的地址、广播，或者外面的一台主机 */
 struct ipv4_info {
     uint32_t      src, dst;
+    uint8_t       protocol;
+    uint8_t       ttl;
+    bool          dont_fragment;
     struct rx_pkt packet;       /* 从 IP 首部开始，没有补齐的字节 */
 };
 
 /* broadcast 表示装它的以太网帧是广播 */
 void un_ipv4_input(struct usernet *un, struct rx_pkt p, bool broadcast);
-/* 从 src（这台主机的一个地址）发给 dst。p 里是上层协议的内容，不超过 UN_MTU 减 IP 首部 */
+/* 处理一个完整的 IP 包，p 是首部之后的内容 */
+void un_ipv4_deliver(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip);
+
+/* 在 p 前面加上 IP 首部。这个包不许分片 */
+void un_ipv4_header(struct tx_pkt *p, uint32_t src, uint32_t dst, uint8_t protocol);
+/* 从 src 发给 dst。p 里是上层协议的内容，不超过 UN_MTU 减 IP 首部 */
 void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
                     uint8_t protocol);
 /* 同上，但是不问 dst 的 MAC，直接送到 mac */
 void un_ipv4_output_to(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
                        uint8_t protocol, const uint8_t mac[ETH_ALEN]);
+/* 内容是 hdr 后面接着 data，可以比 MTU 长，这时分片发送。总长度不超过 UN_IP_DATA_MAX */
+void un_ipv4_output_long(struct usernet *un, uint32_t src, uint32_t dst, uint8_t protocol,
+                         const void *hdr, size_t hdr_len, const void *data, size_t data_len);
+
+/* 一个 IP 包去掉首部之后最多这么多字节，由 16 位的总长度字段决定 */
+#define UN_IP_DATA_MAX  (UINT16_MAX - 20)
+
+/* 收到一个分片，p 是首部之后的内容。凑齐了就调用 un_ipv4_deliver */
+void un_reasm_input(struct usernet *un, struct rx_pkt p, const struct iphdr *ip);
+uint64_t un_reasm_deadline(const struct usernet *un);
+void un_reasm_expire(struct usernet *un);
+void un_reasm_destroy(struct usernet *un);
 
 void un_icmp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip);
-/* 告诉发送者 ip 这个包送不到，code 是 ICMP_*_UNREACH。包是广播时什么也不做 */
-void un_icmp_unreachable(struct usernet *un, const struct ipv4_info *ip, uint8_t code);
+/* 告诉发送者 ip 这个包没有送到，type 和 code 是 ICMP 的，mtu 只用于“需要分片”。不该报错的包
+ * （RFC 1122 3.2.2）什么也不做 */
+void un_icmp_error(struct usernet *un, const struct ipv4_info *ip, uint8_t type, uint8_t code,
+                   uint16_t mtu);
+/* 从 src 发给 dst 一条差错消息，packet 是出错的包，从 IP 首部开始 */
+void un_icmp_error_output(struct usernet *un, uint32_t src, uint32_t dst, uint8_t type,
+                          uint8_t code, uint16_t mtu, const struct rx_pkt *packet);
+/* 外面来的一个 ping 的回答，d 从 ICMP 首部开始 */
+void un_icmp_from_host(struct usernet *un, const struct usernet_flow *f, uint32_t src,
+                       const struct usernet_dgram *d);
 
 void un_udp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip);
 /* 在 p 前面加上 UDP 首部。校验和里有两个 IP 地址，之后要用同样的地址发送 */
 void un_udp_header(struct tx_pkt *p, uint32_t src, uint16_t sport, uint32_t dst, uint16_t dport);
+void un_udp_from_host(struct usernet *un, const struct usernet_flow *f, uint32_t src,
+                      const struct usernet_dgram *d);
+
+/* 把 guest 的包 ip 里的内容交给它的流。id 是 guest 一端的端口或 ping 的标识，port 是另一端的 */
+void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id, uint16_t port,
+                    const struct rx_pkt *data);
+uint64_t un_flow_deadline(const struct usernet *un);
+void un_flow_expire(struct usernet *un);
+void un_flow_destroy(struct usernet *un);
 
 #define DHCP_SERVER_PORT 67
+#define DNS_PORT         53
 
 /* 客户端发给 DHCP 服务器的一条消息 */
 void un_dhcp_input(struct usernet *un, struct rx_pkt p);

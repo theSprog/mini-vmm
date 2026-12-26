@@ -63,6 +63,6 @@ void un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_A
         memset(tx_append(p, pad), 0, pad);
     }
     un->counters[USERNET_ETH_TX]++;
-    if (!un->output(un->opaque, p->data, p->len))
+    if (!un->ops->output(un->opaque, p->data, p->len))
         un_drop(un, ETH_TX_DROPPED, "%zu bytes, the guest does not keep up", p->len);
 }

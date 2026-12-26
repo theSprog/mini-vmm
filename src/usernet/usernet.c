@@ -8,26 +8,43 @@
 const uint8_t un_gateway_mac[ETH_ALEN] = { 0x52, 0x55, 10, 0, 2, 2 };
 const uint8_t un_broadcast_mac[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-struct usernet *usernet_create(const char *name, usernet_output_fn output, void *opaque)
+struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
     struct usernet *un = calloc(1, sizeof(*un));
 
     if (!un)
         return NULL;
     un->name = name;
-    un->output = output;
+    un->ops = ops;
     un->opaque = opaque;
     return un;
 }
 
 void usernet_destroy(struct usernet *un)
 {
+    if (!un)
+        return;
+    un_flow_destroy(un);
+    un_reasm_destroy(un);
     free(un);
 }
 
 void usernet_set_time(struct usernet *un, uint64_t now_ms)
 {
     un->now_ms = now_ms;
+}
+
+uint64_t usernet_deadline(const struct usernet *un)
+{
+    uint64_t flow = un_flow_deadline(un), reasm = un_reasm_deadline(un);
+
+    return flow < reasm ? flow : reasm;
+}
+
+void usernet_expire(struct usernet *un)
+{
+    un_flow_expire(un);
+    un_reasm_expire(un);
 }
 
 void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
@@ -43,12 +60,24 @@ uint64_t usernet_counter(const struct usernet *un, enum usernet_counter c)
 const char *usernet_counter_name(enum usernet_counter c)
 {
     static const char *const names[] = {
-#define X(sym, name) [USERNET_##sym] = name,
+#define X(kind, sym, name) [USERNET_##sym] = name,
         USERNET_COUNTERS(X)
 #undef X
     };
 
     return names[c];
+}
+
+bool usernet_counter_is_drop(enum usernet_counter c)
+{
+    enum { EVENT, DROP };
+    static const uint8_t kinds[] = {
+#define X(kind, sym, name) [USERNET_##sym] = kind,
+        USERNET_COUNTERS(X)
+#undef X
+    };
+
+    return kinds[c] == DROP;
 }
 
 void *tx_append(struct tx_pkt *p, size_t n)
@@ -72,10 +101,11 @@ void *tx_push(struct tx_pkt *p, size_t n)
 
 /* 按本机字节序读每个 16 位字也能得到正确的结果（RFC 1071 第 2 节 (B)）：交换每个字的两个字节，
  * 和的两个字节也只是跟着交换，所以算出来的值按本机字节序写回去就是网络字节序。进位先攒在高
- * 16 位，最后一起折回来 */
-static uint16_t checksum_add(uint32_t sum, const void *data, size_t len)
+ * 16 位，最后一起折回来；最长的包也只有几万个字，不会溢出 */
+uint16_t un_sum(uint16_t start, const void *data, size_t len)
 {
     const uint8_t *p = data;
+    uint32_t sum = start;
     uint16_t word;
 
     for (; len >= 2; p += 2, len -= 2) {
@@ -89,22 +119,22 @@ static uint16_t checksum_add(uint32_t sum, const void *data, size_t len)
     }
     while (sum >> 16)
         sum = (sum & 0xffff) + (sum >> 16);
-    return (uint16_t)~sum;
+    return (uint16_t)sum;
 }
 
 uint16_t un_checksum(const void *data, size_t len)
 {
-    return checksum_add(0, data, len);
+    return (uint16_t)~un_sum(0, data, len);
 }
 
-uint16_t un_checksum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, const void *data,
-                            size_t len)
+uint16_t un_sum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, size_t len)
 {
-    uint32_t sum = (src >> 16) + (src & 0xffff) + (dst >> 16) + (dst & 0xffff) + protocol +
-                   (uint32_t)len;
+    struct {
+        uint32_t src, dst;
+        uint8_t  zero, protocol;
+        uint16_t len;
+    } h = { htonl(src), htonl(dst), 0, protocol, htons((uint16_t)len) };
 
-    /* 伪首部的各个字加起来不到 19 位。折成 16 位再换字节序，才能和按本机字节序读的字相加 */
-    while (sum >> 16)
-        sum = (sum & 0xffff) + (sum >> 16);
-    return checksum_add(htons((uint16_t)sum), data, len);
+    _Static_assert(sizeof(h) == 12, "pseudo header layout");
+    return un_sum(0, &h, sizeof(h));
 }

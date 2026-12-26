@@ -14,6 +14,10 @@ def stack(name, breaks, file, old, new):
     return dict(name=name, breaks=breaks, file=file, old=old, new=new, tests=["usernet_test"])
 
 
+def frag(name, breaks, file, old, new):
+    return dict(name=name, breaks=breaks, file=file, old=old, new=new, tests=["usernet_frag_test"])
+
+
 def netdev(name, breaks, file, old, new):
     return dict(name=name, breaks=breaks, file=file, old=old, new=new, tests=["netdev_test"])
 
@@ -26,8 +30,7 @@ def e2e(name, breaks, file, old, new, case):
 MUTANTS = [
     # ---- 校验和和包缓冲 ----
     stack("carry-lost", "RFC 1071: carries out of the top bit are added back",
-          CORE, "    while (sum >> 16)\n        sum = (sum & 0xffff) + (sum >> 16);\n    return (uint16_t)~sum;",
-          "    return (uint16_t)~sum;"),
+          CORE, "    while (sum >> 16)\n        sum = (sum & 0xffff) + (sum >> 16);\n", ""),
     stack("odd-byte-ignored", "RFC 1071: an odd last byte is padded with zero",
           CORE, "    if (len) {  ", "    if (0) {  "),
 
@@ -43,8 +46,8 @@ MUTANTS = [
     stack("not-padded", "a frame has at least 60 bytes",
           ETH, "    if (p->len < ETH_ZLEN) {", "    if (0) {"),
     stack("full-not-counted", "a frame the guest did not take is counted",
-          ETH, "    if (!un->output(un->opaque, p->data, p->len))\n",
-          "    if (!un->output(un->opaque, p->data, p->len) && 0)\n"),
+          ETH, "    if (!un->ops->output(un->opaque, p->data, p->len))\n",
+          "    if (!un->ops->output(un->opaque, p->data, p->len) && 0)\n"),
 
     # ---- ARP ----
     stack("arp-any-hardware", "RFC 826: do I have the hardware type",
@@ -110,23 +113,23 @@ MUTANTS = [
     stack("ip-any-source", "RFC 1122 3.2.1.3: the source is a host",
           IP, "    if (!un_is_peer(ip->src) && ", "    if (0 && "),
     stack("ip-any-destination", "RFC 1122 3.2.1.3: other destinations are discarded",
-          IP, "    if (!un_is_local(ip->dst) && !un_is_broadcast(ip->dst)) {", "    if (0) {"),
-    stack("ip-first-fragment", "a fragment is not a packet",
+          IP, "    if (!un_is_local(ip->dst) && !un_is_broadcast(ip->dst) && !un_is_outside(ip->dst)) {", "    if (0) {"),
+    frag("ip-first-fragment", "a fragment is not a packet",
           IP, "(IP_MF | IP_OFFSET)", "(IP_OFFSET)"),
-    stack("ip-last-fragment", "a fragment is not a packet",
+    frag("ip-last-fragment", "a fragment is not a packet",
           IP, "(IP_MF | IP_OFFSET)", "(IP_MF)"),
     stack("ip-may-fragment", "a packet with id 0 must not be fragmented",
-          IP, "        .frag_off = htons(IP_DF),\n", ""),
+          IP, "protocol, 0, IP_DF);", "protocol, 0, 0);"),
 
     # ---- ICMP ----
     stack("icmp-checksum-header-only", "the checksum covers the data",
           ICMP, "un_checksum(whole.data, whole.len)", "un_checksum(whole.data, 8) * 0"),
     stack("icmp-answers-replies", "only an echo request is answered",
-          ICMP, "    if (icmp->type != ICMP_ECHO) {", "    if (0) {"),
+          ICMP, "icmp->type != ICMP_ECHO || icmp->code", "icmp->code"),
     stack("icmp-answers-broadcast", "a broadcast ping must not multiply",
           ICMP, "    if (un_is_broadcast(ip->dst)) {", "    if (0) {"),
     stack("icmp-id-lost", "identifier and sequence number are returned",
-          ICMP, ", .un.echo = request->un.echo }", " }"),
+          ICMP, ", .un.echo = icmp->un.echo }", " }"),
 
     # ---- user 后端 ----
     netdev("header-passed-to-stack", "the stack sees the frame without the virtio header",
@@ -174,7 +177,7 @@ MUTANTS = [
         ARP, "    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, dst);\n",
         "    (void)unknown_mac;\n", "网关自己去问 guest 的"),
     e2e("guest-bad-icmp-checksum", "Linux verifies the checksum of the reply",
-        ICMP, "    reply->checksum = un_checksum(p.data, p.len);\n", "", "guest 没有看到任何错误"),
+        ICMP, "(uint16_t)~un_sum(un_sum(0, &icmp", "(uint16_t)un_sum(un_sum(0, &icmp", "guest 没有看到任何错误"),
     e2e("guest-tx-after-write", "the file is in the order of the events",
         NETDEV, "    if (nd->pcap_path[0])\n        pcap_frame(&nd->pcap, iov, iovcnt, hdr_len(nd));\n\n    /* 一次 write 就是一帧，不存在“写了一半再补” */\n    n = writev(q->fd, iov, iovcnt);\n",
         "    n = writev(q->fd, iov, iovcnt);\n    usleep(2000);\n    if (nd->pcap_path[0])\n        pcap_frame(&nd->pcap, iov, iovcnt, hdr_len(nd));\n",

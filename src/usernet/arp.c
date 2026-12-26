@@ -15,6 +15,9 @@
 /* 表项多久没有更新就要重新问。guest 换了网卡地址又没有广播时，靠它纠正；RFC 1122 2.3.2.1
  * 建议一分钟左右 */
 #define ARP_LIFETIME_MS       60000
+/* 重新问的时候，旧的地址继续用，直到问了这么久还没有回答，因为它多半没有变。立刻停用的话，一个包
+ * 分成的几片里只有最后一片会等到回答，前面的都丢了，整个包就白发了 */
+#define ARP_GIVE_UP_MS        5000
 /* 对同一个地址两次请求之间至少隔这么久（RFC 1122 2.3.2.1） */
 #define ARP_REQUEST_EVERY_MS  1000
 
@@ -187,13 +190,18 @@ void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst)
 
     if (!e)
         e = arp_new(un, dst);
-    if (e->resolved && un->now_ms - e->updated_ms < ARP_LIFETIME_MS) {
+    if (e->resolved && e->requested && un->now_ms - e->asked_ms >= ARP_GIVE_UP_MS)
+        e->resolved = false;
+    if (e->resolved)
         un_eth_output(un, p, e->mac, ETH_P_IP);
+    else
+        arp_wait(un, e, p);
+    if (e->resolved && un->now_ms - e->updated_ms < ARP_LIFETIME_MS)
         return;
-    }
-    arp_wait(un, e, p);
     if (e->requested && un->now_ms - e->requested_ms < ARP_REQUEST_EVERY_MS)
         return;
+    if (!e->requested)
+        e->asked_ms = un->now_ms;
     e->requested = true;
     e->requested_ms = un->now_ms;
     arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, dst);

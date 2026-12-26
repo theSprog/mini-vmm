@@ -1,6 +1,8 @@
 /* tests/unit/usernet_harness.h — 用户态协议栈的单元测试共用的部分
  *
- * 协议栈的输出由 record_output 记下来；INPUT 喂一帧，之后的 expect_* 只说这一帧引出了什么。
+ * 协议栈的输出由 record_output 记下来；INPUT 喂一帧，之后的 expect_* 只说这一帧引出了什么。host 的
+ * socket 也是替身：发送的数据报记下来，发送的结果由测试指定，外面来的东西由 HOST_SENDS 这样的宏
+ * 直接交给协议栈。
  * 坏帧由好帧改一处得到（BASE 复制，put16 改，fix_* 重新填好校验和），改完要求恰好一个丢弃计数加
  * 一、没有任何输出：只看“没有回应”的话，被别的检查挡住的也算通过。
  *
@@ -39,9 +41,9 @@ enum {
     ETH_DST = 0, ETH_SRC = 6, ETH_TYPE = 12,
     ARP_HRD = 14, ARP_PRO = 16, ARP_HLN = 18, ARP_PLN = 19, ARP_OP = 20, ARP_SMAC = 22,
     ARP_SIP = 28, ARP_TIP = 38,
-    IP_HDR = 14, IP_LEN = 16, IP_FRAG = 20, IP_PROTO = 23, IP_CSUM = 24, IP_SRC = 26, IP_DST = 30,
-    ICMP_HDR = 34, ICMP_CSUM = 36, ICMP_SEQ = 40,
-    UDP_HDR = 34, UDP_DPORT = 36, UDP_LEN = 38, UDP_CSUM = 40, UDP_DATA = 42,
+    IP_HDR = 14, IP_LEN = 16, IP_ID = 18, IP_FRAG = 20, IP_HOPS = 22, IP_PROTO = 23, IP_CSUM = 24, IP_SRC = 26, IP_DST = 30,
+    ICMP_HDR = 34, ICMP_CSUM = 36, ICMP_ID = 38, ICMP_SEQ = 40,
+    UDP_HDR = 34, UDP_SPORT = 34, UDP_DPORT = 36, UDP_LEN = 38, UDP_CSUM = 40, UDP_DATA = 42,
 };
 
 /* guest 是 10.0.2.15、52:54:00:12:34:56，在问网关的 MAC。协议栈由此学到 guest 的 */
@@ -54,10 +56,10 @@ static const uint8_t arp_request[] = {
 };
 
 /* ------------------------------------------------------------------ */
-/* 替身：记下输出                                                      */
+/* 替身：guest 一侧的输出                                              */
 /* ------------------------------------------------------------------ */
 
-#define MAX_OUT  8
+#define MAX_OUT  48                 /* 最长的 UDP 数据报分成 45 片 */
 
 static struct {
     size_t  len;
@@ -82,27 +84,115 @@ static inline bool record_output(void *opaque, const uint8_t *frame, size_t len)
     return true;
 }
 
+/* ------------------------------------------------------------------ */
+/* 替身：host 的 socket                                                */
+/* ------------------------------------------------------------------ */
+
+struct usernet_socket {
+    bool                 open;
+    int                  protocol;
+    struct usernet_flow *flow;
+};
+
+static struct usernet_socket g_socks[FLOW_TABLE_SIZE];
+static unsigned g_nr_socks;         /* 现在开着的 */
+static bool g_no_socket;            /* 假装开不了 */
+static int g_send_result;
+static uint16_t g_send_mtu;
+static uint32_t g_resolver;
+/* 最近一次发送，和上一次 begin 以来发送了几次 */
+static struct {
+    unsigned               nr;
+    struct usernet_socket *sock;
+    struct usernet_dgram   d;
+    uint8_t                data[UINT16_MAX];
+} g_sent;
+
+static inline struct usernet_socket *fake_open(void *opaque, int protocol,
+                                               struct usernet_flow *flow)
+{
+    size_t i;
+
+    CHECK_PTR(opaque, g_out, "opaque");
+    if (g_no_socket)
+        return NULL;
+    for (i = 0; i < FLOW_TABLE_SIZE && g_socks[i].open; i++)
+        ;
+    CHECK(i < FLOW_TABLE_SIZE, "more than %d sockets", FLOW_TABLE_SIZE);
+    if (i == FLOW_TABLE_SIZE)
+        return NULL;
+    g_socks[i] = (struct usernet_socket){ true, protocol, flow };
+    g_nr_socks++;
+    return &g_socks[i];
+}
+
+static inline int fake_send(struct usernet_socket *s, const struct usernet_dgram *d, uint16_t *mtu)
+{
+    CHECK(s->open, "sent on a closed socket");
+    CHECK(d->ttl > 0 && d->len <= sizeof(g_sent.data), "ttl %u, %zu bytes", d->ttl, d->len);
+    g_sent.nr++;
+    g_sent.sock = s;
+    g_sent.d = *d;
+    memcpy(g_sent.data, d->data, d->len);
+    *mtu = g_send_mtu;
+    return g_send_result;
+}
+
+static inline void fake_close(struct usernet_socket *s)
+{
+    CHECK(s->open, "closed twice");
+    s->open = false;
+    g_nr_socks--;
+}
+
+static inline uint32_t fake_resolver(void *opaque)
+{
+    CHECK_PTR(opaque, g_out, "opaque");
+    return g_resolver;
+}
+
+static const struct usernet_ops fake_ops = {
+    record_output, fake_open, fake_send, fake_close, fake_resolver,
+};
+
+/* ------------------------------------------------------------------ */
+/* 输入                                                                */
+/* ------------------------------------------------------------------ */
+
+#define START_MS  1000000
+
 static inline void fresh(void)
 {
     usernet_destroy(g_un);
-    g_un = usernet_create("test", record_output, g_out);
+    CHECK_U64(g_nr_socks, 0, "sockets left after destroy");
+    g_un = usernet_create("test", &fake_ops, g_out);
     if (!g_un)
         exit(2);
-    g_out_full = false;
-    usernet_set_time(g_un, 1000000);
+    g_out_full = g_no_socket = false;
+    g_send_result = 0;
+    g_send_mtu = 0;
+    g_resolver = IPV4(203, 0, 113, 53);
+    usernet_set_time(g_un, START_MS);
 }
 
-/* 输入一帧。之前的输出和计数先清掉，所以后面的断言只说这一帧 */
-static inline void input(const uint8_t *frame, size_t len)
+/* 之前的输出和计数清掉，后面的断言只说接下来的这一次输入 */
+static inline void begin(void)
 {
-    uint8_t *mem = malloc(USERNET_FRAME_ALIGN + len);
     int c;
 
-    if (!mem)
-        exit(2);
     for (c = 0; c < USERNET_NR_COUNTERS; c++)
         g_before[c] = usernet_counter(g_un, c);
     g_nr_out = 0;
+    g_sent.nr = 0;
+}
+
+static inline void input(const uint8_t *frame, size_t len)
+{
+    uint8_t *mem = malloc(USERNET_FRAME_ALIGN + len);
+
+    if (!mem)
+        exit(2);
+    begin();
     memcpy(mem + USERNET_FRAME_ALIGN, frame, len);
     usernet_input(g_un, mem + USERNET_FRAME_ALIGN, len);
     free(mem);
@@ -115,20 +205,13 @@ static inline uint64_t delta(int c)
     return usernet_counter(g_un, c) - g_before[c];
 }
 
-static inline bool is_drop(int c)
-{
-    return c != USERNET_ETH_RX && c != USERNET_ETH_TX && c != USERNET_ARP_RX &&
-           c != USERNET_IPV4_RX && c != USERNET_ICMP_ECHO && c != USERNET_UDP_RX &&
-           c != USERNET_DHCP_RX && c != USERNET_DHCP_ACK && c != USERNET_DHCP_NAK;
-}
-
 /* 上一帧恰好因为 want 丢掉；want 是 -1 表示没有任何东西被丢 */
 static inline void expect_drop(int want, const char *what)
 {
     int c;
 
     for (c = 0; c < USERNET_NR_COUNTERS; c++)
-        if (is_drop(c))
+        if (usernet_counter_is_drop(c))
             CHECK_U64(delta(c), c == want, "%s: %s", what, usernet_counter_name(c));
 }
 
@@ -158,6 +241,19 @@ static inline void expect_out(unsigned i, const uint8_t *want, size_t len, const
         expect_out(0, f, sizeof(f), what);                                      \
         expect_drop(-1, what);                                                  \
     } while (0)
+
+/* 上一帧交给了 host 的 socket，恰好一次，没有回应 guest */
+static inline void expect_sent(uint32_t addr, uint16_t port, const void *data, size_t len,
+                               const char *what)
+{
+    expect_drop(-1, what);
+    CHECK_U64(g_nr_out, 0, "%s: frames sent", what);
+    CHECK_U64(g_sent.nr, 1, "%s: datagrams", what);
+    CHECK_U64(g_sent.d.addr, addr, "%s: address", what);
+    CHECK_U64(g_sent.d.port, port, "%s: port", what);
+    CHECK_U64(g_sent.d.len, len, "%s: length", what);
+    CHECK(g_sent.d.len == len && !memcmp(g_sent.data, data, len), "%s: content", what);
+}
 
 /* ------------------------------------------------------------------ */
 /* 改帧                                                                */

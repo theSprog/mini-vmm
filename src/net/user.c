@@ -10,26 +10,34 @@
  * 有了：每次读写正好一帧；guest 没有空闲缓冲时帧停在 socket 里，满了之后 EAGAIN 告诉协议栈
  * 慢下来；发送的线程（可能是 vCPU 线程，还拿着设备的锁）只管写，协议栈总是在 I/O 线程上跑，
  * 所以协议栈不需要锁，也不会在发送的调用栈里回过头来调用网卡。
+ *
+ * 协议栈和外面的主机之间是 host 的 socket（net/user_sockets.h），也登记在同一个事件循环里。它要
+ * 等的时刻由一个 timerfd 报告。
  */
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
-#include <time.h>
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
+#include <sys/timerfd.h>
 #include <linux/virtio_net.h>
 
 #include "vmm.h"
 #include "opts.h"
 #include "io/event_loop.h"
 #include "net/netdev_impl.h"
+#include "net/resolver.h"
+#include "net/user_sockets.h"
 #include "usernet/usernet.h"
 
 struct netdev_user {
     const char     *id;
     struct usernet *stack;
     int             fd;         /* 协议栈这一端 */
+    int             timer_fd;
+    uint64_t        armed_ms;   /* timer_fd 会在这时报告，UINT64_MAX 表示没有设 */
+    struct user_sockets sockets;
     size_t          hdr_len;    /* 每帧前面 virtio 网络头的长度，没有时是 0 */
     /* 比最长的帧多一个字节：读满了就说明帧太长，协议栈会按长度丢掉它。网络头的长度是 4 的
      * 倍数，所以有没有它都不影响帧的对齐 */
@@ -64,12 +72,53 @@ static bool user_output(void *opaque, const uint8_t *frame, size_t len)
     return false;
 }
 
-static uint64_t now_ms(void)
+static struct usernet_socket *user_flow_open(void *opaque, int protocol, struct usernet_flow *flow)
 {
-    struct timespec t;
+    struct netdev_user *u = opaque;
 
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000 + (uint64_t)t.tv_nsec / 1000000;
+    return user_socket_open(&u->sockets, protocol, flow);
+}
+
+static uint32_t user_resolver(void *opaque)
+{
+    (void)opaque;
+    return resolver_ipv4(RESOLVER_CONF);
+}
+
+static const struct usernet_ops user_stack_ops = {
+    .output   = user_output,
+    .open     = user_flow_open,
+    .send     = user_socket_send,
+    .close    = user_socket_close,
+    .resolver = user_resolver,
+};
+
+/* 协议栈要等的时刻提前了才重新设定时器。推后了不管：每个包都会让一条流的时限推后，到时候白醒一次
+ * 比每个包多一次系统调用便宜 */
+static void user_arm_timer(struct netdev_user *u)
+{
+    uint64_t t = usernet_deadline(u->stack);
+    struct itimerspec ts = { .it_value = { (time_t)(t / 1000), (long)(t % 1000) * 1000000 } };
+
+    if (t >= u->armed_ms)
+        return;
+    if (timerfd_settime(u->timer_fd, TFD_TIMER_ABSTIME, &ts, NULL) < 0)
+        vmm_err("netdev %s: timerfd_settime: %s", u->id, strerror(errno));
+    u->armed_ms = t;
+}
+
+static void user_on_timer(void *opaque, int fd, uint32_t events)
+{
+    struct netdev_user *u = opaque;
+    uint64_t expirations;
+
+    (void)events;
+    if (read(fd, &expirations, sizeof(expirations)) < 0)
+        return;                 /* 刚刚被重新设过，还没有到 */
+    u->armed_ms = UINT64_MAX;
+    usernet_set_time(u->stack, user_now_ms());
+    usernet_expire(u->stack);
+    user_arm_timer(u);
 }
 
 /* guest 发来了帧。每次最多处理一批，让同一个线程上别的 fd 也有机会；剩下的下一轮还会报上来 */
@@ -81,62 +130,89 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
     int i;
 
     (void)events;
-    usernet_set_time(u->stack, now_ms());
+    usernet_set_time(u->stack, user_now_ms());
     for (i = 0; i < NETDEV_RX_BATCH; i++) {
         n = recv(fd, start, sizeof(u->buf) - USERNET_FRAME_ALIGN, 0);
         if (n < 0) {
             if (errno != EAGAIN && errno != EINTR)
                 vmm_warn("netdev %s: read from the NIC: %s", u->id, strerror(errno));
-            return;
+            break;
         }
         /* 前端登记了要网络头，每帧就一定带着它。没有给 guest 任何 offload，里面没有要做的事 */
         if ((size_t)n < u->hdr_len)
             continue;
         usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);
     }
+    user_arm_timer(u);
+}
+
+/* 没有登记过的 fd 是 -1 */
+static void user_free(struct netdev_user *u)
+{
+    if (u->fd >= 0)
+        close(u->fd);
+    if (u->timer_fd >= 0)
+        close(u->timer_fd);
+    usernet_destroy(u->stack);
+    free(u);
+}
+
+/* 失败时已经登记的不用去掉：打开失败时整个 VMM 不会启动，事件循环不会运行 */
+static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_fd)
+{
+    int sv[2], r;
+
+    u->stack = usernet_create(u->id, &user_stack_ops, u);
+    if (!u->stack)
+        return VMM_ERR_NOMEM;
+    u->sockets = (struct user_sockets){ .id = u->id, .loop = loop, .stack = u->stack };
+    u->armed_ms = UINT64_MAX;
+    u->timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
+    if (u->timer_fd < 0) {
+        vmm_err("netdev %s: timerfd_create: %s", u->id, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
+        vmm_err("netdev %s: socketpair: %s", u->id, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    u->fd = sv[1];
+    r = evl_add(loop, u->timer_fd, EPOLLIN, user_on_timer, u);
+    if (r == VMM_OK)
+        r = evl_add(loop, u->fd, EPOLLIN, user_on_frames, u);
+    if (r != VMM_OK) {
+        close(sv[0]);
+        return r;
+    }
+    *nic_fd = sv[0];
+    return VMM_OK;
 }
 
 static int user_open(struct netdev *nd, int *fds)
 {
-    struct netdev_user *u;
-    int sv[2], r;
+    struct netdev_user *u = calloc(1, sizeof(*u));
+    int r;
 
-    u = calloc(1, sizeof(*u));
     if (!u)
         return VMM_ERR_NOMEM;
     u->id = nd->id;
     u->hdr_len = nd->fe.vnet_hdr ? NETDEV_VNET_HDR_LEN : 0;
-    u->stack = usernet_create(nd->id, user_output, u);
-    if (!u->stack) {
-        free(u);
-        return VMM_ERR_NOMEM;
-    }
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
-        vmm_err("netdev %s: socketpair: %s", nd->id, strerror(errno));
-        r = VMM_ERR_SYS;
-        goto fail;
-    }
-    u->fd = sv[1];
-    r = evl_add(nd->q[0].loop, u->fd, EPOLLIN, user_on_frames, u);
+    u->fd = u->timer_fd = -1;
+    r = user_start(u, nd->q[0].loop, &fds[0]);
     if (r != VMM_OK) {
-        close(sv[0]);
-        close(sv[1]);
-        goto fail;
+        user_free(u);
+        return r;
     }
     nd->user_stack = u;
-    fds[0] = sv[0];
-    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2, DHCP from 10.0.2.15", nd->id);
+    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2 (127.0.0.1 of the host), "
+             "DHCP from 10.0.2.15", nd->id);
     return VMM_OK;
-fail:
-    usernet_destroy(u->stack);
-    free(u);
-    return r;
 }
 
 /* 只列出不为 0 的计数：丢了帧又没有别的迹象时，从这里看出是哪一层、因为什么 */
 static void report_counters(const struct netdev_user *u)
 {
-    char line[1024];
+    char line[2048];
     size_t len = 0;
     int c;
 
@@ -159,15 +235,15 @@ static void user_close(struct netdev *nd)
         return;
     nd->user_stack = NULL;
     report_counters(u);
-    close(u->fd);
-    usernet_destroy(u->stack);
-    free(u);
+    /* 事件循环已经停止，可能也已经释放了 */
+    u->sockets.loop = NULL;
+    user_free(u);
 }
 
 const struct netdev_ops netdev_user_ops = {
     .type  = "user",
-    .help  = "a gateway and DHCP server inside this process at 10.0.2.2, no privileges and "
-             "no host interface needed; properties: id",
+    .help  = "a gateway inside this process at 10.0.2.2 with DHCP and DNS, UDP and ping reach "
+             "other hosts, no privileges needed; properties: id",
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,
