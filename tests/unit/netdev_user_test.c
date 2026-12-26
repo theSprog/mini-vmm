@@ -23,6 +23,7 @@
 #include "net/netdev.h"
 #include "net/user.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 #include "usernet/usernet.h"
 #include "harness.h"
 
@@ -150,21 +151,21 @@ void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct
     (void)un; (void)f; (void)e;
 }
 
-bool usernet_is_guest(uint32_t addr)
+bool usernet_is_guest(struct in6_addr addr)
 {
     (void)addr;
     return true;
 }
 
 struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         uint32_t from, uint16_t from_port, uint32_t guest,
-                                         uint16_t port)
+                                         struct in6_addr from, uint16_t from_port,
+                                         struct in6_addr guest, uint16_t port)
 {
     (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
     return NULL;
 }
 
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
                            uint16_t port, const struct usernet_dgram *d)
 {
     (void)un; (void)s; (void)guest; (void)port; (void)d;
@@ -246,8 +247,9 @@ static void expect_expired(const char *what)
 /* 每个样本一行，格式见 tools/tcp_plot.py */
 static void case_trace(void)
 {
-    static const struct usernet_tcp_sample sample = {
-        .event = "ack", .now_ms = 1234, .guest_port = 40000, .peer = 0xc0000207, .peer_port = 80,
+    struct usernet_tcp_sample sample = {
+        .event = "ack", .now_ms = 1234, .guest_port = 40000, .peer = addr_v4(IPV4(192, 0, 2, 7)),
+        .peer_port = 80,
         .acked = 5, .cwnd = 6, .ssthresh = 7, .pipe = 8, .snd_wnd = 9, .srtt_ms = 10.5, .rto_ms = 11,
     };
     char path[] = "/tmp/netdev_user_test.XXXXXX", arg[128], text[256] = "";
@@ -264,11 +266,14 @@ static void case_trace(void)
     netdev_set_frontend(nd, &fe, NULL);
     CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
     g_ops->tcp_sample(g_opaque, &sample);
+    sample.peer = in6addr_loopback;
+    g_ops->tcp_sample(g_opaque, &sample);
     netdev_close(nd);
     free(nd);
     CHECK(read(fd, text, sizeof(text) - 1) > 0, "empty");
     CHECK(!strcmp(text, "ms,connection,event,acked,cwnd,ssthresh,pipe,snd_wnd,srtt_ms,rto_ms\n"
-                        "1234,40000-192.0.2.7:80,ack,5,6,7,8,9,10.5,11\n"), "trace: %s", text);
+                        "1234,40000-192.0.2.7:80,ack,5,6,7,8,9,10.5,11\n"
+                        "1234,40000-[::1]:80,ack,5,6,7,8,9,10.5,11\n"), "trace: %s", text);
     close(fd);
     unlink(path);
 

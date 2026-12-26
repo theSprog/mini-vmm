@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tests/tcp_peer.py — host 侧的 TCP 对端
 
-每个端口参数是 [ADDRESS:]PORT=MODE，决定怎样对待连上来的人：
+每个端口参数是 [ADDRESS:]PORT=MODE（ADDRESS 可以是 IPv6 地址，不加方括号），决定怎样对待连上来的人：
   hash    读到头，然后回答 "字节数 sha256"。收到头之后还要能发，对方得支持半关闭
   late    同 hash，但是要等 --gate 指定的 FIFO 被人写了一次，才开始读第一个字节
   bytes   读一行十进制数 N，回答 N 个字节，内容由 N 决定，见 --digest
@@ -91,7 +91,8 @@ def main() -> None:
         if mode not in ("hash", "late", "bytes", "reset"):
             p.error(f"unknown mode {mode!r}")
         address, _, port = where.rpartition(":")
-        s = socket.create_server((address, int(port)), backlog=128)
+        family = socket.AF_INET6 if ":" in address else socket.AF_INET
+        s = socket.create_server((address, int(port)), family=family, backlog=128)
         threads.append(threading.Thread(target=accept_loop, args=(s, mode, args)))
     print("ready", flush=True)
     for t in threads:

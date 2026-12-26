@@ -33,6 +33,7 @@
 #include "net/resolver.h"
 #include "net/user.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 #include "usernet/usernet.h"
 
 struct netdev_user {
@@ -129,25 +130,26 @@ static bool user_output(void *opaque, const uint8_t *frame, size_t len)
     return false;
 }
 
-static struct usernet_socket *user_flow_open(void *opaque, int protocol, struct usernet_flow *flow)
+static struct usernet_socket *user_flow_open(void *opaque, struct in6_addr to, int protocol,
+                                             struct usernet_flow *flow)
 {
     struct netdev_user *u = opaque;
 
-    return user_socket_open(&u->sockets, protocol, flow);
+    return user_socket_open(&u->sockets, to, protocol, flow);
 }
 
-static struct usernet_stream *user_conn_connect(void *opaque, uint32_t addr, uint16_t port,
-                                                struct usernet_conn *c, int *err)
+static struct usernet_stream *user_conn_connect(void *opaque, struct in6_addr addr,
+                                                uint16_t port, struct usernet_conn *c, int *err)
 {
     struct netdev_user *u = opaque;
 
     return user_stream_connect(&u->sockets, addr, port, c, err);
 }
 
-static uint32_t user_resolver(void *opaque)
+static struct in6_addr user_resolver(void *opaque)
 {
     (void)opaque;
-    return resolver_ipv4(RESOLVER_CONF);
+    return resolver_address(RESOLVER_CONF);
 }
 
 /* 每行一条，tools/tcp_plot.py 把它画成图 */
@@ -157,10 +159,9 @@ static void user_tcp_sample(void *opaque, const struct usernet_tcp_sample *s)
 
     if (!u->trace)
         return;
-    fprintf(u->trace, "%llu,%u-%u.%u.%u.%u:%u,%s,%u,%u,%u,%u,%u,%.1f,%u\n",
-            (unsigned long long)s->now_ms, s->guest_port, s->peer >> 24, s->peer >> 16 & 255,
-            s->peer >> 8 & 255, s->peer & 255, s->peer_port, s->event, s->acked, s->cwnd,
-            s->ssthresh, s->pipe, s->snd_wnd, s->srtt_ms, s->rto_ms);
+    fprintf(u->trace, "%llu,%u-%s,%s,%u,%u,%u,%u,%u,%.1f,%u\n",
+            (unsigned long long)s->now_ms, s->guest_port, ENDPOINT_TEXT(s->peer, s->peer_port),
+            s->event, s->acked, s->cwnd, s->ssthresh, s->pipe, s->snd_wnd, s->srtt_ms, s->rto_ms);
 }
 
 static const struct usernet_ops user_stack_ops = {

@@ -17,6 +17,7 @@
 struct user_sockets;
 struct user_forward;            /* 一条生效的规则，见 user_forward.c */
 
+/* 只有 IPv4：guest 的 IPv6 地址是它自己定的，这里不知道该连哪一个 */
 struct user_forward_rule {
     int      protocol;          /* IPPROTO_TCP 或 IPPROTO_UDP */
     uint32_t addr;              /* host 上监听的地址和端口 */

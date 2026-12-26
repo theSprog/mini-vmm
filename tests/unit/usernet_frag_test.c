@@ -63,7 +63,7 @@ static void expect_kept(const char *what)
 
 static void expect_message(size_t len, const char *what)
 {
-    expect_sent(OUTSIDE, 9999, g_msg + 8, len - 8, what);
+    expect_sent(addr_v4(OUTSIDE), 9999, g_msg + 8, len - 8, what);
     CHECK_U64(delta(USERNET_FRAG_REASSEMBLED), 1, "%s: frag.reassembled", what);
 }
 
@@ -391,7 +391,7 @@ static void host_sends(struct usernet_socket *s, size_t len)
 {
     begin();
     usernet_flow_input(g_un, s->flow, &(struct usernet_dgram){
-        .addr = OUTSIDE, .port = 9999, .data = g_msg, .len = len });
+        .addr = addr_v4(OUTSIDE), .port = 9999, .data = g_msg, .len = len });
 }
 
 static void case_output(void)

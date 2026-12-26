@@ -13,7 +13,6 @@
  * 留一会儿，ACK 是留一个租期，RELEASE 是不留了。没有定时器，过期与否在用到的时候按时间判断。
  */
 #include <string.h>
-#include <arpa/inet.h>
 #include <linux/if_arp.h>
 
 #include "usernet/stack.h"
@@ -194,14 +193,18 @@ static void put_config(struct tx_pkt *p, uint32_t lease_s)
 static void send_reply(struct usernet *un, struct tx_pkt *p, const struct dhcp_request *r,
                        uint8_t type, uint32_t ip)
 {
+    const struct in6_addr server = addr_v4(UN_GATEWAY);
     const uint8_t *mac = r->msg->chaddr;
+    struct in6_addr to;
 
     if (type == DHCPNAK || (!r->ciaddr && (ntohs(r->msg->flags) & FLAG_BROADCAST))) {
         ip = INADDR_BROADCAST;
         mac = un_broadcast_mac;
     }
-    un_udp_header(p, UN_GATEWAY, DHCP_SERVER_PORT, ip, DHCP_CLIENT_PORT);
-    un_ipv4_output_to(un, p, UN_GATEWAY, ip, IPPROTO_UDP, mac);
+    to = addr_v4(ip);
+    un_udp_header(p, server, DHCP_SERVER_PORT, to, DHCP_CLIENT_PORT);
+    un_ip_header(p, server, to, IPPROTO_UDP);
+    un_eth_output(un, p, mac, ETH_P_IP);
 }
 
 /* yiaddr 是分给客户端的地址，lease_s 是租期，没有时是 0。各字段和选项见 RFC 2131 的表 3 */
@@ -330,8 +333,8 @@ static void on_request(struct usernet *un, const struct dhcp_request *r)
     }
     /* 没有记录的客户端可能是从别的 DHCP 服务器得到地址的，轮不到这里说不行。地址不属于这个网络
      * 时例外，它在这里肯定用不了 */
-    if (!l && !r->server_id && un_in_net(ip)) {
-        un_drop(un, DHCP_UNKNOWN_CLIENT, "asks to keep " IPV4_FMT, IPV4_ARG(ip));
+    if (!l && !r->server_id && (ip & UN_NETMASK) == UN_NET) {
+        un_drop(un, DHCP_UNKNOWN_CLIENT, "asks to keep %s", ADDR_TEXT(addr_v4(ip)));
         return;
     }
     if (!l || lease_ip(un, l) != ip) {
@@ -341,7 +344,7 @@ static void on_request(struct usernet *un, const struct dhcp_request *r)
     }
     l->held_until_ms = un->now_ms + lease_s * 1000ull;
     un->counters[USERNET_DHCP_ACK]++;
-    vmm_dbg("usernet %s: " IPV4_FMT " leased for %u s", un->name, IPV4_ARG(ip), lease_s);
+    vmm_dbg("usernet %s: %s leased for %u s", un->name, ADDR_TEXT(addr_v4(ip)), lease_s);
     reply(un, r, DHCPACK, ip, lease_s);
 }
 
@@ -361,8 +364,8 @@ static void on_decline(struct usernet *un, const struct dhcp_request *r)
 
     if (!l || lease_ip(un, l) != r->requested_ip)
         return;
-    vmm_warn("usernet %s: a DHCP client found " IPV4_FMT " in use by another host", un->name,
-             IPV4_ARG(r->requested_ip));
+    vmm_warn("usernet %s: a DHCP client found %s in use by another host", un->name,
+             ADDR_TEXT(addr_v4(r->requested_ip)));
     l->client_len = 0;
     l->held_until_ms = un->now_ms + DECLINED_HOLD_MS;
 }
@@ -370,8 +373,8 @@ static void on_decline(struct usernet *un, const struct dhcp_request *r)
 /* 地址是手工配的，只要别的配置。它不占用地址池，也没有租期（RFC 2131 4.3.5） */
 static void on_inform(struct usernet *un, const struct dhcp_request *r)
 {
-    if (!un_is_peer(r->ciaddr)) {
-        un_drop(un, DHCP_BAD_MESSAGE, "inform from " IPV4_FMT, IPV4_ARG(r->ciaddr));
+    if (!un_is_peer(addr_v4(r->ciaddr))) {
+        un_drop(un, DHCP_BAD_MESSAGE, "inform from %s", ADDR_TEXT(addr_v4(r->ciaddr)));
         return;
     }
     reply(un, r, DHCPACK, 0, 0);
@@ -388,11 +391,11 @@ void un_dhcp_input(struct usernet *un, struct rx_pkt p)
     }
     /* 这个网络没有接着别的网络，池里的地址拿到那边也用不了 */
     if (r.msg->giaddr) {
-        un_drop(un, DHCP_RELAYED, "by " IPV4_FMT, IPV4_ARG(ntohl(r.msg->giaddr)));
+        un_drop(un, DHCP_RELAYED, "by %s", ADDR_TEXT(addr_v4(ntohl(r.msg->giaddr))));
         return;
     }
     if (r.server_id && r.server_id != UN_GATEWAY) {
-        un_drop(un, DHCP_OTHER_SERVER, IPV4_FMT, IPV4_ARG(r.server_id));
+        un_drop(un, DHCP_OTHER_SERVER, "%s", ADDR_TEXT(addr_v4(r.server_id)));
         return;
     }
     un->counters[USERNET_DHCP_RX]++;

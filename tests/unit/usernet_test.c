@@ -214,7 +214,7 @@ static void case_echo(void)
 
 static void case_eth_bad(void)
 {
-    static const uint8_t multicast[] = { 0x33, 0x33, 0, 0, 0, 1 };
+    static const uint8_t multicast[] = { 0x01, 0x00, 0x5e, 0, 0, 1 };
 
     T_CASE("Ethernet: length, addresses and type are checked");
     fresh();
@@ -243,9 +243,9 @@ static void case_eth_bad(void)
     input(g_f, g_len);
     expect_dropped(USERNET_ETH_BAD_SOURCE, "group address as the source");
     BASE(ping);
-    put16(ETH_TYPE, 0x86dd);
+    put16(ETH_TYPE, 0x88cc);
     input(g_f, g_len);
-    expect_dropped(USERNET_ETH_UNKNOWN_TYPE, "IPv6");
+    expect_dropped(USERNET_ETH_UNKNOWN_TYPE, "LLDP");
     CHECK_U64(usernet_counter(g_un, USERNET_ETH_RX), 9, "eth.rx counts all of them");
 }
 
@@ -257,16 +257,16 @@ static void case_ipv4_bad(void)
         { IP_HDR, 0x4f, USERNET_IPV4_BAD_HEADER_LEN, "header longer than the packet" },
         { IP_LEN + 1, 54, USERNET_IPV4_BAD_LENGTH, "one byte more than received" },
         { IP_LEN + 1, 19, USERNET_IPV4_BAD_HEADER_LEN, "total length of 19" },
-        { IP_SRC + 3, 2, USERNET_IPV4_BAD_SOURCE, "from the gateway itself" },
-        { IP_SRC + 3, 255, USERNET_IPV4_BAD_SOURCE, "from the broadcast address" },
-        { IP_SRC + 3, 0, USERNET_IPV4_BAD_SOURCE, "from the network address" },
-        { IP_SRC, 11, USERNET_IPV4_BAD_SOURCE, "from another network" },
-        { IP_DST + 3, 9, USERNET_IPV4_NOT_FOR_US, "to another host" },
-        { IP_DST, 127, USERNET_IPV4_NOT_FOR_US, "to a loopback address" },
-        { IP_DST, 0, USERNET_IPV4_NOT_FOR_US, "to 0.0.2.2" },
-        { IP_DST, 224, USERNET_IPV4_NOT_FOR_US, "to a multicast group" },
-        { IP_SRC + 3, 3, USERNET_IPV4_BAD_SOURCE, "from the DNS server" },
-        { ETH_DST, 0xff, USERNET_IPV4_LINK_BROADCAST, "in a broadcast frame" },
+        { IP_SRC + 3, 2, USERNET_IP_BAD_SOURCE, "from the gateway itself" },
+        { IP_SRC + 3, 255, USERNET_IP_BAD_SOURCE, "from the broadcast address" },
+        { IP_SRC + 3, 0, USERNET_IP_BAD_SOURCE, "from the network address" },
+        { IP_SRC, 11, USERNET_IP_BAD_SOURCE, "from another network" },
+        { IP_DST + 3, 9, USERNET_IP_NOT_FOR_US, "to another host" },
+        { IP_DST, 127, USERNET_IP_NOT_FOR_US, "to a loopback address" },
+        { IP_DST, 0, USERNET_IP_NOT_FOR_US, "to 0.0.2.2" },
+        { IP_DST, 224, USERNET_IP_NOT_FOR_US, "to a multicast group" },
+        { IP_SRC + 3, 3, USERNET_IP_BAD_SOURCE, "from the DNS server" },
+        { ETH_DST, 0xff, USERNET_IP_LINK_GROUP, "in a broadcast frame" },
     };
     size_t i;
 
@@ -314,8 +314,7 @@ static void case_ipv4_no_source(void)
 {
     static const struct { uint8_t dst[4]; int want; const char *what; } to[] = {
         { { 255, 255, 255, 255 }, USERNET_ICMP_BROADCAST, "to everybody: taken" },
-        { { 10, 0, 2, 255 }, USERNET_IPV4_BAD_SOURCE, "to a network it cannot know" },
-        { { 10, 0, 2, 2 }, USERNET_IPV4_BAD_SOURCE, "to one host" },
+        { { 10, 0, 2, 2 }, USERNET_IP_BAD_SOURCE, "to one host" },
     };
     size_t i;
 
@@ -393,7 +392,7 @@ static void case_resolve(void)
     CHECK_U64(g_nr_out, 1, "first request");
     usernet_set_time(g_un, 1000999);
     send_ping(2);
-    expect_dropped(USERNET_ARP_UNRESOLVED, "within the same second");
+    expect_dropped(USERNET_NEIGH_UNRESOLVED, "within the same second");
     usernet_set_time(g_un, 1001000);
     send_ping(3);
     CHECK_U64(g_nr_out, 1, "one second later");
@@ -462,8 +461,7 @@ static void case_learn(void)
     BASE(arp_request);
     memset(g_f + ARP_SIP, 0, 4);
     input(g_f, g_len);
-    CHECK_U64(g_un->arp[0].ip, 0, "first entry");
-    CHECK(!g_un->arp[0].resolved, "first entry still empty");
+    CHECK(addr_is_none(g_un->neigh[0].ip) && !g_un->neigh[0].resolved, "first entry still empty");
 }
 
 /* 让 10.0.2.<host> 问一次网关的地址 */
@@ -488,7 +486,7 @@ static void case_table_full(void)
 
     T_CASE("ARP: a full table forgets the host it heard from longest ago");
     fresh();
-    for (i = 0; i < ARP_TABLE_SIZE; i++) {
+    for (i = 0; i < NEIGH_TABLE_SIZE; i++) {
         usernet_set_time(g_un, 1000000 + (uint64_t)i);
         host_asks((uint8_t)(100 + i));
     }

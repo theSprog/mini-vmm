@@ -9,6 +9,7 @@ ARP = "src/usernet/arp.c"
 CORE = "src/usernet/usernet.c"
 STREAMS = "src/net/user_streams.c"
 USER = "src/net/user.c"
+NEIGH = "src/usernet/neigh.c"
 
 
 def unit(test):
@@ -44,13 +45,14 @@ MUTANTS = [
     tcp("checksum-ignored", "RFC 9293 MUST-3: the receiver checks it",
         INPUT, "        0xffff) {\n        un_drop(un, TCP_BAD_CHECKSUM", "        0xffff && 0) {\n        un_drop(un, TCP_BAD_CHECKSUM"),
     tcp("broadcast-accepted", "RFC 9293 MUST-57: no connection with a group",
-        INPUT, "    if (un_is_broadcast(ip->dst)) {", "    if (0) {"),
+        INPUT, "    if (un_is_group(ip->dst)) {", "    if (0) {"),
     tcp("mss-default", "RFC 9293 MUST-15: 536 without the option",
         INPUT, "#define DEFAULT_MSS  536", "#define DEFAULT_MSS  1460"),
     tcp("mss-zero", "a guest that says 0 would never get a byte",
         INPUT, "    if (seg->mss < MIN_MSS)\n        seg->mss = MIN_MSS;\n", ""),
     tcp("mss-above-the-mtu", "a segment must fit into a frame",
-        TCP, "seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS", "seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS + 4"),
+        TCP, "seg->mss < tcp_max_mss(c) ? seg->mss : tcp_max_mss(c))",
+        "seg->mss < tcp_max_mss(c) ? seg->mss : tcp_max_mss(c) + 4)"),
     tcp("unknown-option-stops", "RFC 9293 MUST-6: unknown options are skipped",
         INPUT, "        parse_option(seg, *kind, value, ", "        if (*kind > TCP_OPT_TIMESTAMP)\n            return;\n        parse_option(seg, *kind, value, "),
     tcp("wscale-unlimited", "RFC 7323 2.3: not more than 14",
@@ -94,19 +96,20 @@ MUTANTS = [
     tcp("timeout-told", "a host that does not answer says nothing",
         TCP, " || err == -ECONNRESET || err == -ETIMEDOUT)\n        return;", " || err == -ECONNRESET)\n        return;"),
     tcp("unreachable-as-filtered", "the guest gets the same reason as the host",
-        TCP, "    if (err != -ENETUNREACH && err != -EHOSTUNREACH)\n", "    if (err != -ENETUNREACH)\n"),
+        TCP, "    if (err != -ENETUNREACH && err != -EADDRNOTAVAIL && err != -EHOSTUNREACH)\n",
+        "    if (err != -ENETUNREACH && err != -EADDRNOTAVAIL)\n"),
     tcp("own-error-silent", "a host without file descriptors says so",
         TCP, "        err = -EACCES;\n", "        ;\n"),
     tcp("quoted-seq-missing", "RFC 5927 4.1: the guest checks the number in the message",
         TCP, ".seq = htonl(c->irs),", ".seq = 0,"),
     tcp("dns-any-port", "the name server has one service",
-        TCP, "ip->dst == UN_DNS && dport != DNS_PORT ? 0 : ", ""),
+        TCP, "!un_is_dns(ip->dst) || dport == DNS_PORT", "1"),
     tcp("table-full-evicts", "a connection in use is not touched",
         TCP, "        if (c->state == TCPS_TIME_WAIT && !c->stream &&\n            (!oldest", "        if ((!oldest"),
     tcp("table-full-newest", "the oldest makes way",
         TCP, "c->used_ms < (*oldest)->used_ms", "c->used_ms > (*oldest)->used_ms"),
     tcp("table-full-silent", "the program learns at once",
-        TCP, "        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PKT_FILTERED, 0);\n", ""),
+        TCP, "        un_ip_error(un, ip, UN_ERR_PROHIBITED, 0);\n", ""),
 
     # ---- 哪些段可以接受 ----
     tcp("window-left-edge", "a segment from rcv_nxt on is always looked at",
@@ -206,9 +209,10 @@ MUTANTS = [
     tcp("full-link-unfair", "every connection gets its turn",
         TCP, "        if (un->link_full)\n            return;\n", "        if (un->link_full) {\n            un->next_conn = i;\n            return;\n        }\n"),
     tcp("unresolved-counts-as-sent", "only one packet waits for ARP",
-        ARP, "        arp_refresh(un, e);\n    return e->resolved;", "        arp_refresh(un, e);\n    return true;"),
+        NEIGH, "        neigh_refresh(un, e);\n    return e->resolved;",
+        "        neigh_refresh(un, e);\n    return true;"),
     tcp("unresolved-not-asked", "nobody else asks for the MAC",
-        ARP, "    if (!e->resolved)\n        arp_refresh(un, e);\n", ""),
+        NEIGH, "    if (!e->resolved)\n        neigh_refresh(un, e);\n", ""),
 
     # ---- 和 host 之间 ----
     tcp("shutdown-before-the-data", "the FIN of the guest is behind its data",
@@ -232,7 +236,7 @@ MUTANTS = [
     tcp("idle-guest-not-told", "both ends learn of it",
         TCP, "tcp_abort(un, c, c->state != TCPS_LISTEN && c->state != TCPS_SYN_SENT &&\n                             c->state != TCPS_CLOSED);", "tcp_abort(un, c, false);"),
     tcp("deadline-missing", "somebody must wake up for TIME-WAIT",
-        CORE, "un_reasm_deadline(un), un_tcp_deadline(un) }", "un_reasm_deadline(un) }"),
+        CORE, "un_reasm_deadline(un), un_tcp_deadline(un),", "un_reasm_deadline(un),"),
     tcp("destroy-as-the-end", "what was not finished must not look finished",
         TCP, "        hang_up(un, un->conns[i], true);", "        hang_up(un, un->conns[i], false);"),
 

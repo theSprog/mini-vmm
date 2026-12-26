@@ -8,6 +8,9 @@
  *   10.0.2.15:40000 → 10.0.2.2:9      ⇔   host:同一个   → 127.0.0.1:9
  *   10.0.2.15:50000 → 10.0.2.3:53     ⇔   host:另一个   → host 的 DNS 服务器:53
  *
+ * guest 用 IPv6 时也一样，地址换成对应的那几个。两边总是同一种 IP，只有 DNS 例外：查询经哪一种 IP 送到，
+ * 不影响里面的内容，所以 guest 和 host 的 DNS 服务器可以各用各的。
+ *
  * 外面先来联系 guest 的，走的是 host 上为它开的端口。那个 socket 由所有的对方共用，所以每个对方一项，
  * guest 回答时按它发往的地址和端口找到是哪一个：
  *
@@ -17,8 +20,8 @@
  * 晚到的回答就找不到主人。
  */
 #include <string.h>
-#include <arpa/inet.h>
-#include <linux/icmp.h>
+#include <netinet/icmp6.h>
+#include <linux/icmp.h>         /* 要在 glibc 的头文件之后，它们都定义 struct in6_addr */
 
 #include "usernet/stack.h"
 
@@ -31,9 +34,9 @@
 
 static uint64_t expires_ms(const struct usernet_flow *f)
 {
-    if (f->protocol == IPPROTO_ICMP)
+    if (f->protocol != IPPROTO_UDP)
         return f->used_ms + PING_IDLE_MS;
-    return f->used_ms + (f->resolver ? DNS_IDLE_MS : UDP_IDLE_MS);
+    return f->used_ms + (!addr_is_none(f->resolver) ? DNS_IDLE_MS : UDP_IDLE_MS);
 }
 
 static void flow_close(struct usernet *un, struct usernet_flow *f)
@@ -48,18 +51,29 @@ static void flow_close(struct usernet *un, struct usernet_flow *f)
 /* 两边的地址                                                          */
 /* ------------------------------------------------------------------ */
 
-/* 外面的一个地址在 guest 看来是谁，没有合适的就返回 0 */
-static uint32_t seen_by_guest(const struct usernet_flow *f, uint32_t addr)
+static const struct in6_addr nobody;
+
+static bool is_loopback(struct in6_addr a)
 {
-    if (f->inbound && addr == f->outside)
+    return addr_is_v4(a) ? addr_to_v4(a) >> 24 == IN_LOOPBACKNET : IN6_IS_ADDR_LOOPBACK(&a);
+}
+
+/* 外面的一个地址在 guest 看来是谁，没有合适的就返回 nobody */
+static struct in6_addr seen_by_guest(const struct usernet_flow *f, struct in6_addr addr)
+{
+    bool v4 = addr_is_v4(f->guest);
+
+    if (f->inbound && addr_equal(addr, f->outside))
         return f->peer;
-    if (f->resolver && addr == f->resolver)
-        return UN_DNS;
-    if (addr >> 24 == 127)
-        return UN_GATEWAY;
+    if (!addr_is_none(f->resolver) && addr_equal(addr, f->resolver))
+        return v4 ? addr_v4(UN_DNS) : un_dns6;
+    if (addr_is_v4(addr) != v4)
+        return nobody;
+    if (is_loopback(addr))
+        return un_gateway_for(f->guest);
     /* host 所在的网络可能也用 10.0.2.0/24，那里的主机和 guest 这边的重名，guest 不会相信它们在
      * 网关的另一边 */
-    return un_is_outside(addr) ? addr : 0;
+    return un_is_outside(addr) ? addr : nobody;
 }
 
 /* ------------------------------------------------------------------ */
@@ -67,19 +81,25 @@ static uint32_t seen_by_guest(const struct usernet_flow *f, uint32_t addr)
 /* ------------------------------------------------------------------ */
 
 /* guest 从端口 id 发往 dst:port 的，是不是在回答一个外面的对方 */
-static struct usernet_flow *flow_find_inbound(struct usernet *un, uint32_t guest, uint16_t id,
-                                              uint32_t dst, uint16_t port)
+static struct usernet_flow *flow_find_inbound(struct usernet *un, struct in6_addr guest,
+                                              uint16_t id, struct in6_addr dst, uint16_t port)
 {
     size_t i;
 
     for (i = 0; i < FLOW_TABLE_SIZE; i++) {
         struct usernet_flow *f = &un->flows[i];
 
-        if (f->socket && f->inbound && f->guest == guest && f->id == id && f->peer == dst &&
-            f->peer_port == port)
+        if (f->socket && f->inbound && f->id == id && f->peer_port == port &&
+            addr_equal(f->guest, guest) && addr_equal(f->peer, dst))
             return f;
     }
     return NULL;
+}
+
+/* 查询 DNS 的流换一个服务器还能接着用，除非换成了另一种 IP 的：socket 只能发一种 */
+static bool same_kind(struct in6_addr a, struct in6_addr b)
+{
+    return addr_is_none(a) == addr_is_none(b) && addr_is_v4(a) == addr_is_v4(b);
 }
 
 static struct usernet_flow *flow_find(struct usernet *un, const struct usernet_flow *key)
@@ -89,8 +109,8 @@ static struct usernet_flow *flow_find(struct usernet *un, const struct usernet_f
     for (i = 0; i < FLOW_TABLE_SIZE; i++) {
         struct usernet_flow *f = &un->flows[i];
 
-        if (f->socket && !f->inbound && f->guest == key->guest && f->id == key->id &&
-            f->protocol == key->protocol && !f->resolver == !key->resolver)
+        if (f->socket && !f->inbound && f->id == key->id && f->protocol == key->protocol &&
+            addr_equal(f->guest, key->guest) && same_kind(f->resolver, key->resolver))
             return f;
     }
     return NULL;
@@ -112,70 +132,85 @@ static struct usernet_flow *flow_slot(struct usernet *un)
     return f;
 }
 
-static struct usernet_flow *flow_new(struct usernet *un, const struct usernet_flow *key)
+/* 发往 to 的一条新的流 */
+static struct usernet_flow *flow_new(struct usernet *un, const struct usernet_flow *key,
+                                     struct in6_addr to)
 {
     struct usernet_flow *f = flow_slot(un);
 
     *f = *key;
-    f->socket = un->ops->open(un->opaque, key->protocol, f);
+    f->socket = un->ops->open(un->opaque, to, key->protocol, f);
     if (!f->socket)
         return NULL;
     un->counters[USERNET_FLOW_OPENED]++;
     return f;
 }
 
-uint32_t un_host_address(struct usernet *un, uint32_t dst)
+struct in6_addr un_host_address(struct usernet *un, struct in6_addr dst)
 {
-    if (dst == UN_DNS)          /* 每次都问，host 换了网络之后跟着换 */
+    if (un_is_dns(dst))         /* 每次都问，host 换了网络之后跟着换 */
         return un->ops->resolver(un->opaque);
-    if (dst == UN_GATEWAY)
-        return un->host_loopback ? INADDR_LOOPBACK : 0;
-    return dst;
+    if (un_is_gateway(dst) && un->host_loopback)
+        return addr_is_v4(dst) ? addr_v4(INADDR_LOOPBACK) : in6addr_loopback;
+    return un_is_outside(dst) ? dst : nobody;
 }
 
-void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id, uint16_t port,
-                    const struct rx_pkt *data)
+/* guest 的包 ip 属于哪条流，没有就开一条，并且在 d 里填好发给谁。没有的话已经告诉了 guest，返回 NULL */
+static struct usernet_flow *flow_for(struct usernet *un, const struct ip_info *ip, uint16_t id,
+                                     uint16_t port, struct usernet_dgram *d)
 {
     struct usernet_flow key = { .guest = ip->src, .id = id, .protocol = ip->protocol }, *f;
-    struct usernet_dgram d = {
-        .port = port,
-        /* 转发给别的主机才减一。un_ipv4_deliver 保证减完至少是 1 */
-        .ttl = un_is_outside(ip->dst) ? ip->ttl - 1 : UINT8_MAX,
-        .dont_fragment = ip->dont_fragment,
-        .data = data->data,
-        .len = data->len,
-    };
-    uint16_t mtu = 0;
-    int r;
 
     f = ip->protocol == IPPROTO_UDP ? flow_find_inbound(un, ip->src, id, ip->dst, port) : NULL;
     if (f) {
-        d.addr = f->outside;
-        d.port = f->outside_port;
-        d.local = f->local;
-    } else {
-        d.addr = un_host_address(un, ip->dst);
-        if (!d.addr) {
-            un_drop(un, FLOW_NO_SOCKET, "nobody answers for " IPV4_FMT, IPV4_ARG(ip->dst));
-            un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, 0);
-            return;
-        }
-        key.resolver = ip->dst == UN_DNS ? d.addr : 0;
-        f = flow_find(un, &key);
-        if (!f)
-            f = flow_new(un, &key);
+        d->addr = f->outside;
+        d->port = f->outside_port;
+        d->local = f->local;
+        return f;
     }
+    d->addr = un_host_address(un, ip->dst);
+    d->port = port;
+    if (addr_is_none(d->addr)) {
+        un_drop(un, FLOW_NO_SOCKET, "nobody answers for %s", ADDR_TEXT(ip->dst));
+        un_ip_error(un, ip, UN_ERR_PORT, 0);
+        return NULL;
+    }
+    if (un_is_dns(ip->dst))
+        key.resolver = d->addr;
+    f = flow_find(un, &key);
+    if (!f)
+        f = flow_new(un, &key, d->addr);
     if (!f) {
-        un_drop(un, FLOW_NO_SOCKET, "for " IPV4_FMT " id %u", IPV4_ARG(ip->src), id);
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PKT_FILTERED, 0); /* RFC 5508 REQ-8 */
-        return;
+        un_drop(un, FLOW_NO_SOCKET, "for %s id %u", ADDR_TEXT(ip->src), id);
+        un_ip_error(un, ip, UN_ERR_PROHIBITED, 0);      /* RFC 5508 REQ-8 */
+        return NULL;
     }
     f->resolver = key.resolver;         /* host 可能换了一个 */
+    return f;
+}
+
+void un_flow_output(struct usernet *un, const struct ip_info *ip, uint16_t id, uint16_t port,
+                    const struct rx_pkt *data)
+{
+    struct usernet_dgram d = {
+        /* 转发给别的主机才减一。un_ip_deliver 保证减完至少是 1 */
+        .ttl = un_is_outside(ip->dst) ? ip->ttl - 1 : UINT8_MAX,
+        .data = data->data,
+        .len = data->len,
+    };
+    struct usernet_flow *f = flow_for(un, ip, id, port, &d);
+    uint32_t mtu = 0;
+    int r;
+
+    if (!f)
+        return;
+    /* 换了一种 IP 的话，那边的 MTU 和 guest 这边的包对不上，让 host 自己去分片 */
+    d.dont_fragment = ip->dont_fragment && addr_is_v4(d.addr) == addr_is_v4(ip->dst);
     f->used_ms = un->now_ms;
     r = un->ops->send(f->socket, &d, &mtu);
     if (r < 0) {
-        un_drop(un, FLOW_SEND_FAILED, "to " IPV4_FMT ", errno %d", IPV4_ARG(ip->dst), -r);
-        un_icmp_error_errno(un, ip, r, mtu);
+        un_drop(un, FLOW_SEND_FAILED, "to %s, errno %d", ADDR_TEXT(ip->dst), -r);
+        un_ip_error_errno(un, ip, r, mtu);
         return;
     }
     un->counters[USERNET_FLOW_TX]++;
@@ -187,40 +222,41 @@ void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id,
 
 void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct usernet_dgram *d)
 {
-    uint32_t src = seen_by_guest(f, d->addr);
+    struct in6_addr src = seen_by_guest(f, d->addr);
+    bool asks_dns = !addr_is_none(f->resolver);
 
     /* 谁都可以往这个端口发，不限于 guest 联系过的：RFC 4787 REQ-8 说看重对程序透明时该这样，点
      * 对点的程序靠它打洞。查 DNS 的流例外，它只该收到那一台服务器的回答 */
-    if (!src || (f->resolver && (src != UN_DNS || d->port != DNS_PORT))) {
-        un_drop(un, FLOW_BAD_SENDER, IPV4_FMT " port %u", IPV4_ARG(d->addr), d->port);
+    if (addr_is_none(src) || (asks_dns && (!un_is_dns(src) || d->port != DNS_PORT))) {
+        un_drop(un, FLOW_BAD_SENDER, "%s port %u", ADDR_TEXT(d->addr), d->port);
         return;
     }
-    if (d->len > UN_IP_DATA_MAX - sizeof(struct icmphdr)) {
+    if (d->len > un_ip_data_max(f->guest) - sizeof(struct icmphdr)) {
         un_drop(un, FLOW_BAD_DATA, "%zu bytes", d->len);
         return;
     }
     f->used_ms = un->now_ms;
-    if (f->protocol == IPPROTO_ICMP)
-        un_icmp_from_host(un, f, src, d);
-    else
+    if (f->protocol == IPPROTO_UDP)
         un_udp_from_host(un, f, src, d);
+    else
+        un_icmp_from_host(un, f, src, d);
 }
 
 static struct usernet_flow *flow_find_outside(struct usernet *un, const struct usernet_socket *s,
-                                              uint32_t addr, uint16_t port)
+                                              struct in6_addr addr, uint16_t port)
 {
     size_t i;
 
     for (i = 0; i < FLOW_TABLE_SIZE; i++) {
         struct usernet_flow *f = &un->flows[i];
 
-        if (f->socket == s && f->inbound && f->outside == addr && f->outside_port == port)
+        if (f->socket == s && f->inbound && f->outside_port == port && addr_equal(f->outside, addr))
             return f;
     }
     return NULL;
 }
 
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
                            uint16_t port, const struct usernet_dgram *d)
 {
     struct usernet_flow *f = flow_find_outside(un, s, d->addr, d->port);
@@ -268,53 +304,69 @@ void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
 
 /* 差错消息里要带着出错的包，guest 的内核靠里面的端口找到该告诉谁。host 只给了内容的开头，而且
  * 那是改过地址的包，所以照着 guest 当初发的重新做一个 */
-static bool rebuild_packet(struct tx_pkt *p, const struct usernet_flow *f, uint32_t dst,
+static bool rebuild_packet(struct tx_pkt *p, const struct usernet_flow *f, struct in6_addr dst,
                            const struct usernet_dgram *d)
 {
-    /* 差错消息总长不超过 576 字节，外面的首部之外就只剩这么多 */
-    enum { MAX = 576 - 2 * (sizeof(struct iphdr) + sizeof(struct icmphdr)) };
-    size_t len = d->len < MAX ? d->len : MAX;
+    /* 带得回去的总长度减去两个首部 */
+    size_t max = un_icmp_quote_max(dst) - un_ip_header_len(dst) - sizeof(struct icmphdr);
+    size_t len = d->len < max ? d->len : max;
     const struct icmphdr *sent = d->data;
     struct icmphdr *echo;
 
     tx_init(p);
-    if (f->protocol == IPPROTO_ICMP) {
+    if (f->protocol != IPPROTO_UDP) {
         if (len < sizeof(*sent))
             return false;
         memcpy(tx_append(p, len), sent, len);
         echo = (struct icmphdr *)p->data;
         echo->un.echo.id = htons(f->id);
         echo->checksum = 0;
-        echo->checksum = un_checksum(p->data, p->len);
+        echo->checksum = un_icmp_checksum(f->guest, dst, p->data, p->len);
     } else {
         if (len)
             memcpy(tx_append(p, len), d->data, len);
         un_udp_header(p, f->guest, f->id, dst, d->port);
     }
-    un_ipv4_header(p, f->guest, dst, f->protocol);
+    un_ip_header(p, f->guest, dst, f->protocol);
     return true;
+}
+
+/* 其余的类型要么是建议（重定向、源抑制），要么不是差错 */
+static bool is_error(bool v4, uint8_t type)
+{
+    if (v4)
+        return type == ICMP_DEST_UNREACH || type == ICMP_TIME_EXCEEDED ||
+               type == ICMP_PARAMETERPROB;
+    return type >= ICMP6_DST_UNREACH && type <= ICMP6_PARAM_PROB;
 }
 
 void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct usernet_error *e)
 {
-    uint32_t dst = seen_by_guest(f, e->about.addr), reporter = seen_by_guest(f, e->reporter);
+    struct in6_addr dst = seen_by_guest(f, e->about.addr), from = seen_by_guest(f, e->reporter);
+    bool v4 = addr_is_v4(f->guest);
+    uint8_t type = e->type, code = e->code;
+    uint32_t info = e->info;
     struct tx_pkt sent;
 
-    /* 其余的类型要么是建议（重定向、源抑制），要么不是差错 */
-    if (e->type != ICMP_DEST_UNREACH && e->type != ICMP_TIME_EXCEEDED &&
-        e->type != ICMP_PARAMETERPROB) {
-        un_drop(un, FLOW_BAD_DATA, "ICMP type %u is no error", e->type);
+    if (!is_error(addr_is_v4(e->about.addr), type)) {
+        un_drop(un, FLOW_BAD_DATA, "ICMP type %u is no error", type);
         return;
     }
-    if (!dst || !rebuild_packet(&sent, f, dst, &e->about)) {
+    if (addr_is_none(dst) || !rebuild_packet(&sent, f, dst, &e->about)) {
         un_drop(un, FLOW_BAD_DATA, "an error about nothing the guest sent");
         return;
+    }
+    /* 说的是另一种 IP 的事，只能是查 DNS。编号对不上，在 guest 看来都是那台服务器没有在听 */
+    if (addr_is_v4(e->about.addr) != v4) {
+        type = v4 ? ICMP_DEST_UNREACH : ICMP6_DST_UNREACH;
+        code = v4 ? ICMP_PORT_UNREACH : ICMP6_DST_UNREACH_NOPORT;
+        info = 0;
     }
     /* 报告的人是谁不影响怎么处理，只有 traceroute 会显示它。这里不更新 used_ms，也不关闭这条流：
      * 差错消息谁都能伪造（RFC 4787 REQ-12、RFC 5508 REQ-6） */
     un->counters[USERNET_FLOW_ERROR]++;
-    un_icmp_error_output(un, reporter ? reporter : UN_GATEWAY, f->guest, e->type, e->code, e->mtu,
-                         &(struct rx_pkt){ .data = sent.data, .len = sent.len });
+    un_icmp_error_output(un, addr_is_none(from) ? un_gateway_for(f->guest) : from, f->guest, type,
+                         code, info, &(struct rx_pkt){ .data = sent.data, .len = sent.len });
 }
 
 /* ------------------------------------------------------------------ */
@@ -364,12 +416,13 @@ void un_flow_report(const struct usernet *un, FILE *f)
 
         if (!w->socket)
             continue;
-        fprintf(f, "%s " IPV4_FMT ":%u ", w->protocol == IPPROTO_ICMP ? "icmp" : "udp",
-                IPV4_ARG(w->guest), w->id);
+        fprintf(f, "%s %s ", w->protocol == IPPROTO_UDP ? "udp" : "icmp",
+                ENDPOINT_TEXT(w->guest, w->id));
         if (w->inbound)
-            fprintf(f, "<- " IPV4_FMT ":%u ", IPV4_ARG(w->peer), w->peer_port);
-        else if (w->resolver)
-            fprintf(f, "-> " IPV4_FMT ":%u ", IPV4_ARG(UN_DNS), DNS_PORT);
+            fprintf(f, "<- %s ", ENDPOINT_TEXT(w->peer, w->peer_port));
+        else if (!addr_is_none(w->resolver))
+            fprintf(f, "-> %s ", ENDPOINT_TEXT(addr_is_v4(w->guest) ? addr_v4(UN_DNS) : un_dns6,
+                                               DNS_PORT));
         else
             fprintf(f, "-> * ");
         fprintf(f, "idle %llu s\n", (unsigned long long)(un->now_ms - w->used_ms) / 1000);

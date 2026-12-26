@@ -1,8 +1,6 @@
 /* src/usernet/tcp.c — TCP 连接的产生和消失，和 host 的 socket 之间的读写，见 usernet/tcp.h */
 #include <errno.h>
 #include <stdlib.h>
-#include <arpa/inet.h>
-#include <linux/icmp.h>
 
 #include "usernet/tcp.h"
 
@@ -36,8 +34,8 @@ const char *tcp_state_name(enum tcp_state s)
 
 void tcp_set_state(struct usernet *un, struct usernet_conn *c, enum tcp_state s)
 {
-    vmm_dbg("usernet %s: " IPV4_FMT ":%u %s " IPV4_FMT ":%u: %s -> %s", un->name,
-            IPV4_ARG(c->guest), c->guest_port, c->inbound ? "<-" : "->", IPV4_ARG(c->peer), c->peer_port,
+    vmm_dbg("usernet %s: %s %s %s: %s -> %s", un->name, ENDPOINT_TEXT(c->guest, c->guest_port),
+            c->inbound ? "<-" : "->", ENDPOINT_TEXT(c->peer, c->peer_port),
             tcp_state_name(c->state), tcp_state_name(s));
     c->state = s;
     c->used_ms = un->now_ms;
@@ -123,12 +121,12 @@ static struct usernet_conn **find_slot(struct usernet *un)
  * RST，不可达是路上的 ICMP 消息，超时是什么也没有收到 */
 static void connect_failed(struct usernet *un, struct usernet_conn *c, int err)
 {
-    struct ipv4_info ip = { .src = c->guest, .dst = c->peer, .protocol = IPPROTO_TCP };
+    struct ip_info ip = { .src = c->guest, .dst = c->peer, .protocol = IPPROTO_TCP };
     struct tx_pkt syn;
 
     un->counters[USERNET_TCP_CONNECT_FAILED]++;
-    vmm_dbg("usernet %s: connecting to " IPV4_FMT ":%u: errno %d", un->name, IPV4_ARG(c->peer),
-            c->peer_port, -err);
+    vmm_dbg("usernet %s: connecting to %s: errno %d", un->name,
+            ENDPOINT_TEXT(c->peer, c->peer_port), -err);
     tcp_abort(un, c, err == -ECONNREFUSED || err == -ECONNRESET);
     if (err == -ECONNREFUSED || err == -ECONNRESET || err == -ETIMEDOUT)
         return;
@@ -138,12 +136,12 @@ static void connect_failed(struct usernet *un, struct usernet_conn *c, int err)
         .source = htons(c->guest_port), .dest = htons(c->peer_port), .seq = htonl(c->irs),
         .doff = sizeof(struct tcphdr) / 4, .syn = 1,
     };
-    un_ipv4_header(&syn, c->guest, c->peer, IPPROTO_TCP);
+    un_ip_header(&syn, c->guest, c->peer, IPPROTO_TCP);
     ip.packet = (struct rx_pkt){ .data = syn.data, .len = syn.len };
     /* 其余的错误是 host 自己的问题，例如 fd 用完了。说成“不放行”，好过让 guest 一直等到超时 */
-    if (err != -ENETUNREACH && err != -EHOSTUNREACH)
+    if (err != -ENETUNREACH && err != -EADDRNOTAVAIL && err != -EHOSTUNREACH)
         err = -EACCES;
-    un_icmp_error_errno(un, &ip, err, 0);
+    un_ip_error_errno(un, &ip, err, 0);
 }
 
 /* 新连接第一个字节的序号。old 不是 NULL 时不能和它用过的重叠 */
@@ -157,7 +155,7 @@ static uint32_t choose_iss(const struct usernet *un, const struct usernet_conn *
 void tcp_take_syn(struct usernet_conn *c, const struct tcp_seg *seg)
 {
     /* MSS 不算选项（RFC 9293 3.7.1），每个段都有的时间戳要自己减掉 */
-    c->snd_mss = (uint16_t)((seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS) -
+    c->snd_mss = (uint16_t)((seg->mss < tcp_max_mss(c) ? seg->mss : tcp_max_mss(c)) -
                             (seg->has_ts ? TCP_TS_LEN : 0));
     c->snd_shift = seg->wscale;
     c->irs = seg->seq;
@@ -169,10 +167,11 @@ void tcp_take_syn(struct usernet_conn *c, const struct tcp_seg *seg)
     c->ts_recent = seg->ts_val;
 }
 
-void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, uint16_t dport,
+void tcp_open(struct usernet *un, const struct ip_info *ip, uint16_t sport, uint16_t dport,
               const struct tcp_seg *seg, struct usernet_conn *old)
 {
-    uint32_t ack = seg->seq + 1, iss = choose_iss(un, old), addr;
+    uint32_t ack = seg->seq + 1, iss = choose_iss(un, old);
+    struct in6_addr addr = { 0 };
     struct usernet_conn **slot, *c;
     int err = -ENOMEM;
 
@@ -182,17 +181,18 @@ void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, ui
         tcp_set_state(un, old, TCPS_CLOSED);
     if (old)
         old->dirty = true;
-    addr = ip->dst == UN_DNS && dport != DNS_PORT ? 0 : un_host_address(un, ip->dst);
-    if (!addr) {
-        un_drop(un, TCP_NO_CONNECTION, "to " IPV4_FMT " port %u", IPV4_ARG(ip->dst), dport);
+    if (!un_is_dns(ip->dst) || dport == DNS_PORT)
+        addr = un_host_address(un, ip->dst);
+    if (addr_is_none(addr)) {
+        un_drop(un, TCP_NO_CONNECTION, "to %s", ENDPOINT_TEXT(ip->dst, dport));
         tcp_send_rst(un, ip->dst, dport, ip->src, sport, 0, &ack);
         return;
     }
     slot = find_slot(un);
     c = slot ? calloc(1, sizeof(*c)) : NULL;
     if (!c) {
-        un_drop(un, TCP_TABLE_FULL, "to " IPV4_FMT " port %u", IPV4_ARG(ip->dst), dport);
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PKT_FILTERED, 0);
+        un_drop(un, TCP_TABLE_FULL, "to %s", ENDPOINT_TEXT(ip->dst, dport));
+        un_ip_error(un, ip, UN_ERR_PROHIBITED, 0);
         return;
     }
     *slot = c;
@@ -235,21 +235,21 @@ static bool tuple_used(const struct usernet *un, const struct usernet_conn *key)
     for (i = 0; i < TCP_TABLE_SIZE; i++) {
         const struct usernet_conn *c = un->conns[i];
 
-        if (c && c->guest == key->guest && c->guest_port == key->guest_port &&
-            c->peer == key->peer && c->peer_port == key->peer_port)
+        if (c && c->guest_port == key->guest_port && c->peer_port == key->peer_port &&
+            addr_equal(c->guest, key->guest) && addr_equal(c->peer, key->peer))
             return true;
     }
     return false;
 }
 
 struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         uint32_t from, uint16_t from_port, uint32_t guest,
-                                         uint16_t port)
+                                         struct in6_addr from, uint16_t from_port,
+                                         struct in6_addr guest, uint16_t port)
 {
     struct usernet_conn **slot = find_slot(un), *c = slot ? calloc(1, sizeof(*c)) : NULL;
 
     if (!c || !alloc_buffers(c)) {
-        un_drop(un, TCP_TABLE_FULL, "to " IPV4_FMT " port %u of the guest", IPV4_ARG(guest), port);
+        un_drop(un, TCP_TABLE_FULL, "to %s of the guest", ENDPOINT_TEXT(guest, port));
         if (c)
             free_buffers(c);
         free(c);
@@ -450,9 +450,10 @@ void un_tcp_report(const struct usernet *un, FILE *f)
 
         if (!c)
             continue;
-        fprintf(f, "tcp " IPV4_FMT ":%u %s " IPV4_FMT ":%u %s snd-wnd %u rcv-wnd %u cwnd %u "
-                "unacked %u to-guest %u to-host %u\n", IPV4_ARG(c->guest), c->guest_port,
-                c->inbound ? "<-" : "->", IPV4_ARG(c->peer), c->peer_port, tcp_state_name(c->state),
+        fprintf(f, "tcp %s %s %s %s ", ENDPOINT_TEXT(c->guest, c->guest_port),
+                c->inbound ? "<-" : "->", ENDPOINT_TEXT(c->peer, c->peer_port),
+                tcp_state_name(c->state));
+        fprintf(f, "snd-wnd %u rcv-wnd %u cwnd %u unacked %u to-guest %u to-host %u\n",
                 c->snd_wnd, c->rcv_wnd, c->cc.cwnd, c->snd_nxt - c->snd_una, c->tx.len, c->rx.len);
     }
 }

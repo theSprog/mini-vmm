@@ -58,6 +58,14 @@ static const uint8_t arp_request[] = {
     0x00, 0x00, 0x0a, 0x00, 0x02, 0x02,
 };
 
+#define V4(a, b, c, d)  addr_v4(IPV4(a, b, c, d))
+
+static inline void check_addr(struct in6_addr got, struct in6_addr want, const char *what)
+{
+    CHECK(addr_equal(got, want), "%s: address is %s, want %s", what, ADDR_TEXT(got),
+          ADDR_TEXT(want));
+}
+
 /* ------------------------------------------------------------------ */
 /* 替身：guest 一侧的输出                                              */
 /* ------------------------------------------------------------------ */
@@ -95,6 +103,7 @@ static inline bool record_output(void *opaque, const uint8_t *frame, size_t len)
 
 struct usernet_socket {
     bool                 open;
+    bool                 ipv6;          /* 只能发往这种 IP 的地址 */
     int                  protocol;
     struct usernet_flow *flow;
 };
@@ -103,8 +112,8 @@ static struct usernet_socket g_socks[FLOW_TABLE_SIZE];
 static unsigned g_nr_socks;         /* 现在开着的 */
 static bool g_no_socket;            /* 假装开不了 */
 static int g_send_result;
-static uint16_t g_send_mtu;
-static uint32_t g_resolver;
+static uint32_t g_send_mtu;
+static struct in6_addr g_resolver;
 /* 最近一次发送，和上一次 begin 以来发送了几次 */
 static struct {
     unsigned               nr;
@@ -113,7 +122,7 @@ static struct {
     uint8_t                data[UINT16_MAX];
 } g_sent;
 
-static inline struct usernet_socket *fake_open(void *opaque, int protocol,
+static inline struct usernet_socket *fake_open(void *opaque, struct in6_addr to, int protocol,
                                                struct usernet_flow *flow)
 {
     size_t i;
@@ -126,14 +135,16 @@ static inline struct usernet_socket *fake_open(void *opaque, int protocol,
     CHECK(i < FLOW_TABLE_SIZE, "more than %d sockets", FLOW_TABLE_SIZE);
     if (i == FLOW_TABLE_SIZE)
         return NULL;
-    g_socks[i] = (struct usernet_socket){ true, protocol, flow };
+    g_socks[i] = (struct usernet_socket){ true, !addr_is_v4(to), protocol, flow };
     g_nr_socks++;
     return &g_socks[i];
 }
 
-static inline int fake_send(struct usernet_socket *s, const struct usernet_dgram *d, uint16_t *mtu)
+static inline int fake_send(struct usernet_socket *s, const struct usernet_dgram *d, uint32_t *mtu)
 {
     CHECK(s->open, "sent on a closed socket");
+    CHECK(addr_is_v4(d->addr) != s->ipv6, "sent to %s on a socket of the other IP",
+          ADDR_TEXT(d->addr));
     CHECK(d->ttl > 0 && d->len <= sizeof(g_sent.data), "ttl %u, %zu bytes", d->ttl, d->len);
     g_sent.nr++;
     g_sent.sock = s;
@@ -150,7 +161,7 @@ static inline void fake_close(struct usernet_socket *s)
     g_nr_socks--;
 }
 
-static inline uint32_t fake_resolver(void *opaque)
+static inline struct in6_addr fake_resolver(void *opaque)
 {
     CHECK_PTR(opaque, g_out, "opaque");
     return g_resolver;
@@ -159,7 +170,7 @@ static inline uint32_t fake_resolver(void *opaque)
 /* 流 socket。外面的主机要发来的内容由测试放进 in，guest 发给它的留在 out */
 struct usernet_stream {
     bool                 open, connected, shut, reset;
-    uint32_t             addr;
+    struct in6_addr      addr;
     uint16_t             port;
     struct usernet_conn *conn;
     const uint8_t       *in;
@@ -178,7 +189,7 @@ static struct usernet_stream *g_stream;     /* 最近打开的 */
 static int g_connect_error;         /* 不为 0 时立刻失败 */
 
 /* 打开一个，成为 g_stream */
-static inline struct usernet_stream *take_stream(uint32_t addr, uint16_t port)
+static inline struct usernet_stream *take_stream(struct in6_addr addr, uint16_t port)
 {
     size_t i;
 
@@ -195,8 +206,8 @@ static inline struct usernet_stream *take_stream(uint32_t addr, uint16_t port)
     return g_stream;
 }
 
-static inline struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
-                                                  struct usernet_conn *c, int *err)
+static inline struct usernet_stream *fake_connect(void *opaque, struct in6_addr addr,
+                                                  uint16_t port, struct usernet_conn *c, int *err)
 {
     CHECK_PTR(opaque, g_out, "opaque");
     *err = g_connect_error;
@@ -282,7 +293,7 @@ static inline void fresh(void)
     g_out_room = UINT_MAX;
     g_send_result = g_connect_error = 0;
     g_send_mtu = 0;
-    g_resolver = IPV4(203, 0, 113, 53);
+    g_resolver = V4(203, 0, 113, 53);
     usernet_set_time(g_un, START_MS);
 }
 
@@ -355,13 +366,13 @@ static inline void expect_out(unsigned i, const uint8_t *want, size_t len, const
     } while (0)
 
 /* 上一帧交给了 host 的 socket，恰好一次，没有回应 guest */
-static inline void expect_sent(uint32_t addr, uint16_t port, const void *data, size_t len,
+static inline void expect_sent(struct in6_addr addr, uint16_t port, const void *data, size_t len,
                                const char *what)
 {
     expect_drop(-1, what);
     CHECK_U64(g_nr_out, 0, "%s: frames sent", what);
     CHECK_U64(g_sent.nr, 1, "%s: datagrams", what);
-    CHECK_U64(g_sent.d.addr, addr, "%s: address", what);
+    check_addr(g_sent.d.addr, addr, what);
     CHECK_U64(g_sent.d.port, port, "%s: port", what);
     CHECK_U64(g_sent.d.len, len, "%s: length", what);
     CHECK(g_sent.d.len == len && !memcmp(g_sent.data, data, len), "%s: content", what);

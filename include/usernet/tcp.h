@@ -123,7 +123,7 @@ struct usernet_conn {
     bool inbound;               /* 由外面开始的 */
 
     /* 两端的地址，都是 guest 看到的 */
-    uint32_t guest, peer;
+    struct in6_addr guest, peer;
     uint16_t guest_port, peer_port;
 
     /* 发给 guest */
@@ -197,7 +197,10 @@ struct usernet_conn {
 };
 
 /* 没有选项时一个段最多装多少数据，也是在 MSS 选项里告诉 guest 的值（RFC 9293 3.7.1） */
-#define TCP_MAX_MSS  (UN_MTU - sizeof(struct iphdr) - sizeof(struct tcphdr))
+static inline uint16_t tcp_max_mss(const struct usernet_conn *c)
+{
+    return (uint16_t)(un_ip_room(c->guest) - sizeof(struct tcphdr));
+}
 
 /* 首部里的选项（RFC 9293 3.2、RFC 7323、RFC 2018） */
 enum {
@@ -241,7 +244,7 @@ void tcp_set_state(struct usernet *un, struct usernet_conn *c, enum tcp_state s)
 void tcp_take_syn(struct usernet_conn *c, const struct tcp_seg *seg);
 
 /* 处理一个 SYN：建立一项，让 host 去连外面的主机。old 是同一对地址端口上刚结束的连接，或者 NULL */
-void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, uint16_t dport,
+void tcp_open(struct usernet *un, const struct ip_info *ip, uint16_t sport, uint16_t dport,
               const struct tcp_seg *seg, struct usernet_conn *old);
 /* 立刻结束：host 那一段用 RST 关掉，没有写出去的数据作废。tell_guest 时也给 guest 一个 RST */
 void tcp_abort(struct usernet *un, struct usernet_conn *c, bool tell_guest);
@@ -277,7 +280,7 @@ bool tcp_output(struct usernet *un, struct usernet_conn *c);
 /* 立刻回一个 ACK，带着 SACK。返回它交出去了没有 */
 bool tcp_send_ack(struct usernet *un, struct usernet_conn *c);
 /* 不属于任何连接的 RST，从 src 发给 dst。ack 是 NULL 时不带确认号 */
-void tcp_send_rst(struct usernet *un, uint32_t src, uint16_t sport, uint32_t dst, uint16_t dport,
-                  uint32_t seq, const uint32_t *ack);
+void tcp_send_rst(struct usernet *un, struct in6_addr src, uint16_t sport, struct in6_addr dst,
+                  uint16_t dport, uint32_t seq, const uint32_t *ack);
 
 #endif /* USERNET_TCP_H */

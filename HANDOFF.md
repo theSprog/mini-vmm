@@ -76,6 +76,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | 用户态网络：TCP 连接在协议栈里终结，状态机、流量控制、和 host 流 socket 的衔接 | `include/usernet/tcp.h`、`src/usernet/tcp*.c`、`src/net/user_streams.c` | `blog/76` |
 | 用户态网络：TCP 的重传、SACK 和拥塞控制，会丢包的网线 | `src/usernet/tcp_recovery.c`、`src/usernet/tcp_cc.c`、`src/net/link_sim.c` | `blog/77` |
 | 用户态网络：端口转发，主动打开的 TCP 连接，从别的线程操作协议栈 | `src/net/user_forward.c`、`src/net/user_monitor.c`、`include/net/user.h` | `blog/78` |
+| 用户态网络：IPv6，两种 IP 共用的地址类型和网络层接口，邻居发现，扩展首部 | `include/usernet/addr.h`、`src/usernet/ip.c`、`src/usernet/ipv6.c`、`src/usernet/ndp.c` | `blog/79` |
 | virtio-net 多队列：收发对与 TAP 队列的对应、控制队列位置、VQ_PAIRS_SET 与 TAP 队列的挂摘 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c` | `blog/54` |
 | ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/platform/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/48` |
 | virtio MMIO transport、设备类型和 transport 的绑定、ACPI 与内核命令行两种发现方式及各自的中断线 | `src/virtio/mmio_transport.c`、`src/virtio/bind.c`、`include/boot/boot_devices.h`、`src/boot/acpi.c` 和 `src/boot/linux_boot.c` 里描述 virtio-mmio 的部分 | `blog/51` |

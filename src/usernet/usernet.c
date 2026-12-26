@@ -1,7 +1,6 @@
 /* src/usernet/usernet.c — 协议栈的实例、计数和包缓冲，约定见 include/usernet/usernet.h */
 #include <stdlib.h>
 #include <string.h>
-#include <arpa/inet.h>
 
 #include "usernet/stack.h"
 #include "usernet/tcp_cc.h"
@@ -9,7 +8,7 @@
 const uint8_t un_gateway_mac[ETH_ALEN] = { 0x52, 0x55, 10, 0, 2, 2 };
 const uint8_t un_broadcast_mac[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
-bool usernet_is_guest(uint32_t addr)
+bool usernet_is_guest(struct in6_addr addr)
 {
     return un_is_peer(addr);
 }
@@ -59,7 +58,9 @@ void usernet_set_time(struct usernet *un, uint64_t now_ms)
 
 uint64_t usernet_deadline(const struct usernet *un)
 {
-    const uint64_t all[] = { un_flow_deadline(un), un_reasm_deadline(un), un_tcp_deadline(un) };
+    const uint64_t all[] = {
+        un_ndp_deadline(un), un_flow_deadline(un), un_reasm_deadline(un), un_tcp_deadline(un),
+    };
     uint64_t first = UINT64_MAX;
     size_t i;
 
@@ -71,6 +72,7 @@ uint64_t usernet_deadline(const struct usernet *un)
 
 void usernet_expire(struct usernet *un)
 {
+    un_ndp_expire(un);
     un_flow_expire(un);
     un_reasm_expire(un);
     un_tcp_expire(un);
@@ -161,16 +163,4 @@ uint16_t un_sum(uint16_t start, const void *data, size_t len)
 uint16_t un_checksum(const void *data, size_t len)
 {
     return (uint16_t)~un_sum(0, data, len);
-}
-
-uint16_t un_sum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, size_t len)
-{
-    struct {
-        uint32_t src, dst;
-        uint8_t  zero, protocol;
-        uint16_t len;
-    } h = { htonl(src), htonl(dst), 0, protocol, htons((uint16_t)len) };
-
-    _Static_assert(sizeof(h) == 12, "pseudo header layout");
-    return un_sum(0, &h, sizeof(h));
 }

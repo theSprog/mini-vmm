@@ -6,7 +6,7 @@
 enum { FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16 };
 
 struct endpoints {
-    uint32_t src, dst;
+    struct in6_addr src, dst;
     uint16_t sport, dport;
 };
 
@@ -32,14 +32,14 @@ static bool transmit(struct usernet *un, struct tx_pkt *p, const struct endpoint
     };
     sum = un_sum_pseudo(e->src, e->dst, IPPROTO_TCP, p->len);
     t->check = (uint16_t)~un_sum(sum, t, p->len);
-    if (!un_ipv4_output(un, p, e->src, e->dst, IPPROTO_TCP))
+    if (!un_ip_output(un, p, e->src, e->dst, IPPROTO_TCP))
         return false;
     un->counters[USERNET_TCP_TX]++;
     return true;
 }
 
-void tcp_send_rst(struct usernet *un, uint32_t src, uint16_t sport, uint32_t dst, uint16_t dport,
-                  uint32_t seq, const uint32_t *ack)
+void tcp_send_rst(struct usernet *un, struct in6_addr src, uint16_t sport, struct in6_addr dst,
+                  uint16_t dport, uint32_t seq, const uint32_t *ack)
 {
     struct endpoints e = { src, dst, sport, dport };
     struct tx_pkt p;
@@ -101,7 +101,7 @@ static void put_sacks(const struct usernet_conn *c, struct tx_pkt *p)
 static void put_syn_options(const struct usernet *un, const struct usernet_conn *c,
                             struct tx_pkt *p)
 {
-    const uint16_t mss = TCP_MAX_MSS;
+    const uint16_t mss = tcp_max_mss(c);
     const uint8_t mss_opt[] = { TCP_OPT_MSS, 4, mss >> 8, mss & 0xff };
     const uint8_t scale_opt[] = { TCP_OPT_NOP, TCP_OPT_WSCALE, 3, TCP_WND_SHIFT };
 
@@ -124,9 +124,9 @@ static void put_syn_options(const struct usernet *un, const struct usernet_conn 
  * 除了时间没有别的会来提醒再问一次 */
 static bool know_mac(struct usernet *un, struct usernet_conn *c)
 {
-    bool ready = un_arp_ready(un, c->guest);
+    bool ready = un_neigh_ready(un, c->guest);
 
-    c->mac_at_ms = ready ? 0 : un->now_ms + ARP_REQUEST_EVERY_MS;
+    c->mac_at_ms = ready ? 0 : un->now_ms + NEIGH_ASK_EVERY_MS;
     return ready;
 }
 
@@ -177,7 +177,7 @@ static bool send_syn(struct usernet *un, struct usernet_conn *c)
 
     if (!know_mac(un, c)) {
         /* 和一台连不上的主机一样，马上让外面知道，不等到超时 */
-        if (un_arp_failed(un, c->guest))
+        if (un_neigh_failed(un, c->guest))
             tcp_abort(un, c, false);
         return false;
     }
@@ -343,7 +343,7 @@ bool tcp_output(struct usernet *un, struct usernet_conn *c)
 {
     if (c->rst_now) {
         /* 连 MAC 都不知道的话，不值得为它等着 */
-        c->rst_now = un_arp_ready(un, c->guest) && !send_segment(un, c, RST, c->snd_nxt, 0);
+        c->rst_now = un_neigh_ready(un, c->guest) && !send_segment(un, c, RST, c->snd_nxt, 0);
         return !c->rst_now;
     }
     if (c->state == TCPS_CLOSED || c->state == TCPS_LISTEN)

@@ -4,13 +4,18 @@
  * 能检查的只有长度的上下限和地址。
  */
 #include <string.h>
-#include <arpa/inet.h>
 
 #include "usernet/stack.h"
 
 static bool is_multicast(const uint8_t *mac)
 {
     return mac[0] & 1;          /* 广播地址也满足 */
+}
+
+/* 装着 IPv6 组播包的帧。MAC 里只有组播地址的最后 4 个字节，是不是真的要收得看 IP 首部 */
+static bool is_multicast6(const uint8_t *mac)
+{
+    return mac[0] == 0x33 && mac[1] == 0x33;
 }
 
 void un_eth_input(struct usernet *un, struct rx_pkt p)
@@ -24,9 +29,8 @@ void un_eth_input(struct usernet *un, struct rx_pkt p)
         un_drop(un, ETH_BAD_LENGTH, "%zu bytes", frame_len);
         return;
     }
-    /* guest 会发很多组播帧（IPv6 的邻居发现、mDNS），这里没有加入任何组播组 */
     if (memcmp(eth->h_dest, un_gateway_mac, ETH_ALEN) &&
-        memcmp(eth->h_dest, un_broadcast_mac, ETH_ALEN)) {
+        memcmp(eth->h_dest, un_broadcast_mac, ETH_ALEN) && !is_multicast6(eth->h_dest)) {
         un_drop(un, ETH_NOT_FOR_US, "to %02x:%02x:%02x:%02x:%02x:%02x", eth->h_dest[0],
                 eth->h_dest[1], eth->h_dest[2], eth->h_dest[3], eth->h_dest[4], eth->h_dest[5]);
         return;
@@ -41,6 +45,9 @@ void un_eth_input(struct usernet *un, struct rx_pkt p)
         break;
     case ETH_P_IP:
         un_ipv4_input(un, p, is_multicast(eth->h_dest));
+        break;
+    case ETH_P_IPV6:
+        un_ipv6_input(un, p, is_multicast(eth->h_dest));
         break;
     default:
         un_drop(un, ETH_UNKNOWN_TYPE, "0x%04x", ntohs(eth->h_proto));

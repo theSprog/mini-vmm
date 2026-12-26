@@ -75,7 +75,7 @@ static const uint8_t ping_expired[] = {
 static void host_sends(struct usernet_socket *s, uint32_t addr, uint16_t port, const void *data,
                        size_t len)
 {
-    struct usernet_dgram d = { .addr = addr, .port = port, .data = data, .len = len };
+    struct usernet_dgram d = { .addr = addr_v4(addr), .port = port, .data = data, .len = len };
     void *mem = malloc(len ? len : 1);
 
     if (!mem)
@@ -92,8 +92,8 @@ static void host_reports(struct usernet_socket *s, uint32_t reporter, uint8_t ty
                          uint32_t addr, uint16_t port, const void *data, size_t len)
 {
     struct usernet_error e = {
-        .type = type, .code = code, .mtu = 1400, .reporter = reporter,
-        .about = { .addr = addr, .port = port, .data = data, .len = len },
+        .type = type, .code = code, .info = 1400, .reporter = addr_v4(reporter),
+        .about = { .addr = addr_v4(addr), .port = port, .data = data, .len = len },
     };
 
     begin();
@@ -147,7 +147,7 @@ static void case_udp(void)
     T_CASE("flow: a datagram to another host goes to a socket, one hop less to live");
     start();
     INPUT(udp_out);
-    expect_sent(OUTSIDE, 9999, "question", 8, "first datagram");
+    expect_sent(addr_v4(OUTSIDE), 9999, "question", 8, "first datagram");
     s = g_sent.sock;
     CHECK_U64(s->protocol, IPPROTO_UDP, "protocol");
     CHECK_U64(g_sent.d.ttl, 4, "TTL");
@@ -167,7 +167,7 @@ static void case_udp(void)
 
     T_CASE("flow: one endpoint of the guest is one socket, wherever it sends to");
     guest_sends(40000, IPV4(198, 51, 100, 9), 7);
-    expect_sent(IPV4(198, 51, 100, 9), 7, "question", 8, "another host");
+    expect_sent(addr_v4(IPV4(198, 51, 100, 9)), 7, "question", 8, "another host");
     CHECK_PTR(g_sent.sock, s, "same socket");
     CHECK_U64(g_nr_socks, 1, "sockets");
     guest_sends(40001, OUTSIDE, 9999);
@@ -202,7 +202,7 @@ static void case_gateway(void)
     fix_ip();
     fix_udp();
     input(g_f, g_len);
-    expect_sent(INADDR_LOOPBACK, 9999, "question", 8, "to the gateway");
+    expect_sent(addr_v4(INADDR_LOOPBACK), 9999, "question", 8, "to the gateway");
     CHECK(g_sent.d.ttl > 1, "TTL %u", g_sent.d.ttl);
     s = g_sent.sock;
     host_sends(s, INADDR_LOOPBACK, 9999, "answer", 6);
@@ -221,7 +221,7 @@ static void case_ping(void)
     T_CASE("flow: a ping to another host goes out, the reply gets the guest's id back");
     start();
     INPUT(ping_out);
-    expect_sent(OUTSIDE, 0, ping_out + ICMP_HDR, 17, "ping");
+    expect_sent(addr_v4(OUTSIDE), 0, ping_out + ICMP_HDR, 17, "ping");
     s = g_sent.sock;
     CHECK_U64(s->protocol, IPPROTO_ICMP, "protocol");
     CHECK_U64(g_sent.d.ttl, 4, "TTL");
@@ -254,7 +254,7 @@ static void case_dns(void)
     T_CASE("DNS: a query to 10.0.2.3 goes to the resolver of the host, the answer comes back");
     start();
     guest_sends(5000, UN_DNS, 53);
-    expect_sent(RESOLVER, 53, "question", 8, "query");
+    expect_sent(addr_v4(RESOLVER), 53, "question", 8, "query");
     dns = g_sent.sock;
     host_sends(dns, RESOLVER, 53, "answer", 6);
     CHECK_U64(g_nr_out, 1, "answer");
@@ -262,7 +262,7 @@ static void case_dns(void)
 
     T_CASE("DNS: the same port may also ask the resolver directly");
     guest_sends(5000, RESOLVER, 53);
-    expect_sent(RESOLVER, 53, "question", 8, "direct query");
+    expect_sent(addr_v4(RESOLVER), 53, "question", 8, "direct query");
     direct = g_sent.sock;
     CHECK(direct != dns, "kept apart from the other query");
     host_sends(direct, RESOLVER, 53, "answer", 6);
@@ -275,17 +275,17 @@ static void case_dns(void)
     expect_dropped(USERNET_FLOW_BAD_SENDER, "another host");
 
     T_CASE("DNS: a new resolver is used from the next query on");
-    g_resolver = IPV4(127, 0, 0, 53);
+    g_resolver = V4(127, 0, 0, 53);
     guest_sends(5000, UN_DNS, 53);
     expect_sent(g_resolver, 53, "question", 8, "query");
     CHECK_PTR(g_sent.sock, dns, "same socket");
-    host_sends(dns, g_resolver, 53, "answer", 6);
+    host_sends(dns, addr_to_v4(g_resolver), 53, "answer", 6);
     CHECK_U64(out_src(), UN_DNS, "a resolver on the host itself");
     host_sends(dns, RESOLVER, 53, "answer", 6);
     expect_dropped(USERNET_FLOW_BAD_SENDER, "the old resolver");
 
     T_CASE("DNS: a host without a resolver");
-    g_resolver = 0;
+    g_resolver = (struct in6_addr){ 0 };
     guest_sends(5000, UN_DNS, 53);
     expect_icmp(USERNET_FLOW_NO_SOCKET, UN_DNS, 3, 3, "no resolver");
     CHECK_U64(g_sent.nr, 0, "nothing sent");
@@ -362,7 +362,7 @@ static void case_limit(void)
     CHECK_U64(usernet_counter(g_un, USERNET_FLOW_EVICTED), 0, "none closed so far");
     guest_sends(1000, OUTSIDE, 9);          /* 第一个又用了一次，最旧的变成第二个 */
     guest_sends(999, OUTSIDE, 9);
-    expect_sent(OUTSIDE, 9, "question", 8, "one more");
+    expect_sent(addr_v4(OUTSIDE), 9, "question", 8, "one more");
     CHECK_PTR(g_sent.sock, oldest, "the socket of the second one was closed and reused");
     CHECK_U64(delta(USERNET_FLOW_EVICTED), 1, "flow.evicted");
     CHECK_U64(g_nr_socks, FLOW_TABLE_SIZE, "sockets");
@@ -374,7 +374,7 @@ static void case_limit(void)
     expect_icmp(USERNET_FLOW_NO_SOCKET, UN_GATEWAY, 3, 13, "no socket");
     g_no_socket = false;
     INPUT(udp_out);
-    expect_sent(OUTSIDE, 9999, "question", 8, "later");
+    expect_sent(addr_v4(OUTSIDE), 9999, "question", 8, "later");
 }
 
 /* ------------------------------------------------------------------ */
@@ -392,7 +392,7 @@ static void case_ttl(void)
         g_f[IP_HOPS] = (uint8_t)ttl;
         fix_ip();
         input(g_f, g_len);
-        expect_icmp(USERNET_IPV4_TTL_EXPIRED, UN_GATEWAY, 11, 0, "TTL used up");
+        expect_icmp(USERNET_IP_TTL_EXPIRED, UN_GATEWAY, 11, 0, "TTL used up");
         CHECK(!memcmp(g_out[0].data + ICMP_HDR + 8, g_f + IP_HDR, 36), "quoted packet");
         CHECK_U64(g_sent.nr, 0, "nothing sent");
     }
@@ -405,7 +405,7 @@ static void case_ttl(void)
     fix_ip();
     fix_icmp(17);
     input(g_f, g_len);
-    expect_dropped(USERNET_IPV4_TTL_EXPIRED, "destination unreachable without a hop left");
+    expect_dropped(USERNET_IP_TTL_EXPIRED, "destination unreachable without a hop left");
     g_f[IP_HOPS] = 2;
     fix_ip();
     input(g_f, g_len);
@@ -417,6 +417,7 @@ static void case_send_failed(void)
     static const struct { int err; int code; const char *what; } fails[] = {
         { -EMSGSIZE, 4, "too big" },
         { -ENETUNREACH, 0, "no route" },
+        { -EADDRNOTAVAIL, 0, "no address to send from" },
         { -EHOSTUNREACH, 1, "unreachable" },
         { -EACCES, 13, "a broadcast address" },
         { -EPERM, 13, "firewall" },

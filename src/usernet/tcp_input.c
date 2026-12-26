@@ -66,7 +66,7 @@ static void parse_options(struct tcp_seg *seg, struct rx_pkt o)
 
 /* 检查首部，填好 seg。不对时丢弃并返回 NULL */
 static const struct tcphdr *tcp_parse(struct usernet *un, struct rx_pkt p,
-                                      const struct ipv4_info *ip, struct tcp_seg *seg)
+                                      const struct ip_info *ip, struct tcp_seg *seg)
 {
     struct rx_pkt whole = p, options;
     const struct tcphdr *t = rx_pull(&p, sizeof(*t));
@@ -120,12 +120,12 @@ static uint32_t seg_len(const struct tcp_seg *seg)
 /* ------------------------------------------------------------------ */
 
 /* 回一个 RST，序号选得让发送者能接受（RFC 9293 3.10.7.1） */
-static void refuse(struct usernet *un, const struct ipv4_info *ip, const struct tcphdr *t,
+static void refuse(struct usernet *un, const struct ip_info *ip, const struct tcphdr *t,
                    const struct tcp_seg *seg)
 {
     uint32_t ack = seg->seq + seg_len(seg);
 
-    un_drop(un, TCP_NO_CONNECTION, "to " IPV4_FMT " port %u", IPV4_ARG(ip->dst), ntohs(t->dest));
+    un_drop(un, TCP_NO_CONNECTION, "to %s", ENDPOINT_TEXT(ip->dst, ntohs(t->dest)));
     if (seg->rst)
         return;
     if (seg->has_ack)
@@ -429,7 +429,7 @@ static void segment_arrives(struct usernet *un, struct usernet_conn *c, struct t
 /* 入口                                                                */
 /* ------------------------------------------------------------------ */
 
-static struct usernet_conn *tcp_find(struct usernet *un, const struct ipv4_info *ip,
+static struct usernet_conn *tcp_find(struct usernet *un, const struct ip_info *ip,
                                      uint16_t sport, uint16_t dport)
 {
     size_t i;
@@ -437,22 +437,22 @@ static struct usernet_conn *tcp_find(struct usernet *un, const struct ipv4_info 
     for (i = 0; i < TCP_TABLE_SIZE; i++) {
         struct usernet_conn *c = un->conns[i];
 
-        if (c && c->state != TCPS_CLOSED && c->guest == ip->src && c->guest_port == sport &&
-            c->peer == ip->dst && c->peer_port == dport)
+        if (c && c->state != TCPS_CLOSED && c->guest_port == sport && c->peer_port == dport &&
+            addr_equal(c->guest, ip->src) && addr_equal(c->peer, ip->dst))
             return c;
     }
     return NULL;
 }
 
-void un_tcp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip)
+void un_tcp_input(struct usernet *un, struct rx_pkt p, const struct ip_info *ip)
 {
     const struct tcphdr *t;
     struct usernet_conn *c;
     struct tcp_seg seg;
 
     /* 连接只能在两台主机之间，回应广播会让一个段引来一群回应（RFC 9293 MUST-57） */
-    if (un_is_broadcast(ip->dst)) {
-        un_drop(un, TCP_BROADCAST, "from " IPV4_FMT, IPV4_ARG(ip->src));
+    if (un_is_group(ip->dst)) {
+        un_drop(un, TCP_BROADCAST, "from %s", ADDR_TEXT(ip->src));
         return;
     }
     t = tcp_parse(un, p, ip, &seg);

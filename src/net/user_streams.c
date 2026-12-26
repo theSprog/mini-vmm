@@ -19,6 +19,7 @@
 #include "io/event_loop.h"
 #include "net/user_forward.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 
 #define STREAM_EVENTS  (EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET)
 
@@ -51,12 +52,11 @@ static void on_stream(void *opaque, int fd, uint32_t events)
     us->flush(us->opaque);
 }
 
-struct usernet_stream *user_stream_connect(struct user_sockets *us, uint32_t addr, uint16_t port,
-                                           struct usernet_conn *c, int *err)
+struct usernet_stream *user_stream_connect(struct user_sockets *us, struct in6_addr addr,
+                                           uint16_t port, struct usernet_conn *c, int *err)
 {
-    struct sockaddr_in to = {
-        .sin_family = AF_INET, .sin_addr.s_addr = htonl(addr), .sin_port = htons(port),
-    };
+    struct sockaddr_storage to;
+    socklen_t to_len = user_sockaddr(&to, addr, port);
     struct usernet_stream *s = malloc(sizeof(*s));
     int on = 1;
 
@@ -64,14 +64,14 @@ struct usernet_stream *user_stream_connect(struct user_sockets *us, uint32_t add
     if (!s)
         return NULL;
     *s = (struct usernet_stream){ .us = us, .conn = c };
-    s->fd = socket(AF_INET, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
+    s->fd = socket(to.ss_family, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (s->fd < 0)
         goto fail;
     /* 要不要攒成大段再发，guest 的 TCP 已经决定过了，这里再攒一次只会增加延迟 */
     if (setsockopt(s->fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) < 0)
         goto fail;
     /* 先 connect 再登记：没有开始连接的 socket 会马上报 EPOLLHUP */
-    if (connect(s->fd, (const struct sockaddr *)&to, sizeof(to)) < 0 && errno != EINPROGRESS)
+    if (connect(s->fd, (const struct sockaddr *)&to, to_len) < 0 && errno != EINPROGRESS)
         goto fail;
     if (evl_add(us->loop, s->fd, STREAM_EVENTS, on_stream, s) != VMM_OK) {
         errno = ENOMEM;
@@ -88,7 +88,7 @@ fail:
 }
 
 void user_stream_accepted(struct user_sockets *us, int fd, const struct sockaddr_in *from,
-                          uint32_t guest, uint16_t port)
+                          struct in6_addr guest, uint16_t port)
 {
     struct usernet_stream *s = malloc(sizeof(*s));
     int on = 1;
@@ -100,7 +100,7 @@ void user_stream_accepted(struct user_sockets *us, int fd, const struct sockaddr
     *s = (struct usernet_stream){ .us = us, .fd = fd, .connected = true };
     if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) == 0 &&
         evl_add(us->loop, fd, STREAM_EVENTS, on_stream, s) == VMM_OK) {
-        s->conn = usernet_conn_accept(us->stack, s, ntohl(from->sin_addr.s_addr),
+        s->conn = usernet_conn_accept(us->stack, s, addr_v4(ntohl(from->sin_addr.s_addr)),
                                       ntohs(from->sin_port), guest, port);
         if (!s->conn)
             user_stream_hangup(s, true);

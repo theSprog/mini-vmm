@@ -1,12 +1,12 @@
 /* tests/unit/usernet_tcp_harness.h — 扮演 guest 一端，和用户态协议栈的 TCP 说话
  *
  * say 发一个段，expect_seg 检查收到的段。两边的序号都从各自的起点算起，SYN 是 0，第一个字节是 1。
- * start(true) 让两个方向的序号在前几十个字节里就绕过 2^32。
+ * start(true) 让两个方向的序号在前几十个字节里就绕过 2^32。g_dst6 不是 NULL 时 guest 用 IPv6 连接它。
  */
 #ifndef USERNET_TCP_HARNESS_H
 #define USERNET_TCP_HARNESS_H
 
-#include "usernet_harness.h"
+#include "usernet_ipv6_harness.h"
 #include "usernet/tcp.h"
 
 /* guest 连接 192.0.2.7 的 80 端口 */
@@ -37,6 +37,7 @@ static uint32_t g_iss;                  /* 协议栈的 */
 static uint64_t g_now;
 static uint16_t g_sport = SPORT, g_dport = DPORT;
 static uint32_t g_dst = OUTSIDE;
+static const char *g_dst6;
 static const uint8_t *g_opt;
 static size_t g_opt_len;
 
@@ -48,17 +49,11 @@ static inline void put32(size_t off, uint32_t v)
 
 enum { TCP_HDR = 34, TCP_FLAGS = 47, TCP_WND = 48, TCP_CSUM = 50, TCP_OPT = 54 };
 
-/* 在 g_f 里拼一个段 */
-static inline void make(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd, const void *data,
-                 size_t len)
+/* 在 g_f 里填好从 TCP_HDR 开始的一个段，除了校验和 */
+static inline void fill_segment(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd,
+                                const void *data, size_t len)
 {
-    size_t tcp_len = 20 + g_opt_len + len;
-
-    BASE(syn);
     memset(g_f + TCP_HDR, 0, sizeof(g_f) - TCP_HDR);
-    put16(IP_LEN, (uint16_t)(20 + tcp_len));
-    put32(IP_DST, g_dst);
-    fix_ip();
     put16(TCP_HDR, g_sport);
     put16(TCP_HDR + 2, g_dport);
     put32(TCP_HDR + 4, g_isn + seq);
@@ -70,6 +65,26 @@ static inline void make(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd
         memcpy(g_f + TCP_OPT, g_opt, g_opt_len);
     if (len)
         memcpy(g_f + TCP_OPT + g_opt_len, data, len);
+}
+
+/* 在 g_f 里拼一个段 */
+static inline void make(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd, const void *data,
+                        size_t len)
+{
+    size_t tcp_len = 20 + g_opt_len + len;
+
+    fill_segment(flags, seq, ack, wnd, data, len);
+    if (g_dst6) {
+        uint8_t segment[USERNET_FRAME_MAX];
+
+        memcpy(segment, g_f + TCP_HDR, tcp_len);
+        make6(GUEST6, g_dst6, P_TCP, 64, segment, tcp_len, P_TCP, 0);
+        return;
+    }
+    memcpy(g_f, syn, TCP_HDR);
+    put16(IP_LEN, (uint16_t)(20 + tcp_len));
+    put32(IP_DST, g_dst);
+    fix_ip();
     put16(TCP_CSUM, (uint16_t)~ref_sum(ref_sum(6 + (uint32_t)tcp_len, g_f + IP_SRC, 8),
                                        g_f + TCP_HDR, tcp_len));
     g_len = TCP_HDR + tcp_len < 60 ? 60 : TCP_HDR + tcp_len;
@@ -106,22 +121,43 @@ static inline uint32_t get32(const uint8_t *p)
     return IPV4(p[0], p[1], p[2], p[3]);
 }
 
-/* 上一次输入引出的第 i 帧。顺便检查每一段都该满足的：地址、校验和、长度 */
-static inline struct seg out_seg(unsigned i, const char *what)
+/* 第 i 帧里的 TCP 段，长度给 *tcp_len。检查 IP 首部和校验和 */
+static inline const uint8_t *out_tcp(unsigned i, size_t *tcp_len, const char *what)
 {
     const uint8_t *f = g_out[i].data, *t = f + TCP_HDR;
-    size_t total = (size_t)(f[IP_LEN] << 8 | f[IP_LEN + 1]), tcp_len = total - 20;
-    size_t hdr = (t[12] >> 4) * 4u;
+    size_t total = (size_t)(f[IP_LEN] << 8 | f[IP_LEN + 1]);
+    struct out6 o;
+
+    if (g_dst6) {
+        o = out6(i, what);
+        CHECK(o.next == P_TCP && o.len <= 1460, "%s: header", what);
+        check_addr(o.src, ADDR(g_dst6), what);
+        check_addr(o.dst, ADDR(GUEST6), what);
+        *tcp_len = o.len;
+        return o.data;
+    }
+    *tcp_len = total - 20;
+    CHECK(f[IP_PROTO] == 6 && total <= 1500, "%s: header", what);
+    CHECK_U64(get32(f + IP_SRC), g_dst, "%s: source", what);
+    CHECK_U64(get32(f + IP_DST), GUEST, "%s: destination", what);
+    CHECK_U64(ref_sum(ref_sum(6 + (uint32_t)*tcp_len, f + IP_SRC, 8), t, *tcp_len), 0xffff,
+              "%s: checksum", what);
+    return t;
+}
+
+/* 上一次输入引出的第 i 帧。顺便检查每一段都该满足的 */
+static inline struct seg out_seg(unsigned i, const char *what)
+{
+    const uint8_t *t;
+    size_t tcp_len, hdr;
 
     CHECK(i < g_nr_out, "%s: only %u frames sent", what, g_nr_out);
     if (i >= g_nr_out)
         return (struct seg){ 0 };
-    CHECK(f[IP_PROTO] == 6 && total <= 1500 && hdr >= 20 && hdr <= tcp_len, "%s: header", what);
-    CHECK_U64(get32(f + IP_SRC), g_dst, "%s: source", what);
-    CHECK_U64(get32(f + IP_DST), GUEST, "%s: destination", what);
+    t = out_tcp(i, &tcp_len, what);
+    hdr = (t[12] >> 4) * 4u;
+    CHECK(hdr >= 20 && hdr <= tcp_len, "%s: length of the header", what);
     CHECK((t[0] << 8 | t[1]) == g_dport && (t[2] << 8 | t[3]) == g_sport, "%s: ports", what);
-    CHECK_U64(ref_sum(ref_sum(6 + (uint32_t)tcp_len, f + IP_SRC, 8), t, tcp_len), 0xffff,
-              "%s: checksum", what);
     return (struct seg){
         .flags = t[13], .seq = get32(t + 4) - g_iss, .ack = get32(t + 8) - g_isn,
         .wnd = (uint32_t)(t[14] << 8 | t[15]),
@@ -218,6 +254,7 @@ static inline void start(bool wrap)
     g_sport = SPORT;
     g_dport = DPORT;
     g_dst = OUTSIDE;
+    g_dst6 = NULL;
     g_opt = NULL;
     g_opt_len = 0;
     INPUT(arp_request);

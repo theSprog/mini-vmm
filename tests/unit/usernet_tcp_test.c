@@ -100,7 +100,7 @@ static void case_reference(void)
     INPUT(syn);
     expect_silence("SYN");
     expect_state("LISTEN", "SYN");
-    CHECK_U64(g_stream->addr, OUTSIDE, "connects to");
+    check_addr(g_stream->addr, addr_v4(OUTSIDE), "connects to");
     CHECK_U64(g_stream->port, 80, "port");
     INPUT(syn);
     expect_silence("SYN sent again");
@@ -934,7 +934,7 @@ static void case_connect_errors(void)
         int     code;                   /* ICMP 目的不可达的代码，-1 是 RST，-2 是没有回应 */
     } tests[] = {
         { -ECONNREFUSED, -1 }, { -ECONNRESET, -1 }, { -ETIMEDOUT, -2 },
-        { -ENETUNREACH, 0 }, { -EHOSTUNREACH, 1 }, { -EACCES, 13 }, { -EPERM, 13 }, { -EMFILE, 13 },
+        { -ENETUNREACH, 0 }, { -EADDRNOTAVAIL, 0 }, { -EHOSTUNREACH, 1 }, { -EACCES, 13 }, { -EPERM, 13 }, { -EMFILE, 13 },
     };
     size_t i;
     int at_once;
@@ -974,14 +974,14 @@ static void case_connect_errors(void)
     start(false);
     g_dst = UN_GATEWAY;
     say_syn(NULL, 0, 1000);
-    CHECK_U64(g_stream->addr, INADDR_LOOPBACK, "address behind the gateway");
+    check_addr(g_stream->addr, addr_v4(INADDR_LOOPBACK), "address behind the gateway");
     connected(0);
     expect_seg(SYN | ACK, 0, 1, 0, "from the gateway");
     start(false);
     g_dst = UN_DNS;
     g_dport = 53;
     say_syn(NULL, 0, 1000);
-    CHECK_U64(g_stream->addr, g_resolver, "address behind the name server");
+    check_addr(g_stream->addr, g_resolver, "address behind the name server");
     connected(0);
     expect_seg(SYN | ACK, 0, 1, 0, "from the name server");
 
@@ -992,7 +992,7 @@ static void case_connect_errors(void)
     say_syn(NULL, 0, 1000);
     expect_seg(RST | ACK, 0, 1, 0, "port 80");
     g_dport = 53;
-    g_resolver = 0;
+    g_resolver = (struct in6_addr){ 0 };
     say_syn(NULL, 0, 1000);
     expect_seg(RST | ACK, 0, 1, 0, "no resolver");
     CHECK_U64(g_nr_streams, 0, "sockets");

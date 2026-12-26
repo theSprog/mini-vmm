@@ -29,12 +29,12 @@
 #include "io/event_loop.h"
 #include "net/user_forward.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 #include "harness.h"
 
-#define IP(a, b, c, d)  ((uint32_t)(a) << 24 | (b) << 16 | (c) << 8 | (d))
-#define LOOPBACK        IP(127, 0, 0, 1)
-#define ELSEWHERE       IP(127, 0, 0, 9)        /* 也是 lo 上的地址 */
-#define GUEST           IP(10, 0, 2, 15)
+#define LOOPBACK        IPV4(127, 0, 0, 1)
+#define ELSEWHERE       IPV4(127, 0, 0, 9)        /* 也是 lo 上的地址 */
+#define GUEST           IPV4(10, 0, 2, 15)
 
 int vmm_log_level = 3;
 static char g_error[256];               /* 最近一条错误 */
@@ -81,8 +81,8 @@ static sem_t g_changed;                 /* 每次 flush 一下 */
 static struct event_loop g_loop;
 
 struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         uint32_t from, uint16_t from_port, uint32_t guest,
-                                         uint16_t port)
+                                         struct in6_addr from, uint16_t from_port,
+                                         struct in6_addr guest, uint16_t port)
 {
     struct usernet_conn *c = &g_conns[g_nr_conns];
 
@@ -91,17 +91,17 @@ struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stre
         g_nr_refused++;
         return NULL;
     }
-    *c = (struct usernet_conn){ s, from, guest, from_port, port };
+    *c = (struct usernet_conn){ s, addr_to_v4(from), addr_to_v4(guest), from_port, port };
     g_nr_conns++;
     return c;
 }
 
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
                            uint16_t port, const struct usernet_dgram *d)
 {
     (void)un;
     g_dgram.sock = s;
-    g_dgram.guest = guest;
+    g_dgram.guest = addr_to_v4(guest);
     g_dgram.port = port;
     g_dgram.d = *d;
     memcpy(g_dgram.data, d->data, d->len < sizeof(g_dgram.data) ? d->len : sizeof(g_dgram.data));
@@ -122,9 +122,11 @@ void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
     g_nr_closed++;
 }
 
-bool usernet_is_guest(uint32_t addr)
+bool usernet_is_guest(struct in6_addr addr)
 {
-    return addr >> 8 == GUEST >> 8 && (addr & 255) >= 4 && (addr & 255) < 255;
+    uint32_t ip = addr_to_v4(addr);
+
+    return ip >> 8 == GUEST >> 8 && (ip & 255) >= 4 && (ip & 255) < 255;
 }
 
 void usernet_set_time(struct usernet *un, uint64_t now_ms)
@@ -268,8 +270,8 @@ static void case_rules(void)
         struct user_forward_rule want;
     } good[] = {
         { "tcp::2222-:22", { IPPROTO_TCP, LOOPBACK, 2222, GUEST, 22 } },
-        { "udp:0.0.0.0:53-10.0.2.200:65535", { IPPROTO_UDP, 0, 53, IP(10, 0, 2, 200), 65535 } },
-        { "tcp:192.0.2.1:1-:1", { IPPROTO_TCP, IP(192, 0, 2, 1), 1, GUEST, 1 } },
+        { "udp:0.0.0.0:53-10.0.2.200:65535", { IPPROTO_UDP, 0, 53, IPV4(10, 0, 2, 200), 65535 } },
+        { "tcp:192.0.2.1:1-:1", { IPPROTO_TCP, IPV4(192, 0, 2, 1), 1, GUEST, 1 } },
     };
     static const char *const bad[] = {
         "", "tcp", "sctp::1-:1", "TCP::1-:1", "tcp:2222-:22", "tcp::2222", "tcp::2222-22",
@@ -430,10 +432,10 @@ static void case_remove(void)
 
 static void case_udp(void)
 {
-    struct usernet_dgram answer = { .addr = LOOPBACK, .port = 40000, .ttl = 64, .data = "answer",
-                                    .len = 6 };
+    struct usernet_dgram answer = { .addr = addr_v4(LOOPBACK), .port = 40000, .ttl = 64,
+                                    .data = "answer", .len = 6 };
     char buf[64];
-    uint16_t mtu;
+    uint32_t mtu;
     int c;
 
     T_CASE("udp: a datagram is handed over, the answer leaves from where it came in");
@@ -444,9 +446,9 @@ static void case_udp(void)
     CHECK_U64(send(c, "question", 8, 0), 8, "send");
     WAIT_UNTIL(g_nr_dgrams == 1);
     CHECK(g_dgram.guest == GUEST && g_dgram.port == 54, "to %x:%u", g_dgram.guest, g_dgram.port);
-    CHECK(g_dgram.d.addr == LOOPBACK && g_dgram.d.port == 40000, "from %x:%u", g_dgram.d.addr,
-          g_dgram.d.port);
-    CHECK_U64(g_dgram.d.local, ELSEWHERE, "local address");
+    CHECK(addr_equal(g_dgram.d.addr, addr_v4(LOOPBACK)) && g_dgram.d.port == 40000, "from %s",
+          ENDPOINT_TEXT(g_dgram.d.addr, g_dgram.d.port));
+    CHECK(addr_equal(g_dgram.d.local, addr_v4(ELSEWHERE)), "sent to %s", ADDR_TEXT(g_dgram.d.local));
     CHECK(g_dgram.d.len == 8 && !memcmp(g_dgram.data, "question", 8), "content");
     answer.local = g_dgram.d.local;
     CHECK_U64(user_socket_send(g_dgram.sock, &answer, &mtu), 0, "answer");
@@ -457,8 +459,8 @@ static void case_udp(void)
     close(c);
     CHECK_U64(user_socket_send(g_dgram.sock, &answer, &mtu), 0, "answer");
     WAIT_UNTIL(g_nr_errors == 1);
-    CHECK(g_last_error.about.addr == LOOPBACK && g_last_error.about.port == 40000, "about %x:%u",
-          g_last_error.about.addr, g_last_error.about.port);
+    CHECK(addr_equal(g_last_error.about.addr, addr_v4(LOOPBACK)) && g_last_error.about.port == 40000,
+          "about %s", ENDPOINT_TEXT(g_last_error.about.addr, g_last_error.about.port));
     evl_stop(&g_loop);
 
     T_CASE("close: every port is closed");

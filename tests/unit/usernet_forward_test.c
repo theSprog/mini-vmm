@@ -34,7 +34,7 @@ static struct usernet_socket g_fwd[2] = { { .open = true }, { .open = true } };
 static void arrives_at(struct usernet_socket *s, uint32_t from, uint16_t port, uint32_t local,
                        const void *data, size_t len)
 {
-    struct usernet_dgram d = { .addr = from, .port = port, .local = local, .len = len };
+    struct usernet_dgram d = { .addr = addr_v4(from), .port = port, .local = addr_v4(local), .len = len };
     uint8_t *mem = malloc(len ? len : 1);
 
     if (!mem)
@@ -42,7 +42,7 @@ static void arrives_at(struct usernet_socket *s, uint32_t from, uint16_t port, u
     memcpy(mem, data, len);
     d.data = mem;
     begin();
-    usernet_forward_input(g_un, s, GUEST, DNS, &d);
+    usernet_forward_input(g_un, s, addr_v4(GUEST), DNS, &d);
     free(mem);
 }
 
@@ -77,9 +77,9 @@ static void expect_from(uint32_t addr, uint16_t port, const char *what)
 
 static void expect_answer(uint32_t addr, uint16_t port, uint32_t local, const char *what)
 {
-    expect_sent(addr, port, "answer", 6, what);
+    expect_sent(addr_v4(addr), port, "answer", 6, what);
     CHECK_PTR(g_sent.sock, &g_fwd[0], "%s: socket", what);
-    CHECK_U64(g_sent.d.local, local, "%s: local address", what);
+    check_addr(g_sent.d.local, addr_v4(local), what);
 }
 
 static void begin_test(void)
@@ -131,7 +131,8 @@ static void case_forward(void)
     CHECK(g_nr_socks == 1 && g_sent.sock == &g_socks[0], "another port of the client");
     guest_answers(DNS + 1, UN_GATEWAY, CLIENT);
     CHECK(g_nr_socks == 2 && g_sent.sock == &g_socks[1], "another port of the guest");
-    CHECK(g_sent.d.addr == LOOPBACK && g_sent.d.port == CLIENT && !g_sent.d.local, "to the host");
+    CHECK(addr_equal(g_sent.d.addr, addr_v4(LOOPBACK)) && g_sent.d.port == CLIENT &&
+          addr_is_none(g_sent.d.local), "to the host");
 
     T_CASE("forward: a datagram that is too long");
     arrives_at(&g_fwd[0], FAR, 1234, 0, big, sizeof(big));
@@ -141,8 +142,8 @@ static void case_forward(void)
 static void case_errors(void)
 {
     struct usernet_error e = {
-        .type = 3, .code = 3, .reporter = LOOPBACK,
-        .about = { .addr = IPV4(127, 0, 0, 9), .port = CLIENT, .data = "answer", .len = 6 },
+        .type = 3, .code = 3, .reporter = addr_v4(LOOPBACK),
+        .about = { .addr = V4(127, 0, 0, 9), .port = CLIENT, .data = "answer", .len = 6 },
     };
     const uint8_t *f = g_out[0].data;
 
@@ -238,7 +239,7 @@ static void case_host_loopback(void)
     CHECK(g_nr_out == 1 && g_out[0].data[ICMP_HDR] == 3 && g_out[0].data[ICMP_HDR + 1] == 3,
           "no port unreachable");
     guest_answers(DNS, UN_DNS, DNS);
-    CHECK_U64(g_sent.d.addr, g_resolver, "the name server still works");
+    check_addr(g_sent.d.addr, g_resolver, "the name server still works");
 
     T_CASE("host loopback off: whoever asks from there still gets an answer");
     arrives(LOOPBACK, CLIENT);
@@ -267,9 +268,10 @@ static void case_report(void)
                   "udp 10.0.2.15:4001 -> 10.0.2.3:53 idle 0 s\n"), "%s", text);
 
     T_CASE("which addresses a guest can have");
-    CHECK(usernet_is_guest(USERNET_FIRST_GUEST) && usernet_is_guest(IPV4(10, 0, 2, 200)), "guests");
-    CHECK(!usernet_is_guest(UN_GATEWAY) && !usernet_is_guest(UN_DNS) &&
-          !usernet_is_guest(IPV4(10, 0, 2, 255)) && !usernet_is_guest(OUTSIDE), "others");
+    CHECK(usernet_is_guest(addr_v4(USERNET_FIRST_GUEST)) && usernet_is_guest(V4(10, 0, 2, 200)),
+          "guests");
+    CHECK(!usernet_is_guest(addr_v4(UN_GATEWAY)) && !usernet_is_guest(addr_v4(UN_DNS)) &&
+          !usernet_is_guest(V4(10, 0, 2, 255)) && !usernet_is_guest(addr_v4(OUTSIDE)), "others");
 }
 
 int main(int argc, char **argv)

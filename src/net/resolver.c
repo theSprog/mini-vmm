@@ -5,12 +5,14 @@
 #include <arpa/inet.h>
 
 #include "net/resolver.h"
+#include "usernet/addr.h"
 
-uint32_t resolver_ipv4(const char *path)
+struct in6_addr resolver_address(const char *path)
 {
     static const char keyword[] = "nameserver";
     char line[512], *value, *save;
-    struct in_addr a;
+    struct in_addr v4;
+    struct in6_addr v6;
     bool any = false;
     FILE *f = fopen(path, "re");
 
@@ -23,12 +25,12 @@ uint32_t resolver_ipv4(const char *path)
         if (!value)
             continue;
         any = true;
-        if (inet_pton(AF_INET, value, &a) == 1) {
+        if (inet_pton(AF_INET, value, &v4) == 1 || inet_pton(AF_INET6, value, &v6) == 1) {
             fclose(f);
-            return ntohl(a.s_addr);
+            return strchr(value, ':') ? v6 : addr_v4(ntohl(v4.s_addr));
         }
     }
     if (f)
         fclose(f);
-    return any ? 0 : INADDR_LOOPBACK;
+    return any ? in6addr_any : addr_v4(INADDR_LOOPBACK);
 }

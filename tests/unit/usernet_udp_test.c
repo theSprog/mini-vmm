@@ -69,7 +69,7 @@ static void case_unreachable(void)
     g_f[IP_PROTO] = 253;
     fix_ip();
     input(g_f, g_len);
-    expect_reported(USERNET_IPV4_UNKNOWN_PROTO, "protocol 253");
+    expect_reported(USERNET_IP_UNKNOWN_PROTO, "protocol 253");
     CHECK(!memcmp(g_out[0].data + ICMP_HDR, "\3\2", 2), "type 3, code 2");
     CHECK(!memcmp(g_out[0].data + IP_SRC, "\x0a\0\2\3", 4), "from the host it was sent to");
 
@@ -77,7 +77,7 @@ static void case_unreachable(void)
     memcpy(g_f + IP_DST, "\xc0\0\2\7", 4);
     fix_ip();
     input(g_f, g_len);
-    expect_reported(USERNET_IPV4_UNKNOWN_PROTO, "protocol 253 to 192.0.2.7");
+    expect_reported(USERNET_IP_UNKNOWN_PROTO, "protocol 253 to 192.0.2.7");
     CHECK(!memcmp(g_out[0].data + ICMP_HDR, "\3\x0d", 2), "type 3, code 13");
     CHECK(!memcmp(g_out[0].data + IP_SRC, "\x0a\0\2\2", 4), "from the gateway");
 }
@@ -176,7 +176,7 @@ static void case_udp_header(void)
         data = tx_append(&p, 2);
         data[0] = (uint8_t)(v >> 8);
         data[1] = (uint8_t)v;
-        un_udp_header(&p, UN_GATEWAY, 67, UN_NET + 15, 68);
+        un_udp_header(&p, addr_v4(UN_GATEWAY), 67, addr_v4(UN_NET + 15), 68);
         ones += p.data[6] == 0xff && p.data[7] == 0xff;
         wrong += (!p.data[6] && !p.data[7]) ||
                  ref_sum(ref_sum(17 + 10, addresses, 8), p.data, 10) != 0xffff;

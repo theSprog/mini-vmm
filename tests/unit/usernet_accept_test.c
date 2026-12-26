@@ -45,11 +45,11 @@ static uint8_t g_content[20000];
 /* from:port 连上了 host 的端口，它转到 guest 的 22 */
 static bool outside_connects_to(uint32_t guest, uint32_t from, uint16_t port)
 {
-    struct usernet_stream *s = take_stream(from, port);
+    struct usernet_stream *s = take_stream(addr_v4(from), port);
 
     s->connected = true;
     begin();
-    s->conn = usernet_conn_accept(g_un, s, from, port, guest, SSH);
+    s->conn = usernet_conn_accept(g_un, s, addr_v4(from), port, addr_v4(guest), SSH);
     if (!s->conn)
         return false;
     usernet_flush(g_un);
@@ -377,7 +377,7 @@ static void case_no_guest(void)
 
 static void expect_peer(uint32_t addr, uint16_t port, const char *what)
 {
-    CHECK_U64(g_stream->conn->peer, addr, "%s: address", what);
+    check_addr(g_stream->conn->peer, addr_v4(addr), what);
     CHECK_U64(g_stream->conn->peer_port, port, "%s: port", what);
 }
 

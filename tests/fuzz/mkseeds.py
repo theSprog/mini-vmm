@@ -14,10 +14,11 @@ packed 的 chain、indirect 和跨 wrap），
 fuzz 从合法输入出发，变异一两个字段就能走到各条拒绝路径。
 
 usernet 的种子是几段 guest 和网关之间的对话：先问地址再 ping、没问就 ping、带 IP 选项、地址表
-放满、乱序和重叠的分片、经 host 的 socket 往返。校验和由 fuzz target 填，这里留 0。
+放满、乱序和重叠的分片、经 host 的 socket 往返，IPv6 的邻居发现、扩展首部和同样的往返。校验和由 fuzz target 填，这里留 0。
 
 用法：mkseeds.py <输出目录>          可选 VMLINUX= / BZIMAGE= 环境变量
 """
+import ipaddress
 import os
 import struct
 import sys
@@ -186,6 +187,39 @@ def un_frag(first, data, more, proto=17, ident=7, dst=(192, 0, 2, 7)):
     return un_record(1, UN_GATEWAY_MAC + un_guest_mac(15) + b"\x08\x00" + ip + data)
 
 
+UN_FAR6, UN_GATEWAY6, UN_DNS6 = "2001:db8::7", "fd6d:766d:6d00::2", "fd6d:766d:6d00::3"
+
+
+def un_ip6(dst, proto, data, src="fd6d:766d:6d00::5054:ff:fe12:340f", hops=64, flags=UN_FIX):
+    """一个 IPv6 包，dst 是组播地址时帧也是。"""
+    to = ipaddress.IPv6Address(dst).packed
+    mac = b"\x33\x33" + to[12:] if to[0] == 0xff else UN_GATEWAY_MAC
+    return un_record(flags, mac + un_guest_mac(15) + b"\x86\xdd" +
+                     struct.pack(">IHBB", 6 << 28, len(data), proto, hops) +
+                     ipaddress.IPv6Address(src).packed + to + data)
+
+
+def un_ndp(kind, dst, target=None, options=b"", flags=0, **kw):
+    body = ipaddress.IPv6Address(target).packed if target else b""
+    return un_ip6(dst, 58, struct.pack(">BBHI", kind, 0, 0, flags << 24) + body + options,
+                  hops=255, **kw)
+
+
+def un_solicit():
+    """guest 问网关的地址。"""
+    return un_ndp(135, "ff02::1:ff00:2", UN_GATEWAY6, b"\1\1" + un_guest_mac(15))
+
+
+def un_udp6(dport, data, dst=UN_FAR6, before=b"", first=17, **kw):
+    """before 是 UDP 前面的扩展首部，first 是其中第一个的类型。"""
+    udp = struct.pack(">HHHH", 40000, dport, 8 + len(data), 0) + data
+    return un_ip6(dst, first, before + udp, **kw)
+
+
+def un_frag6(first, data, more, proto=58, ident=7, dst=UN_GATEWAY6):
+    return un_ip6(dst, 44, struct.pack(">BBHI", proto, 0, first | more, ident) + data)
+
+
 def un_host(sock, data, kind=0, code=0, addr=(192, 0, 2, 7), port=9, reporter=(198, 51, 100, 1)):
     """第 sock 个 socket 收到一个数据报，或者（kind 不为 0）一条 ICMP 类型为 kind 的差错。"""
     return un_record(UN_HOST, bytes([sock, kind, code, *addr]) + struct.pack(">H", port) +
@@ -195,18 +229,21 @@ def un_host(sock, data, kind=0, code=0, addr=(192, 0, 2, 7), port=9, reporter=(1
 TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 UN_CONNECTED, UN_FAILED, UN_READABLE, UN_WRITABLE, UN_EOF, UN_BROKEN = range(0x80, 0x86)
 (UN_ACCEPT, UN_FORWARD, UN_FORWARD_ERROR, UN_FORWARD_CLOSED, UN_LOOPBACK,
- UN_REPORT) = range(0x86, 0x8c)
+ UN_REPORT, UN_RESOLVER) = range(0x86, 0x8d)
 
 
 def un_tcp(kind, seq=0, ack=0, data=0, options=b"", wnd=0xffff, sport=40000, dport=80,
            dst=(192, 0, 2, 7), relative=True, flags=UN_FIX):
-    """guest 的一个段。relative 时序号从连接现在的位置算起，内容由 harness 填。"""
+    """guest 的一个段，dst 是字符串时用 IPv6。relative 时序号从连接现在的位置算起，内容由 harness 填。"""
     options = options.ljust(-(-len(options) // 4) * 4, b"\x01")
     tcp = struct.pack(">HHIIBBHHH", sport, dport, seq & 0xffffffff, ack & 0xffffffff,
                       (20 + len(options)) // 4 << 4, kind, wnd, 0, 0) + options + bytes(data)
-    ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0,
-                     10, 0, 2, 15, *dst)
-    frame = UN_GATEWAY_MAC + un_guest_mac(15) + b"\x08\x00" + ip + tcp
+    if isinstance(dst, str):
+        frame = un_ip6(dst, 6, tcp)[3:]
+    else:
+        ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0,
+                         10, 0, 2, 15, *dst)
+        frame = UN_GATEWAY_MAC + un_guest_mac(15) + b"\x08\x00" + ip + tcp
     return struct.pack("<BH", flags, len(frame) | (0x8000 if relative else 0)) + frame
 
 
@@ -240,6 +277,69 @@ def un_dhcp(kind, options=b"", ciaddr=None, host=15, bcast=False, flags=UN_FIX, 
 
 def un_opt_ip(code, host):
     return bytes([code, 4, 10, 0, 2, host])
+
+
+def ipv6_seeds():
+    """名字和内容。"""
+    echo = struct.pack(">BBHHH", 128, 0, 0, 1, 1) + bytes(2000)
+    # 目的地选项、已经走完的路由首部，再加逐跳选项（router alert）
+    chain = b"\x3c\0\5\2\0\0\1\0" + b"\x2b\0\x1e\1\0\1\1\0" + b"\x11\0\0\0\0\0\0\0"
+    unspecified = {"src": "::"}
+    big = un_udp6(9, b"question" * 20)
+    yield "router", (
+        un_ndp(133, "ff02::2", **unspecified) +
+        un_ndp(135, "ff02::1:ff00:2", UN_GATEWAY6, **unspecified) +
+        un_ndp(135, "ff02::1:ff12:340f", "fd6d:766d:6d00::5054:ff:fe12:340f", **unspecified) +
+        un_ndp(133, "ff02::2", options=b"\1\1" + un_guest_mac(15), src="fe80::5054:ff:fe12:340f") +
+        un_solicit() + un_ip6("ff02::1", 58, echo[:20]) + un_ip6(UN_GATEWAY6, 58, echo[:20]))
+    yield "resolve", (
+        un_ip6(UN_GATEWAY6, 58, echo[:20]) +
+        un_ndp(136, UN_GATEWAY6, "fd6d:766d:6d00::5054:ff:fe12:340f", b"\2\1" + un_guest_mac(15),
+               flags=0x60) +
+        un_ip6(UN_GATEWAY6, 58, echo[:20], flags=UN_FIX | UN_LATER | UN_MUCH) +
+        un_ndp(136, UN_GATEWAY6, "fd6d:766d:6d00::5054:ff:fe12:340f", flags=0x40) +
+        un_ndp(136, "ff02::1", UN_GATEWAY6, flags=0x20))
+    yield "fragments", un_solicit() + (
+        un_frag6(1448, echo[1448:], False) + un_frag6(0, echo[:1448], True) +
+        un_frag6(0, echo[:16], True, ident=8) + un_frag6(8, echo[8:24], True, ident=8) +
+        un_frag6(0, echo[:16], True, ident=9) + un_frag6(0, echo[:15], True, ident=9) +
+        un_frag6(0, echo[:20], False) +
+        un_ip6(UN_GATEWAY6, 58, echo[:20], flags=UN_FIX | UN_LATER | UN_MUCH))
+    yield "extensions", un_solicit() + (
+        un_udp6(9, b"question", before=chain, first=0) +
+        un_udp6(9, b"question", before=b"\x11\0\x9e\1\0\1\1\0", first=60) +
+        un_udp6(9, b"question", before=b"\x11\0\0\1\0\0\0\0", first=43) +
+        un_ip6(UN_GATEWAY6, 253, b"data") + un_ip6(UN_FAR6, 253, b"data"))
+    yield "udp", (
+        un_solicit() + big + un_host(0, b"answer") + un_host(0, b"x" * 3000) +
+        un_host(0, b"question", kind=3) + un_host(0, b"", kind=2) +
+        un_udp6(9, b"question", hops=1) + un_udp6(9, b"question", flags=UN_FIX | UN_SEND_FAIL) +
+        un_udp6(9, b"question", dst=UN_GATEWAY6) + un_host(0, b"answer", addr=(127, 0, 0, 1)))
+    yield "dns", (
+        un_solicit() + un_arp(1) + un_udp6(53, b"query", dst=UN_DNS6) +
+        un_host(0, b"reply", addr=(203, 0, 113, 53), port=53) +
+        un_host(0, b"query", kind=3, code=1, addr=(203, 0, 113, 53), port=53) +
+        un_outside(UN_RESOLVER) + un_udp6(53, b"query", dst=UN_DNS6) +
+        un_host(1, b"reply", addr=(0, 0, 0, 0x53), port=53) + un_udp(53, b"query", dst=(10, 0, 2, 3)) +
+        un_host(2, b"reply", addr=(0, 0, 0, 0x53), port=53) + un_outside(UN_REPORT))
+    yield "ping_away", (
+        un_solicit() + un_ip6(UN_FAR6, 58, echo[:20]) +
+        un_host(0, struct.pack(">BBHHH", 129, 0, 0, 1, 1) + b"ping", port=0) +
+        un_host(0, echo[:20], kind=3, port=0))
+    fin = TH_FIN | TH_ACK
+    far = {"dst": UN_FAR6}
+    options = b"\x02\x04\x05\xa0\x01\x03\x03\x07\x04\x02"
+    yield "tcp", (
+        un_solicit() + un_connect(seq=0xfffffff0, options=options, **far) +
+        un_tcp(TH_ACK, data=1440, **far) + un_tcp(TH_ACK, seq=2000, data=600, **far) +
+        un_tcp(TH_ACK, data=1000, **far) +
+        un_stream(UN_READABLE, 5000) + un_tcp(TH_ACK, **far) + un_outside(UN_REPORT) +
+        un_tcp(fin, seq=1600, **far) + un_stream(UN_EOF) + un_tcp(TH_ACK, **far))
+    yield "tcp_refused", (
+        un_solicit() + un_tcp(TH_SYN, sport=40002, flags=UN_FIX | UN_SEND_FAIL, **far) +
+        un_tcp(TH_SYN, sport=40004, dst=UN_GATEWAY6) + un_stream(UN_FAILED, 0) +
+        un_tcp(TH_SYN, sport=40005, **far) + un_stream(UN_FAILED, 0x100) +
+        un_tcp(TH_SYN, dport=53, dst=UN_DNS6))
 
 
 def main():
@@ -405,6 +505,8 @@ def main():
     # 发给 guest 的丢了：第一次由 SACK 指出（不带、带时间戳），第二次等到超时，最后窗口是 0，要去问
     sack_ok = b"\x02\x04\x05\xb4\x01\x03\x03\x07\x04\x02"
     many = un_stream(UN_READABLE, 0xffff) + un_tcp(TH_ACK) + un_tcp(TH_ACK)
+    for name, content in ipv6_seeds():
+        seeds[os.path.join(un_dir, "ip6_" + name)] = content
     for name, stamps in ("tcp_lost", b""), ("tcp_lost_stamps", b"\x08\x0a" + bytes(8)):
         def back(ack, start, end, **kw):
             block = struct.pack(">BBII", 5, 10, start & 0xffffffff, end & 0xffffffff)

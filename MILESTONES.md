@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-ipv6 起，按文档顺序）
+1. 用户态网络协议栈（只剩 usernet-offload）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -901,9 +901,9 @@ VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才
 
 依赖: usernet-tcp · 参考: RFC 8200（IPv6）、RFC 4443（ICMPv6）、RFC 4861（邻居发现）、RFC 4862（无状态地址配置）、RFC 8201（路径 MTU）
 
-- [ ] TCP 和 UDP 的代码不因为 IPv6 复制一份，网络层和传输层之间的接口经得起第二种实现
-- [ ] 邻居发现代替 ARP，路由通告让 guest 不经 DHCP 得到地址和默认路由，重复地址检测通过
-- [ ] guest 经 IPv6 完成 ping、UDP、DNS 和 TCP；host 没有 IPv6 时 guest 很快得到明确的错误并退回 IPv4
+- [x] TCP 和 UDP 的代码不因为 IPv6 复制一份，网络层和传输层之间的接口经得起第二种实现
+- [x] 邻居发现代替 ARP，路由通告让 guest 不经 DHCP 得到地址和默认路由，重复地址检测通过
+- [x] guest 经 IPv6 完成 ping、UDP、DNS 和 TCP；host 没有 IPv6 时 guest 很快得到明确的错误并退回 IPv4
 
 ### usernet-offload — 校验和、分段卸载与性能对照
 

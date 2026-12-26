@@ -14,6 +14,7 @@ USER = "src/net/user.c"
 MONITOR = "src/net/user_monitor.c"
 OPTS = "src/opts.c"
 LOOP = "src/io/event_loop.c"
+NEIGH = "src/usernet/neigh.c"
 
 
 def unit(test):
@@ -91,21 +92,25 @@ MUTANTS = [
     acc("mac-asked-once", "nothing else reminds us to ask again",
         TCP, "        if (c && c->mac_at_ms && c->mac_at_ms < d)\n            d = c->mac_at_ms;\n", ""),
     acc("mac-never-given-up", "nobody has that address",
-        OUTPUT, "        if (un_arp_failed(un, c->guest))\n            tcp_abort(un, c, false);\n", ""),
+        OUTPUT, "        if (un_neigh_failed(un, c->guest))\n            tcp_abort(un, c, false);\n",
+        ""),
     acc("mac-given-up-at-once", "the guest has 5 seconds to answer",
-        ARP, "&& un->now_ms - e->asked_ms >= ARP_GIVE_UP_MS;", ";"),
+        NEIGH, "e->requested && un->now_ms - e->asked_ms >= NEIGH_GIVE_UP_MS;", "e->requested;"),
     acc("mac-failure-remembered", "the next client gets 5 seconds of its own",
-        ARP, "    if (!e->requested || (!e->resolved && un->now_ms - e->requested_ms >= ARP_GIVE_UP_MS))", "    if (!e->requested)"),
+        NEIGH, "    if (!e->requested || (!e->resolved && un->now_ms - e->requested_ms >= NEIGH_GIVE_UP_MS))",
+        "    if (!e->requested)"),
     acc("mac-timer-busy", "a deadline that has passed must move",
         TCP, "        if (ask_mac)                    /* 还要不要再等，由接下来的 usernet_flush 决定 */\n            c->mac_at_ms = 0;\n", ""),
     acc("reset-waits-for-mac", "nobody has to be told",
-        OUTPUT, "c->rst_now = un_arp_ready(un, c->guest) && !send_segment", "c->rst_now = !send_segment"),
+        OUTPUT, "c->rst_now = un_neigh_ready(un, c->guest) && !send_segment",
+        "c->rst_now = !send_segment"),
 
     # ---- 接受一条连接 ----
     acc("client-loopback-shown", "127.0.0.1 is the guest itself",
-        STACK, "    return un_is_outside(addr) ? addr : UN_GATEWAY;", "    return addr;"),
+        STACK, "    return un_is_outside(addr) ? addr : un_gateway_for(addr);", "    return addr;"),
     acc("client-always-gateway", "the guest may want to know who it is",
-        STACK, "    return un_is_outside(addr) ? addr : UN_GATEWAY;", "    return UN_GATEWAY;"),
+        STACK, "    return un_is_outside(addr) ? addr : un_gateway_for(addr);",
+        "    return un_gateway_for(addr);"),
     acc("same-tuple-twice", "the guest tells connections apart by it",
         TCP, "    while (tuple_used(un, c))\n        c->peer_port = un_next_port(c->peer_port);\n", ""),
     acc("next-port-is-zero", "0 is no port",
@@ -115,24 +120,27 @@ MUTANTS = [
 
     # ---- UDP ----
     fwd("clients-mixed-up", "each client has its own port in the guest's eyes",
-        FLOW, "f->outside == addr && f->outside_port == port)", "f->outside == addr)"),
+        FLOW, "f->outside_port == port && addr_equal(f->outside, addr))",
+        "addr_equal(f->outside, addr))"),
     fwd("client-address-ignored", "two hosts may use the same port",
-        FLOW, "f->outside == addr && f->outside_port == port)", "f->outside_port == port)"),
+        FLOW, "f->outside_port == port && addr_equal(f->outside, addr))",
+        "f->outside_port == port)"),
     fwd("two-forwards-mixed-up", "a client may talk to two forwarded ports",
         FLOW, "        if (f->socket == s && f->inbound && f->outside", "        if (f->socket && f->inbound && f->outside"),
     fwd("answer-through-new-socket", "the client would not recognise it",
         FLOW, "ip->protocol == IPPROTO_UDP ? flow_find_inbound(un, ip->src, id, ip->dst, port) : NULL;",
         "NULL;\n    (void)flow_find_inbound;"),
     fwd("answer-to-wrong-port", "the port the guest sees may be another one",
-        FLOW, "        d.port = f->outside_port;\n", ""),
+        FLOW, "        d->port = f->outside_port;\n", "        d->port = port;\n"),
     fwd("answer-from-any-address", "the client asked a certain address of the host",
-        FLOW, "        d.local = f->local;\n", ""),
+        FLOW, "        d->local = f->local;\n", ""),
     fwd("same-peer-twice", "the guest's answers could not be told apart",
         FLOW, "            peer_port = un_next_port(peer_port);\n", "            break;\n"),
     fwd("wrong-port-shown", "the guest answers to what it saw",
         FLOW, "    seen.port = f->peer_port;\n", ""),
     fwd("guests-own-flow-inbound", "what the guest starts has a mapping of its own",
-        FLOW, "        if (f->socket && !f->inbound && f->guest == key->guest", "        if (f->socket && f->guest == key->guest"),
+        FLOW, "        if (f->socket && !f->inbound && f->id == key->id",
+        "        if (f->socket && f->id == key->id"),
     fwd("error-about-anybody", "only a client that asked can be gone",
         FLOW, "    if (!f) {\n        un_drop(un, FLOW_BAD_DATA, \"an error about nothing the guest sent\");\n        return;\n    }\n",
         "    if (!f)\n        f = &un->flows[0];\n"),
@@ -143,9 +151,10 @@ MUTANTS = [
     fwd("closed-port-remembered", "the socket does not exist any more",
         FLOW, "        if (un->flows[i].inbound && un->flows[i].socket == s)\n            flow_close(un, &un->flows[i]);\n", "        (void)s;\n"),
     fwd("loopback-always", "host-loopback=off protects services of the host",
-        FLOW, "un->host_loopback ? INADDR_LOOPBACK : 0", "INADDR_LOOPBACK"),
+        FLOW, "un_is_gateway(dst) && un->host_loopback", "un_is_gateway(dst)"),
     fwd("loopback-blocks-answers", "an answer to a client is not a new connection",
-        FLOW, "        d.addr = f->outside;\n", "        d.addr = un->host_loopback ? f->outside : 0;\n"),
+        FLOW, "        d->addr = f->outside;\n",
+        "        d->addr = un->host_loopback ? f->outside : nobody;\n"),
 
     # ---- 规则 ----
     port("rule-default-everybody", "a forward is open to this host only unless asked for",
@@ -159,7 +168,7 @@ MUTANTS = [
     port("rule-rest-ignored", "what follows a port is a mistake",
          FORWARD, " || *stop != end)", ")"),
     port("rule-any-guest", "the guest has an address of the user network",
-         FORWARD, "        if (usernet_is_guest(r->guest))\n", "        if (1)\n"),
+         FORWARD, "        if (usernet_is_guest(addr_v4(r->guest)))\n", "        if (1)\n"),
 
     # ---- 监听的 socket ----
     port("no-reuse", "the port is free although old connections are in TIME-WAIT",
@@ -179,7 +188,8 @@ MUTANTS = [
     port("udp-source-lost", "the answer leaves from where the question went",
          SOCK, "    d.local = local_address(&msg);\n", "    (void)local_address;\n"),
     port("udp-source-not-set", "the kernel would choose another address",
-         SOCK, "    if (d->local)\n        put_cmsg(", "    if (0)\n        put_cmsg("),
+         SOCK, "    if (!addr_is_none(d->local))\n        put_cmsg(",
+         "    if (0)\n        put_cmsg("),
     port("udp-errors-off", "a client that is gone is reported",
          SOCK, "s->fd >= 0 && setsockopt(s->fd, IPPROTO_IP, IP_RECVERR, &on, sizeof(on)) == 0 &&\n        setsockopt(s->fd, IPPROTO_IP, IP_PKTINFO", "s->fd >= 0 &&\n        setsockopt(s->fd, IPPROTO_IP, IP_PKTINFO"),
 
@@ -211,7 +221,7 @@ MUTANTS = [
 
     # ---- 真的 guest ----
     e2e("guest-wrong-client", "the guest sees the address of the client",
-        TCP, "    c->peer = un_outside_address(from);\n", "    c->peer = UN_GATEWAY;\n    (void)from;\n",
+        TCP, "    c->peer = un_outside_address(from);\n", "    c->peer = addr_v4(UN_GATEWAY);\n    (void)from;\n",
         "guest 看到的客户端：host 自己是 "),
     e2e("guest-open-to-all", "a forward is open to this host only unless asked for",
         FORWARD, "{ .addr = INADDR_LOOPBACK, .guest", "{ .addr = INADDR_ANY, .guest",
@@ -220,7 +230,8 @@ MUTANTS = [
         INPUT, "        tcp_abort(un, c, false);\n        return;\n    }\n    if (seg->rst || !seg->syn) {", "        return;\n    }\n    if (seg->rst || !seg->syn) {",
         "guest 里没有人监听：host 的内核先替我们接受了连接，随后它被断开"),
     e2e("guest-udp-one-client", "each client gets its own answer",
-        FLOW, "f->outside == addr && f->outside_port == port)", "f->outside == addr)",
+        FLOW, "f->outside_port == port && addr_equal(f->outside, addr))",
+        "addr_equal(f->outside, addr))",
         "UDP：三个客户端同时发问，各自得到自己的回答；回答从客户端用的那个地址发出"),
     e2e("guest-remove-does-nothing", "hostfwd_remove closes the port",
         MONITOR, "user_forward_parse_host, netdev_user_forward_remove);", "user_forward_parse_host, netdev_user_forward_add);",
@@ -232,7 +243,7 @@ MUTANTS = [
         STREAMS, "    close(s->fd);\n    user_forward_resume(s->us);\n", "    if (!s->connected || !s->conn)\n        close(s->fd);\n    user_forward_resume(s->us);\n",
         "客户端都走了之后，host 的 socket 一个不多，协议栈没有收到坏包"),
     e2e("guest-reaches-loopback", "host-loopback=off protects services of the host",
-        FLOW, "un->host_loopback ? INADDR_LOOPBACK : 0", "INADDR_LOOPBACK",
+        FLOW, "un_is_gateway(dst) && un->host_loopback", "un_is_gateway(dst)",
         "host-loopback=off：guest 碰不到只在回环地址上的服务，host 网卡地址上的服务和端口转发照常"),
     e2e("guest-syn-options-lost", "the SYN offers what the stack can do",
         TCP, "    c->sack_ok = c->ts_ok = true;\n", "",

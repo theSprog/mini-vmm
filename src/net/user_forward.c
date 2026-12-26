@@ -13,6 +13,7 @@
 #include "io/event_loop.h"
 #include "net/user_forward.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 
 /* 一次回调最多接受多少个，剩下的下一轮还会报上来 */
 #define ACCEPT_BATCH  16
@@ -77,7 +78,7 @@ int user_forward_parse(const char *what, const char *s, struct user_forward_rule
     *r = (struct user_forward_rule){ .addr = INADDR_LOOPBACK, .guest = USERNET_FIRST_GUEST };
     if (take_protocol(&p, &r->protocol) && take_endpoint(&p, '-', &r->addr, &r->port) &&
         take_endpoint(&p, '\0', &r->guest, &r->guest_port)) {
-        if (usernet_is_guest(r->guest))
+        if (usernet_is_guest(addr_v4(r->guest)))
             return VMM_OK;
         vmm_err("%s: '%s': the guest address is outside of the user network", what, s);
         return VMM_ERR_INVAL;
@@ -135,7 +136,8 @@ static void on_connection(void *opaque, int fd, uint32_t events)
         len = sizeof(from);
         conn = accept4(fd, (struct sockaddr *)&from, &len, SOCK_NONBLOCK | SOCK_CLOEXEC);
         if (conn >= 0) {
-            user_stream_accepted(f->us, conn, &from, f->rule.guest, f->rule.guest_port);
+            user_stream_accepted(f->us, conn, &from, addr_v4(f->rule.guest),
+                                 f->rule.guest_port);
             continue;
         }
         if (errno == EAGAIN)

@@ -29,6 +29,7 @@
 #include "vmm.h"
 #include "io/event_loop.h"
 #include "net/user_sockets.h"
+#include "usernet/addr.h"
 #include "harness.h"
 
 int vmm_log_level = 3;
@@ -85,21 +86,21 @@ void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
 }
 
 /* 转发用不到，但是和要测的代码在一起 */
-bool usernet_is_guest(uint32_t addr)
+bool usernet_is_guest(struct in6_addr addr)
 {
     (void)addr;
     return true;
 }
 
 struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         uint32_t from, uint16_t from_port, uint32_t guest,
-                                         uint16_t port)
+                                         struct in6_addr from, uint16_t from_port,
+                                         struct in6_addr guest, uint16_t port)
 {
     (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
     return NULL;
 }
 
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
                            uint16_t port, const struct usernet_dgram *d)
 {
     (void)un; (void)s; (void)guest; (void)port; (void)d;
@@ -192,19 +193,22 @@ static bool enter_namespace(void)
 
 static uint16_t g_port;
 
-/* 127.0.0.1 上监听的 socket，端口在 g_port */
+static struct in6_addr g_addr;          /* 连接哪里，环回地址 */
+
+/* g_addr 上监听的 socket，端口在 g_port */
 static int make_listener(void)
 {
-    struct sockaddr_in a = { .sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK) };
-    socklen_t len = sizeof(a);
-    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    struct sockaddr_storage a;
+    socklen_t len = user_sockaddr(&a, g_addr, 0);
+    int fd = socket(a.ss_family, SOCK_STREAM | SOCK_CLOEXEC, 0);
 
     if (fd < 0 || bind(fd, (struct sockaddr *)&a, len) < 0 || listen(fd, 8) < 0 ||
         getsockname(fd, (struct sockaddr *)&a, &len) < 0) {
         perror("listener");
         exit(2);
     }
-    g_port = ntohs(a.sin_port);
+    /* 端口在两种 sockaddr 里的位置相同 */
+    g_port = ntohs(((struct sockaddr_in *)&a)->sin_port);
     return fd;
 }
 
@@ -217,7 +221,7 @@ static void open_stream(struct usernet_conn *c, int listener, int *peer)
     *c = (struct usernet_conn){ .end = -EAGAIN };
     g_conn = c;
     CHECK_U64(evl_init(&g_loop), VMM_OK, "evl_init");
-    c->stream = user_stream_connect(&g_us, INADDR_LOOPBACK, g_port, c, &err);
+    c->stream = user_stream_connect(&g_us, g_addr, g_port, c, &err);
     CHECK(c->stream, "connect: errno %d", -err);
     if (!c->stream)
         exit(1);
@@ -247,6 +251,9 @@ static void finish(struct usernet_conn *c, bool reset)
 
 static void case_connect(int listener)
 {
+    /* 文档专用的地址（RFC 5737、RFC 3849），这个 namespace 里没有去那里的路 */
+    static const struct in6_addr nowhere6 = { .s6_addr = { 0x20, 0x01, 0x0d, 0xb8, [15] = 7 } };
+    struct in6_addr nowhere = addr_is_v4(g_addr) ? addr_v4(IPV4(192, 0, 2, 7)) : nowhere6;
     struct usernet_conn c;
     int peer, err = 0;
 
@@ -269,7 +276,7 @@ static void case_connect(int listener)
 
     T_CASE("stream: no route is known at once");
     CHECK_U64(evl_init(&g_loop), VMM_OK, "evl_init");
-    CHECK(!user_stream_connect(&g_us, 0xc0000207, 80, &c, &err), "connected to 192.0.2.7");
+    CHECK(!user_stream_connect(&g_us, nowhere, 80, &c, &err), "connected");
     CHECK_U64(-err, ENETUNREACH, "error");
     evl_destroy(&g_loop);
 }
@@ -350,10 +357,20 @@ static void on_sigpipe(int sig)
     g_sigpipe++;
 }
 
-int main(int argc, char **argv)
+static void run_cases(struct in6_addr addr)
 {
     int listener;
 
+    printf("  %s\n", ADDR_TEXT(addr));
+    g_addr = addr;
+    listener = make_listener();
+    case_data(listener);
+    case_break(listener);
+    case_connect(listener);
+}
+
+int main(int argc, char **argv)
+{
     T_MAIN_BEGIN();
     /* 只兜挂死，正常不到一秒 */
     T_HANG_GUARD(60);
@@ -364,9 +381,7 @@ int main(int argc, char **argv)
         printf("  SKIP streams: no user and network namespace: %s\n", strerror(errno));
         return T_SUMMARY();
     }
-    listener = make_listener();
-    case_data(listener);
-    case_break(listener);
-    case_connect(listener);
+    run_cases(addr_v4(INADDR_LOOPBACK));
+    run_cases(in6addr_loopback);
     return T_SUMMARY();
 }
