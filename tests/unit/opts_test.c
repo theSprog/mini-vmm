@@ -334,6 +334,44 @@ static void case_id(void)
     CHECK(!opts_id_wellformed("d 0"), "space");
 }
 
+static void case_ppm(void)
+{
+    static const struct {
+        const char *text;
+        uint32_t    ppm;
+    } good[] = {
+        { "0", 0 }, { "1", 10000 }, { "0.5", 5000 }, { "100", 1000000 }, { "0.0001", 1 },
+        { "12.3456", 123456 }, { "007.10", 71000 }, { "100.0", 1000000 },
+    };
+    static const char *const bad[] = {
+        "", ".", "1.", ".5", "-1", "+1", " 1", "1%", "100.0001", "101", "0.00001", "1.2.3", "1e1",
+        "99999999999999999999",
+    };
+    char arg[64];
+    struct opts o;
+    uint32_t v;
+    size_t i;
+
+    T_CASE("percentages: from 0 to 100 with at most four decimals, exact");
+    for (i = 0; i < sizeof(good) / sizeof(good[0]); i++) {
+        snprintf(arg, sizeof(arg), "p=%s", good[i].text);
+        CHECK_U64(opts_parse(&o, "--netdev", arg, NULL), VMM_OK, "parse %s", arg);
+        CHECK_U64(opts_get_ppm(&o, "p", &v), VMM_OK, "\"%s\"", good[i].text);
+        CHECK_U64(v, good[i].ppm, "\"%s\"", good[i].text);
+        CHECK_U64(opts_get_ppm(&o, "absent", &v), VMM_OK, "absent");
+        CHECK_U64(v, 0, "absent");
+        opts_free(&o);
+    }
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        snprintf(arg, sizeof(arg), "p=%s", bad[i]);
+        CHECK_U64(opts_parse(&o, "--netdev", arg, NULL), VMM_OK, "parse %s", arg);
+        g_last_log[0] = '\0';
+        CHECK_U64(opts_get_ppm(&o, "p", &v), VMM_ERR_INVAL, "\"%s\" rejected", bad[i]);
+        CHECK(strstr(g_last_log, "must be a percentage") != NULL, "message: \"%s\"", g_last_log);
+        opts_free(&o);
+    }
+}
+
 int main(int argc, char **argv)
 {
     int i;
@@ -354,5 +392,6 @@ int main(int argc, char **argv)
     case_mac();
     case_bus();
     case_id();
+    case_ppm();
     return T_SUMMARY();
 }

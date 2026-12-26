@@ -87,7 +87,12 @@
     X(DROP,  TCP_NO_CONNECTION,   "tcp.no_connection") /* 不属于任何连接，回 RST */     \
     X(DROP,  TCP_TABLE_FULL,      "tcp.table_full")                                     \
     X(DROP,  TCP_UNACCEPTABLE,    "tcp.unacceptable") /* 序号或确认号在窗口之外 */      \
-    X(DROP,  TCP_OUT_OF_ORDER,    "tcp.out_of_order") /* 前面缺了一段 */                \
+    X(EVENT, TCP_EARLY,           "tcp.early")  /* 前面缺了一段，先留着 */              \
+    X(DROP,  TCP_OUT_OF_ORDER,    "tcp.out_of_order") /* 同上，但是缺口太多，留不下 */  \
+    X(EVENT, TCP_RETRANSMITTED,   "tcp.retransmitted") /* 重传的段 */                   \
+    X(EVENT, TCP_RECOVERY,        "tcp.recovery") /* 从 SACK 或重复的 ACK 发现丢了段 */ \
+    X(EVENT, TCP_RTO,             "tcp.rto")    /* 等确认超时 */                        \
+    X(EVENT, TCP_PROBE,           "tcp.probe")  /* 窗口关着，主动去问 */                \
     X(EVENT, TCP_OPENED,          "tcp.opened") /* guest 要连接外面 */                  \
     X(EVENT, TCP_CONNECT_FAILED,  "tcp.connect_failed") /* host 连不上 */               \
     X(EVENT, TCP_CONNECTED,       "tcp.connected") /* 和 guest 握手完成 */              \
@@ -146,6 +151,19 @@ struct usernet_error {
     struct usernet_dgram about; /* 出错的那个：发往哪里，以及内容的开头，可能一个字节也没有 */
 };
 
+/* 一条连接发送方向的状态，用来画出它随时间的变化。窗口和 pipe 的单位是字节 */
+struct usernet_tcp_sample {
+    const char *event;          /* 为什么有这一条："ack"、"recovery"（快速恢复）或 "timeout" */
+    uint64_t    now_ms;
+    uint16_t    guest_port;     /* 和下面两项一起说明是哪条连接 */
+    uint32_t    peer;
+    uint16_t    peer_port;
+    uint32_t    acked;          /* guest 一共确认了多少，算上 SYN */
+    uint32_t    cwnd, ssthresh, pipe, snd_wnd;
+    double      srtt_ms;
+    unsigned    rto_ms;
+};
+
 /* 协议栈要调用者做的事。都在调用协议栈的函数期间被调用，不能在里面再调用协议栈 */
 struct usernet_ops {
     /* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了；等到又能收时
@@ -175,10 +193,15 @@ struct usernet_ops {
 
     /* host 现在用的 DNS 服务器，没有时返回 0 */
     uint32_t (*resolver)(void *opaque);
+
+    /* 可选。每次有数据被确认、发现丢包的时候调用 */
+    void (*tcp_sample)(void *opaque, const struct usernet_tcp_sample *s);
 };
 
 /* name 出现在日志里，和 ops 一样要一直有效。内存不足时返回 NULL */
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque);
+/* 之后的 TCP 连接用哪种拥塞控制算法："cubic"（一开始就是它）或 "reno"。没有这个名字时返回 false */
+bool usernet_set_congestion(struct usernet *un, const char *name);
 /* 关闭还开着的 socket */
 void usernet_destroy(struct usernet *un);
 

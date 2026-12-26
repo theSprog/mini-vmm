@@ -10,303 +10,68 @@
  * 是 0，第一个字节是 1。大部分用例从两组起点各跑一次，第二组让两个方向的序号在前几十个字节里就绕过
  * 2^32。
  */
-#include "usernet_harness.h"
-#include "usernet/tcp.h"
+#include "usernet_tcp_harness.h"
 
 /* guest 连接 192.0.2.7 的 80 端口，发 "GET /"，得到 "hello, guest" */
-static const uint8_t syn[] = {
-    0x52, 0x55, 0x0a, 0x00, 0x02, 0x02, 0x52, 0x54, 0x00, 0x12, 0x34, 0x56,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x3c, 0xbe, 0xef, 0x40, 0x00, 0x40, 0x06,
-    0xad, 0xb6, 0x0a, 0x00, 0x02, 0x0f, 0xc0, 0x00, 0x02, 0x07, 0x9c, 0x40,
-    0x00, 0x50, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0xa0, 0x02,
-    0xfa, 0xf0, 0xd2, 0x67, 0x00, 0x00, 0x02, 0x04, 0x05, 0xb4, 0x04, 0x02,
-    0x08, 0x0a, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x03,
-    0x03, 0x07,
-};
 static const uint8_t syn_ack[] = {
     0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x30, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
-    0x6c, 0xb2, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
-    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x80, 0x00, 0x00, 0x10, 0x01, 0x70, 0x12,
-    0xff, 0xff, 0x47, 0xff, 0x00, 0x00, 0x02, 0x04, 0x05, 0xb4, 0x01, 0x03,
-    0x03, 0x02,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
+    0x6c, 0xa2, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
+    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x80, 0x00, 0x00, 0x10, 0x01, 0xb0, 0x12,
+    0xff, 0xff, 0xb7, 0x90, 0x00, 0x00, 0x02, 0x04, 0x05, 0xb4, 0x01, 0x01,
+    0x08, 0x0a, 0x00, 0x0f, 0x42, 0x40, 0x00, 0x00, 0x00, 0x01, 0x01, 0x01,
+    0x04, 0x02, 0x01, 0x03, 0x03, 0x02,
 };
 static const uint8_t request[] = {
     0x52, 0x55, 0x0a, 0x00, 0x02, 0x02, 0x52, 0x54, 0x00, 0x12, 0x34, 0x56,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x2d, 0xbe, 0xf0, 0x40, 0x00, 0x40, 0x06,
-    0xad, 0xc4, 0x0a, 0x00, 0x02, 0x0f, 0xc0, 0x00, 0x02, 0x07, 0x9c, 0x40,
-    0x00, 0x50, 0x00, 0x00, 0x10, 0x01, 0x0e, 0xe6, 0xb2, 0x81, 0x50, 0x18,
-    0x01, 0xf6, 0xa7, 0x5c, 0x00, 0x00, 0x47, 0x45, 0x54, 0x20, 0x2f, 0x00,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x39, 0xbe, 0xf0, 0x40, 0x00, 0x40, 0x06,
+    0xad, 0xb8, 0x0a, 0x00, 0x02, 0x0f, 0xc0, 0x00, 0x02, 0x07, 0x9c, 0x40,
+    0x00, 0x50, 0x00, 0x00, 0x10, 0x01, 0x0e, 0xe6, 0xb2, 0x81, 0x80, 0x18,
+    0x01, 0xf6, 0x2b, 0xf4, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x00,
+    0x00, 0x02, 0x00, 0x0f, 0x42, 0x40, 0x47, 0x45, 0x54, 0x20, 0x2f,
 };
 static const uint8_t request_ack[] = {
     0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x28, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
-    0x6c, 0xba, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
-    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x81, 0x00, 0x00, 0x10, 0x06, 0x50, 0x10,
-    0x7f, 0xfe, 0xf3, 0xc1, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x34, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
+    0x6c, 0xae, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
+    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x81, 0x00, 0x00, 0x10, 0x06, 0x80, 0x10,
+    0x7f, 0xfe, 0x78, 0x59, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x0f,
+    0x42, 0x40, 0x00, 0x00, 0x00, 0x02,
 };
 static const uint8_t answer[] = {
     0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x34, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
-    0x6c, 0xae, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
-    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x81, 0x00, 0x00, 0x10, 0x06, 0x50, 0x18,
-    0x7f, 0xfe, 0xa6, 0x6e, 0x00, 0x00, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x2c,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
+    0x6c, 0xa2, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
+    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x81, 0x00, 0x00, 0x10, 0x06, 0x80, 0x18,
+    0x7f, 0xfe, 0x2b, 0x06, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x0f,
+    0x42, 0x40, 0x00, 0x00, 0x00, 0x02, 0x68, 0x65, 0x6c, 0x6c, 0x6f, 0x2c,
     0x20, 0x67, 0x75, 0x65, 0x73, 0x74,
+};
+static const uint8_t early[] = {
+    0x52, 0x55, 0x0a, 0x00, 0x02, 0x02, 0x52, 0x54, 0x00, 0x12, 0x34, 0x56,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x39, 0xbe, 0xf1, 0x40, 0x00, 0x40, 0x06,
+    0xad, 0xb7, 0x0a, 0x00, 0x02, 0x0f, 0xc0, 0x00, 0x02, 0x07, 0x9c, 0x40,
+    0x00, 0x50, 0x00, 0x00, 0x10, 0x10, 0x0e, 0xe6, 0xb2, 0x8d, 0x80, 0x18,
+    0x01, 0xf6, 0x00, 0x5a, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x00,
+    0x00, 0x03, 0x00, 0x0f, 0x42, 0x40, 0x48, 0x6f, 0x73, 0x74, 0x3a,
+};
+static const uint8_t early_ack[] = {
+    0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x40, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
+    0x6c, 0xa2, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
+    0x9c, 0x40, 0x0e, 0xe6, 0xb2, 0x8d, 0x00, 0x00, 0x10, 0x06, 0xb0, 0x10,
+    0x7f, 0xfe, 0x22, 0x11, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x0f,
+    0x42, 0x40, 0x00, 0x00, 0x00, 0x02, 0x01, 0x01, 0x05, 0x0a, 0x00, 0x00,
+    0x10, 0x10, 0x00, 0x00, 0x10, 0x15,
 };
 static const uint8_t refused[] = {
     0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
-    0x08, 0x00, 0x45, 0x00, 0x00, 0x28, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
-    0x6c, 0xba, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
-    0x9c, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01, 0x50, 0x14,
-    0x00, 0x00, 0x35, 0x29, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x08, 0x00, 0x45, 0x00, 0x00, 0x34, 0x00, 0x00, 0x40, 0x00, 0x40, 0x06,
+    0x6c, 0xae, 0xc0, 0x00, 0x02, 0x07, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x50,
+    0x9c, 0x40, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x10, 0x01, 0x80, 0x14,
+    0x00, 0x00, 0xb9, 0xc1, 0x00, 0x00, 0x01, 0x01, 0x08, 0x0a, 0x00, 0x0f,
+    0x42, 0x40, 0x00, 0x00, 0x00, 0x01,
 };
-
-#define GUEST    IPV4(10, 0, 2, 15)
-#define OUTSIDE  IPV4(192, 0, 2, 7)
-#define SPORT    40000
-#define DPORT    80
-
-enum { FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16, URG = 32 };
-
-/* ------------------------------------------------------------------ */
-/* guest 发送                                                          */
-/* ------------------------------------------------------------------ */
-
-static uint32_t g_isn;                  /* guest 的 SYN 的序号 */
-static uint32_t g_iss;                  /* 协议栈的 */
-static uint64_t g_now;
-static uint16_t g_sport = SPORT, g_dport = DPORT;
-static uint32_t g_dst = OUTSIDE;
-static const uint8_t *g_opt;
-static size_t g_opt_len;
-
-static void put32(size_t off, uint32_t v)
-{
-    put16(off, (uint16_t)(v >> 16));
-    put16(off + 2, (uint16_t)v);
-}
-
-enum { TCP_HDR = 34, TCP_FLAGS = 47, TCP_WND = 48, TCP_CSUM = 50, TCP_OPT = 54 };
-
-/* 在 g_f 里拼一个段 */
-static void make(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd, const void *data,
-                 size_t len)
-{
-    size_t tcp_len = 20 + g_opt_len + len;
-
-    BASE(syn);
-    memset(g_f + TCP_HDR, 0, sizeof(g_f) - TCP_HDR);
-    put16(IP_LEN, (uint16_t)(20 + tcp_len));
-    put32(IP_DST, g_dst);
-    fix_ip();
-    put16(TCP_HDR, g_sport);
-    put16(TCP_HDR + 2, g_dport);
-    put32(TCP_HDR + 4, g_isn + seq);
-    put32(TCP_HDR + 8, flags & ACK ? g_iss + ack : 0);
-    g_f[TCP_HDR + 12] = (uint8_t)((20 + g_opt_len) / 4 << 4);
-    g_f[TCP_FLAGS] = (uint8_t)flags;
-    put16(TCP_WND, wnd);
-    if (g_opt_len)
-        memcpy(g_f + TCP_OPT, g_opt, g_opt_len);
-    if (len)
-        memcpy(g_f + TCP_OPT + g_opt_len, data, len);
-    put16(TCP_CSUM, (uint16_t)~ref_sum(ref_sum(6 + (uint32_t)tcp_len, g_f + IP_SRC, 8),
-                                       g_f + TCP_HDR, tcp_len));
-    g_len = TCP_HDR + tcp_len < 60 ? 60 : TCP_HDR + tcp_len;
-}
-
-static void say_data(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd, const void *data,
-                     size_t len)
-{
-    make(flags, seq, ack, wnd, data, len);
-    input(g_f, g_len);
-}
-
-/* 平常的窗口。协商了扩大时是它的 128 倍 */
-#define WND  500
-
-static void say(unsigned flags, uint32_t seq, uint32_t ack)
-{
-    say_data(flags, seq, ack, WND, NULL, 0);
-}
-
-/* ------------------------------------------------------------------ */
-/* guest 收到                                                          */
-/* ------------------------------------------------------------------ */
-
-struct seg {
-    unsigned       flags;
-    uint32_t       seq, ack, wnd;       /* seq 和 ack 从起点算起 */
-    size_t         len, opt_len;
-    const uint8_t *data, *opt;
-};
-
-static uint32_t get32(const uint8_t *p)
-{
-    return IPV4(p[0], p[1], p[2], p[3]);
-}
-
-/* 上一次输入引出的第 i 帧。顺便检查每一段都该满足的：地址、校验和、长度 */
-static struct seg out_seg(unsigned i, const char *what)
-{
-    const uint8_t *f = g_out[i].data, *t = f + TCP_HDR;
-    size_t total = (size_t)(f[IP_LEN] << 8 | f[IP_LEN + 1]), tcp_len = total - 20;
-    size_t hdr = (t[12] >> 4) * 4u;
-
-    CHECK(i < g_nr_out, "%s: only %u frames sent", what, g_nr_out);
-    if (i >= g_nr_out)
-        return (struct seg){ 0 };
-    CHECK(f[IP_PROTO] == 6 && total <= 1500 && hdr >= 20 && hdr <= tcp_len, "%s: header", what);
-    CHECK_U64(get32(f + IP_SRC), g_dst, "%s: source", what);
-    CHECK_U64(get32(f + IP_DST), GUEST, "%s: destination", what);
-    CHECK((t[0] << 8 | t[1]) == g_dport && (t[2] << 8 | t[3]) == g_sport, "%s: ports", what);
-    CHECK_U64(ref_sum(ref_sum(6 + (uint32_t)tcp_len, f + IP_SRC, 8), t, tcp_len), 0xffff,
-              "%s: checksum", what);
-    return (struct seg){
-        .flags = t[13], .seq = get32(t + 4) - g_iss, .ack = get32(t + 8) - g_isn,
-        .wnd = (uint32_t)(t[14] << 8 | t[15]),
-        .len = tcp_len - hdr, .opt_len = hdr - 20, .data = t + hdr, .opt = t + 20,
-    };
-}
-
-/* 上一次输入恰好引出一段 */
-static struct seg expect_seg(unsigned flags, uint32_t seq, uint32_t ack, size_t len,
-                             const char *what)
-{
-    struct seg s;
-
-    CHECK_U64(g_nr_out, 1, "%s: segments", what);
-    if (!g_nr_out)
-        return (struct seg){ 0 };
-    s = out_seg(0, what);
-    CHECK_U64(s.flags, flags, "%s: flags", what);
-    CHECK_U64(s.seq, seq, "%s: sequence number", what);
-    if (flags & ACK)
-        CHECK_U64(s.ack, ack, "%s: acknowledgment number", what);
-    CHECK_U64(s.len, len, "%s: length", what);
-    return s;
-}
-
-static void expect_silence(const char *what)
-{
-    CHECK_U64(g_nr_out, 0, "%s: segments", what);
-}
-
-/* ------------------------------------------------------------------ */
-/* host 一侧                                                           */
-/* ------------------------------------------------------------------ */
-
-static void connected(int err)
-{
-    begin();
-    g_stream->connected = !err;
-    usernet_conn_connected(g_un, g_stream->conn, err);
-    usernet_flush(g_un);
-}
-
-/* 告诉协议栈 socket 上有了变化 */
-static void ready(void)
-{
-    begin();
-    usernet_conn_ready(g_un, g_stream->conn);
-    usernet_flush(g_un);
-}
-
-static void host_sends(const void *data, size_t len)
-{
-    g_stream->in = data;
-    g_stream->in_len = len;
-    ready();
-}
-
-static void host_closes(void)
-{
-    g_stream->in_eof = true;
-    ready();
-}
-
-static void host_fails(int err)
-{
-    g_stream->error = err;
-    ready();
-}
-
-static void later(uint64_t ms)
-{
-    g_now += ms;
-    begin();
-    usernet_set_time(g_un, g_now);
-    usernet_expire(g_un);
-}
-
-/* ------------------------------------------------------------------ */
-/* 起点                                                                */
-/* ------------------------------------------------------------------ */
-
-static const uint8_t linux_opt[] = { 2, 4, 5, 0xb4, 1, 3, 3, 7 };       /* MSS 1460，左移 7 位 */
-
-/* wrap 时两边的第一个序号都离 2^32 只有几十。协议栈的来自时钟 */
-static void start(bool wrap)
-{
-    fresh();
-    g_now = wrap ? 17179869 : START_MS;
-    g_isn = wrap ? 0xfffffff0 : 0x1000;
-    g_iss = (uint32_t)(g_now * 250);
-    CHECK(!wrap || g_iss > 0xffffffc0, "initial sequence number %x does not wrap", g_iss);
-    usernet_set_time(g_un, g_now);
-    g_sport = SPORT;
-    g_dport = DPORT;
-    g_dst = OUTSIDE;
-    g_opt = NULL;
-    g_opt_len = 0;
-    INPUT(arp_request);
-}
-
-static void say_syn(const uint8_t *opt, size_t len, uint16_t wnd)
-{
-    g_opt = opt;
-    g_opt_len = len;
-    say_data(SYN, 0, 0, wnd, NULL, 0);
-    g_opt_len = 0;
-}
-
-static void open_conn(void)
-{
-    say_syn(linux_opt, sizeof(linux_opt), 64240);
-    connected(0);
-    say(ACK, 1, 1);
-}
-
-/* 表里唯一的那条连接，没有时是 NULL */
-static struct usernet_conn *the_conn(void)
-{
-    size_t i;
-
-    for (i = 0; i < TCP_TABLE_SIZE; i++)
-        if (g_un->conns[i])
-            return g_un->conns[i];
-    return NULL;
-}
-
-/* 同上，但是一定要有：没有时报告失败，给一个空的，后面的用例接着跑 */
-static struct usernet_conn *conn(void)
-{
-    static struct usernet_conn none;
-
-    CHECK(the_conn() != NULL, "the connection is gone");
-    return the_conn() ? the_conn() : &none;
-}
-
-/* 没有连接时说成 "gone" */
-static const char *state(void)
-{
-    return the_conn() ? tcp_state_name(the_conn()->state) : "gone";
-}
-
-static void expect_state(const char *want, const char *what)
-{
-    CHECK(!strcmp(state(), want), "%s: state is %s, want %s", what, state(), want);
-}
 
 /* ------------------------------------------------------------------ */
 /* 参考帧                                                              */
@@ -328,6 +93,8 @@ static void case_order(void)
 
 static void case_reference(void)
 {
+    static const uint8_t timestamp[] = { 1, 1, 8, 10, 0, 0, 0, 1, 0, 0x0f, 0x42, 0x40 };
+
     T_CASE("tcp: nobody answers for the other host before it has answered");
     start(false);
     INPUT(syn);
@@ -342,6 +109,8 @@ static void case_reference(void)
     T_CASE("tcp: a request and an answer, compared with frames tshark has checked");
     connected(0);
     EXPECT_ONE(syn_ack, "SYN,ACK");
+    g_opt = timestamp;
+    g_opt_len = sizeof(timestamp);
     say(ACK, 1, 1);
     expect_silence("handshake done");
     INPUT(request);
@@ -349,6 +118,8 @@ static void case_reference(void)
     CHECK(g_stream->out_len == 5 && !memcmp(g_stream->out, "GET /", 5), "what the host got");
     host_sends("hello, guest", 12);
     EXPECT_ONE(answer, "answer");
+    INPUT(early);
+    EXPECT_ONE(early_ack, "a segment that is early");
 
     T_CASE("tcp: a refused connection gets a reset the guest accepts");
     start(false);
@@ -657,11 +428,11 @@ static void case_acceptance(bool wrap)
         { "in order",                    ACK, 11, 101, "abc", -1, "abc", true },
         { "all of it old",               ACK, 6, 101, "56789", USERNET_TCP_UNACCEPTABLE, "", true },
         { "the first part old",          ACK, 6, 101, "56789abc", -1, "abc", true },
-        { "a gap before it",             ACK, 12, 101, "bc", USERNET_TCP_OUT_OF_ORDER, "", true },
+        { "a gap before it",             ACK, 12, 101, "bc", -1, "", true },
         { "a keep-alive probe",          ACK, 10, 101, "", USERNET_TCP_UNACCEPTABLE, "", true },
         { "past the window",             ACK, 11 + TCP_BUF_SIZE, 101, "x", USERNET_TCP_UNACCEPTABLE, "", true },
         { "nothing, at the end of the window", ACK, 1 + TCP_BUF_SIZE, 101, "", USERNET_TCP_UNACCEPTABLE, "", true },
-        { "the last byte of the window", ACK, TCP_BUF_SIZE, 101, "x", USERNET_TCP_OUT_OF_ORDER, "", true },
+        { "the last byte of the window", ACK, TCP_BUF_SIZE, 101, "x", -1, "", true },
         { "far behind",                  ACK, 11 - 0x40000000u, 101, "x", USERNET_TCP_UNACCEPTABLE, "", true },
         { "no ACK bit",                  0, 11, 0, "abc", -1, "", false },
         { "acknowledges the future",     ACK, 11, 102, "abc", USERNET_TCP_UNACCEPTABLE, "", true },
@@ -669,7 +440,7 @@ static void case_acceptance(bool wrap)
         { "an old acknowledgment",       ACK, 11, 50, "abc", -1, "abc", true },
         { "nothing but an ACK",          ACK, 11, 101, "", -1, "", false },
         { "urgent data",                 ACK | URG, 11, 101, "abc", -1, "abc", true },
-        { "a FIN after a gap",           ACK | FIN, 12, 101, "", USERNET_TCP_OUT_OF_ORDER, "", true },
+        { "a FIN after a gap",           ACK | FIN, 12, 101, "", -1, "", true },
         { "a reset ahead of time",       RST, 12, 0, "", -1, "", true },
         { "a reset past the window",     RST, 11 + TCP_BUF_SIZE, 0, "", USERNET_TCP_UNACCEPTABLE, "", false },
         { "an old reset",                RST, 10, 0, "", USERNET_TCP_UNACCEPTABLE, "", false },
@@ -897,6 +668,7 @@ static void case_send_window(bool wrap)
                 : "tcp: sends no more than the window");
     fill_data();
     reach(0, wrap);                             /* 窗口是 500 << 7 */
+    no_congestion();
     host_sends(g_data, sizeof(g_data));
     collect(&got, "first window");
     CHECK(got <= 64000 && got > 64000 - 1460, "%zu bytes sent into a window of 64000", got);
@@ -972,8 +744,8 @@ static void case_send_window(bool wrap)
     say_data(ACK, 1, 1, 7, "ab", 2);
     CHECK_U64(conn()->snd_wnd, 300 << 7, "window from an older sequence number");
     host_sends(g_data, 100);
-    say_data(ACK, 3, 101, 200, NULL, 0);
-    say_data(ACK, 3, 50, 9, NULL, 0);
+    say_data(ACK, 4, 101, 200, NULL, 0);
+    say_data(ACK, 4, 50, 9, NULL, 0);
     CHECK_U64(conn()->snd_wnd, 200 << 7, "window with an older acknowledgment");
 }
 
@@ -1007,6 +779,7 @@ static void case_link(void)
     g_out_room = UINT_MAX;
     flush();
     expect_seg(ACK, 1, 4, 0, "ACK");
+    no_congestion();
     g_out_room = 0;
     host_sends(g_data, 5000);
     host_closes();
@@ -1026,6 +799,9 @@ static void case_link(void)
     g_sport++;
     open_conn();
     CHECK_U64(g_nr_streams, 2, "sockets");
+    /* 谁也不会因为拥塞控制自己停下来 */
+    for (i = 0; i < 2; i++)
+        g_un->conns[i]->cc.cwnd = 1 << 20;
     g_out_room = 2;
     host_sends(g_data, 60000);
     usernet_conn_ready(g_un, g_streams[0].conn);
@@ -1055,8 +831,9 @@ static void case_link(void)
     later(130000);
     host_sends(g_data, 10);                     /* 旧的还能用，同时去问 */
     CHECK_U64(g_nr_out, 2, "data and a question");
+    say(ACK, 1, 11);
     later(60000);
-    host_sends(g_data, 3000);
+    host_sends(g_data + 10, 3000);
     CHECK_U64(g_nr_out, 1, "one question, no data");
     CHECK_U64(g_out[0].data[ETH_TYPE + 1], 6, "it is an ARP packet");
     INPUT(other_host);

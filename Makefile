@@ -13,6 +13,7 @@ OBJCOPY := objcopy
 
 CFLAGS  := -Wall -Wextra -Wno-unused-parameter -O2 -g -std=gnu11 -Iinclude
 LDFLAGS := -pthread
+LDLIBS  := -lm
 
 BUILD   := build
 
@@ -44,12 +45,12 @@ PAYLOADS := $(BUILD)/payload16.bin $(BUILD)/payload64.bin $(BUILD)/serial64.bin 
 all: $(PROGRAMS) $(PAYLOADS)
 
 $(BUILD)/vmm: $(OBJS) $(SRC_DIRS)
-	$(CC) $(LDFLAGS) -o $@ $(OBJS)
+	$(CC) $(LDFLAGS) -o $@ $(OBJS) $(LDLIBS)
 
 # 独立的小程序从静态库链接，只带上它用到的文件
 $(foreach h,$(HELPERS),$(eval $(BUILD)/$(h): $(patsubst src/%.c,$(BUILD)/%.o,$(MAIN_$(h)))))
 $(addprefix $(BUILD)/,$(HELPERS)): $(BUILD)/libvmm.a
-	$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $<
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $< $(LDLIBS)
 
 # 库是 thin archive：只记对象文件的路径，不复制内容。先删旧的再建，改名或删掉的源文件才不会
 # 留在里面
@@ -122,7 +123,7 @@ $(BUILD)/asan/%.o: src/%.c
 	$(CC) $(CFLAGS_TEST) -MMD -MP -c -o $@ $<
 
 $(BUILD)/vmm-asan: $(ASAN_OBJS) $(SRC_DIRS)
-	$(CC) $(CFLAGS_TEST) $(LDFLAGS) -o $@ $(ASAN_OBJS)
+	$(CC) $(CFLAGS_TEST) $(LDFLAGS) -o $@ $(ASAN_OBJS) $(LDLIBS)
 -include $(ASAN_OBJS:.o=.d)
 
 # ---- compile_commands.json ----
@@ -194,13 +195,13 @@ endif
 # 默认 UBSan 只打一行警告然后继续跑，退出码仍是 0，等于没测。
 CFLAGS_TEST := -Wall -Wextra -Wno-unused-parameter -O1 -g -std=gnu11 \
                -Iinclude -Itests/unit \
-               -fsanitize=address,undefined -fno-sanitize-recover=all \
+               -fsanitize=address,undefined,float-cast-overflow -fno-sanitize-recover=all \
                -fno-omit-frame-pointer
 
 FUZZ_CC     := clang
 FUZZ_CFLAGS := -Wall -Wextra -Wno-unused-parameter -O1 -g -std=gnu11 \
                -Iinclude -Itests/fuzz \
-               -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=all \
+               -fsanitize=fuzzer,address,undefined,float-cast-overflow -fno-sanitize-recover=all \
                -fno-omit-frame-pointer
 
 # 单元测试：tests/unit/NAME_test.c 编成 build/tests/NAME_test。名字以 _threads_test 结尾的是多
@@ -246,7 +247,7 @@ $(BUILD)/asan/libvmm.a: $(patsubst src/%.c,$(BUILD)/asan/%.o,$(LIB_SRCS)) $(SRC_
 	$(AR) rcsT $@ $(filter %.o,$^)
 
 $(addprefix $(BUILD)/tests/,$(UNIT_TESTS)): %: %.o $(BUILD)/asan/libvmm.a
-	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.o,$^) $(filter %.a,$^) -lpthread $(LDFLAGS_TEST)
+	$(CC) $(CFLAGS_TEST) -o $@ $(filter %.o,$^) $(filter %.a,$^) -lpthread $(LDLIBS) $(LDFLAGS_TEST)
 
 $(BUILD)/tests/mem_test: $(BUILD)/tests/mem_mutants.o
 $(BUILD)/tests/io_bus_test: $(BUILD)/tests/io_bus_mutants.o
@@ -268,7 +269,7 @@ $(BUILD)/tsan/libvmm.a: $(patsubst %.c,$(BUILD)/tsan/%.o,$(LIB_SRCS)) $(SRC_DIRS
 $(addprefix $(BUILD)/tests/,$(THREAD_TESTS)): $(BUILD)/tests/%: $(BUILD)/tsan/tests/unit/%.o \
                                               $(BUILD)/tsan/libvmm.a
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS_TSAN) -o $@ $^ -lpthread
+	$(CC) $(CFLAGS_TSAN) -o $@ $^ -lpthread $(LDLIBS)
 
 $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
                                          src/boot/mptable.c src/boot/acpi.c \
@@ -284,7 +285,7 @@ $(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c src/virtio/virtqueue.c
 
 $(BUILD)/fuzz/usernet_fuzz: tests/fuzz/usernet_fuzz.c $(wildcard src/usernet/*.c)
 	@mkdir -p $(dir $@)
-	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^) $(LDLIBS)
 
 $(BUILD)/fuzz/elf_loader_fuzz: tests/fuzz/elf_loader_fuzz.c \
                                src/boot/elf_loader.c src/boot/image_file.c

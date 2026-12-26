@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-tcp-recovery 起，按文档顺序）
+1. 用户态网络协议栈（从 usernet-hostfwd 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -883,10 +883,10 @@ TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处
 
 VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才能看到这些机制工作。
 
-- [ ] 链路可以按给定的随机种子丢包、乱序、重复、延迟、损坏和限速，同一个种子得到同一个结果
-- [ ] 超时重传按 RFC 6298 估计 RTT 并退避，快速重传、SACK 恢复、乱序重组、零窗口探测都有各自的测试；在上面的坏链路上传输的内容始终正确
-- [ ] 拥塞控制算法是可替换的模块，至少有 Reno 和 CUBIC；cwnd、ssthresh、RTT 随时间的变化能导出并画成图，和 guest 内核 `ss -ti` 看到的另一端对照
-- [ ] 同一条坏链路上和 Linux 自己的 TCP 对比吞吐，差距的来源写进笔记
+- [x] 链路可以按给定的随机种子丢包、乱序、重复、延迟、损坏和限速，同一个种子得到同一个结果
+- [x] 超时重传按 RFC 6298 估计 RTT 并退避，快速重传、SACK 恢复、乱序重组、零窗口探测都有各自的测试；在上面的坏链路上传输的内容始终正确
+- [x] 拥塞控制算法是可替换的模块，至少有 Reno 和 CUBIC；cwnd、ssthresh、RTT 随时间的变化能导出并画成图，和 guest 内核 `ss -ti` 看到的另一端对照
+- [x] 同一条坏链路上和 Linux 自己的 TCP 对比吞吐，差距的来源写进笔记
 
 ### usernet-hostfwd — 从外面连进 guest
 

@@ -60,10 +60,12 @@
 #include <sys/uio.h>
 
 #include "backend.h"
+#include "net/link_sim.h"
 #include "net/pcap.h"
 #include "net/rss_steer.h"
 
 struct event_loop;
+struct link_relay;
 struct vmm_device;
 struct netdev_ops;
 struct netdev_user;
@@ -159,6 +161,9 @@ struct netdev {
     bool        vhost;              /* vhost=on */
     char        pcap_path[PATH_MAX];  /* pcap=，没给时是空串 */
     struct pcap pcap;
+    bool        has_link;           /* 给出了线路的属性，网卡和后端之间要接一条坏线路 */
+    struct link_params link;
+    struct link_relay *relay;       /* 打开着、并且 has_link 时 */
     /* 挂在 TAP 上的是前 nr_attached 个队列，其余摘下。由 netdev_set_queues
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
@@ -170,6 +175,10 @@ struct netdev {
         bool    steering;           /* 程序挂在 TAP 上 */
     } tap;
 
+    struct {                        /* 类型是 user 时 */
+        char    congestion[16];     /* congestion=，没给时是空串 */
+        char    trace_path[PATH_MAX];   /* tcp-trace=，没给时是空串 */
+    } user_opts;
     struct netdev_user *user_stack; /* 类型是 user、并且打开着时 */
 
     struct netdev_queue q[];        /* nr_queues 个 */

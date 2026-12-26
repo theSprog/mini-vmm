@@ -3,9 +3,6 @@
 
 #include "usernet/tcp.h"
 
-/* 窗口太小时最多等多久，RFC 9293 3.8.6.2.1 建议 0.1 到 1 秒 */
-#define OVERRIDE_MS  200
-
 enum { FIN = 1, SYN = 2, RST = 4, PSH = 8, ACK = 16 };
 
 struct endpoints {
@@ -51,50 +48,134 @@ void tcp_send_rst(struct usernet *un, uint32_t src, uint16_t sport, uint32_t dst
     transmit(un, &p, &e, seq, ack ? *ack : 0, ack ? RST | ACK : RST, 0, 0);
 }
 
-/* 从 tx 的第 off 个字节起带上 len 个字节的数据。交出去了才返回 true */
-static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned flags, uint32_t off,
+/* ------------------------------------------------------------------ */
+/* 选项                                                                */
+/* ------------------------------------------------------------------ */
+
+static void put_option(struct tx_pkt *p, uint8_t kind, uint8_t len, uint32_t v1, uint32_t v2)
+{
+    uint8_t *o = tx_append(p, len);
+
+    v1 = htonl(v1);
+    v2 = htonl(v2);
+    o[0] = kind;
+    o[1] = len;
+    if (len >= 6)
+        memcpy(o + 2, &v1, 4);
+    if (len >= 10)
+        memcpy(o + 6, &v2, 4);
+}
+
+/* 每个选项都补齐到 4 的倍数，补在前面：这样里面的 32 位数是对齐的 */
+static void put_padding(struct tx_pkt *p, size_t n)
+{
+    memset(tx_append(p, n), TCP_OPT_NOP, n);
+}
+
+static void put_timestamp(const struct usernet *un, const struct usernet_conn *c, struct tx_pkt *p)
+{
+    put_padding(p, 2);
+    put_option(p, TCP_OPT_TIMESTAMP, 10, (uint32_t)un->now_ms, c->ts_recent);
+}
+
+/* 先到的几段，最近变化的在前面 */
+static void put_sacks(const struct usernet_conn *c, struct tx_pkt *p)
+{
+    unsigned n = c->ts_ok ? TCP_MAX_SACKS - 1 : TCP_MAX_SACKS, i;
+
+    if (!c->sack_ok || !c->early.n)
+        return;
+    if (n > c->early.n)
+        n = c->early.n;
+    put_padding(p, 2);
+    put_option(p, TCP_OPT_SACK, 2, 0, 0);
+    for (i = 0; i < n; i++) {
+        const uint32_t edges[] = { htonl(c->early.r[i].start), htonl(c->early.r[i].end) };
+
+        memcpy(tx_append(p, sizeof(edges)), edges, sizeof(edges));
+    }
+    p->data[p->len - 8 * n - 1] = (uint8_t)(2 + 8 * n);
+}
+
+/* SYN,ACK 里的选项，除了 MSS 都只能在 guest 的 SYN 里也有时才写（RFC 7323 2.2、3.2，RFC 2018） */
+static void put_syn_options(const struct usernet *un, const struct usernet_conn *c,
+                            struct tx_pkt *p)
+{
+    const uint16_t mss = TCP_MAX_MSS;
+    const uint8_t mss_opt[] = { TCP_OPT_MSS, 4, mss >> 8, mss & 0xff };
+    const uint8_t scale_opt[] = { TCP_OPT_NOP, TCP_OPT_WSCALE, 3, TCP_WND_SHIFT };
+
+    memcpy(tx_append(p, sizeof(mss_opt)), mss_opt, sizeof(mss_opt));
+    if (c->ts_ok)
+        put_timestamp(un, c, p);
+    if (c->sack_ok) {
+        put_padding(p, 2);
+        put_option(p, TCP_OPT_SACK_OK, 2, 0, 0);
+    }
+    if (c->rcv_shift)
+        memcpy(tx_append(p, sizeof(scale_opt)), scale_opt, sizeof(scale_opt));
+}
+
+/* ------------------------------------------------------------------ */
+/* 一条连接的段                                                        */
+/* ------------------------------------------------------------------ */
+
+/* 从序号 seq 起带上 tx 里 len 个字节的数据。交出去了才返回 true */
+static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned flags, uint32_t seq,
                          uint32_t len)
 {
     struct endpoints e = { c->peer, c->guest, c->peer_port, c->guest_port };
     struct iovec iov[2];
     struct tx_pkt p;
+    size_t opt_len;
 
     /* 等 ARP 回答的包只留得住一个，后面的会把前面的顶掉。这里一次可能发很多个，所以先问清楚 */
     if (!un_arp_ready(un, c->guest))
         return false;
     tx_init(&p);
+    if (c->ts_ok)
+        put_timestamp(un, c, &p);
+    /* SACK 要占的地方不定，只放在不带数据的段里，段的长度就不用跟着变 */
+    if (!len)
+        put_sacks(c, &p);
+    opt_len = p.len;
     if (len) {
-        ring_iov(&c->tx, off, len, iov);
+        ring_iov(&c->tx, seq - c->snd_una, len, iov);
         memcpy(tx_append(&p, iov[0].iov_len), iov[0].iov_base, iov[0].iov_len);
         memcpy(tx_append(&p, iov[1].iov_len), iov[1].iov_base, iov[1].iov_len);
     }
-    if (!transmit(un, &p, &e, c->snd_nxt, c->rcv_nxt, flags | ACK,
-                  flags & RST ? 0 : c->rcv_wnd >> c->rcv_shift, 0))
+    if (!transmit(un, &p, &e, seq, c->rcv_nxt, flags | ACK,
+                  flags & RST ? 0 : c->rcv_wnd >> c->rcv_shift, opt_len))
         return false;
-    c->ack_now = false;
+    c->last_ack_sent = c->rcv_nxt;
+    if (!len || !c->early.n)
+        c->ack_now = false;
     return true;
+}
+
+bool tcp_send_ack(struct usernet *un, struct usernet_conn *c)
+{
+    return send_segment(un, c, 0, c->snd_nxt, 0);
 }
 
 static bool send_syn_ack(struct usernet *un, struct usernet_conn *c)
 {
     struct endpoints e = { c->peer, c->guest, c->peer_port, c->guest_port };
-    const uint16_t mss = TCP_MAX_MSS;
-    const uint8_t opt[] = {
-        TCP_OPT_MSS, 4, mss >> 8, mss & 0xff,
-        TCP_OPT_NOP, TCP_OPT_WSCALE, 3, TCP_WND_SHIFT,
-    };
-    /* 对方的 SYN 里有窗口扩大选项时，回答里才可以有（RFC 7323 2.2） */
-    size_t opt_len = c->rcv_shift ? sizeof(opt) : 4;
+    bool fresh = c->snd_nxt == c->iss;
     struct tx_pkt p;
 
     if (!un_arp_ready(un, c->guest))
         return false;
     tx_init(&p);
-    memcpy(tx_append(&p, opt_len), opt, opt_len);
+    put_syn_options(un, c, &p);
     /* SYN 里的窗口不移位，放不下时就是 65535 */
-    if (!transmit(un, &p, &e, c->iss, c->rcv_nxt, SYN | ACK, c->rcv_wnd, opt_len))
+    if (!transmit(un, &p, &e, c->iss, c->rcv_nxt, SYN | ACK, c->rcv_wnd, p.len))
         return false;
     c->snd_nxt = c->iss + 1;
+    c->last_ack_sent = c->rcv_nxt;
+    c->rxt_now = false;
+    un->counters[USERNET_TCP_RETRANSMITTED] += !fresh;
+    tcp_sent(un, c, c->snd_nxt, fresh);
     return true;
 }
 
@@ -110,28 +191,27 @@ static void update_window(struct usernet_conn *c)
     }
 }
 
-/* 下一个段带多少数据，0 表示现在不发。只发得出一小段时要不要发，规则来自 RFC 9293 3.8.6.2.1，编号
- * 和那里一样。没有实现 Nagle 算法（方括号里的条件）：它为了攒成大段而等前一个段的确认，而数据是
- * 外面的程序发来的，那边的 TCP 已经替它做过这个决定，再等一次只会增加延迟 */
-static uint32_t next_len(struct usernet *un, struct usernet_conn *c)
+/* 现在能发的新数据有多少，0 表示不发。room 是 cwnd 里剩下的。窗口只放得下一小段时要不要发，规则来自
+ * RFC 9293 3.8.6.2.1，编号和那里一样。没有实现 Nagle 算法（方括号里的条件）：它为了攒成大段而等前一个
+ * 段的确认，而数据是外面的程序发来的，那边的 TCP 已经替它做过这个决定，再等一次只会增加延迟 */
+static uint32_t next_len(const struct usernet *un, struct usernet_conn *c, uint32_t room)
 {
     uint32_t in_flight = c->snd_nxt - c->snd_una;
     uint32_t usable = c->snd_wnd > in_flight ? c->snd_wnd - in_flight : 0;
     uint32_t unsent = c->tx.len - in_flight;
     uint32_t n = unsent < usable ? unsent : usable;
 
-    if (n >= c->snd_mss)                        /* (1) 能装满一个段 */
-        return c->snd_mss;
-    if (n == unsent)                            /* (2) 手头的都能发完 */
-        return n;
-    if (n && n >= c->snd_wnd_max / 2)           /* (3) guest 的缓冲本来就小 */
-        return n;
-    if (n && c->override_ms && c->override_ms <= un->now_ms)    /* (4) 等得太久了 */
-        return n;
-    /* 有确认在路上的话，它会带来新的窗口；没有的话，可能不会再有任何消息 */
-    if (n && !in_flight && !c->override_ms)
-        c->override_ms = un->now_ms + OVERRIDE_MS;
-    return 0;
+    if (n > c->snd_mss)                         /* (1) 能装满一个段 */
+        n = c->snd_mss;
+    else if (n < c->snd_mss && n != unsent &&   /* (2) 手头的不能都发完 */
+             n < c->snd_wnd_max / 2 &&          /* (3) guest 的缓冲并不是本来就小 */
+             !(c->probe_at_ms && c->probe_at_ms <= un->now_ms))     /* (4) 还可以再等等 */
+        return 0;
+    if (n > room) {
+        c->limited_seq = c->snd_nxt;
+        return 0;
+    }
+    return n;
 }
 
 /* 数据发完之后才轮到 FIN。它占一个序号，也要在窗口里 */
@@ -142,43 +222,123 @@ static bool fin_is_next(const struct usernet_conn *c, uint32_t len)
     return c->eof && end == c->tx.len && end < c->snd_wnd;
 }
 
+/* 发送 [start, end)，两头都在已经发过的和可以发的范围里。它可以包括 FIN 的那个序号 */
+static bool send_range(struct usernet *un, struct usernet_conn *c, uint32_t start, uint32_t end)
+{
+    uint32_t fin_seq = c->snd_una + c->tx.len, data_end = seq_min(end, fin_seq);
+    /* PSH 告诉 guest 后面暂时没有了，不必再等（RFC 9293 3.9.1.2） */
+    unsigned flags = data_end == fin_seq && data_end != start ? PSH : 0;
+
+    if (seq_lt(fin_seq, end))
+        flags |= FIN;
+    return send_segment(un, c, flags, start, data_end - start);
+}
+
+/* 返回 false 表示网线满了 */
+static bool send_new(struct usernet *un, struct usernet_conn *c, uint32_t len, bool fin)
+{
+    uint32_t end = c->snd_nxt + len + fin;
+
+    /* 停了很久，之前猜的 cwnd 不一定还对，也没有 ACK 来控制节奏（RFC 5681 4.1） */
+    if (c->snd_una == c->snd_nxt && un->now_ms - c->sent_ms > tcp_rto(c))
+        tcp_cc_restart(&c->cc);
+    if (!send_range(un, c, c->snd_nxt, end))
+        return false;
+    c->snd_nxt = end;
+    c->sent_ms = un->now_ms;
+    c->probe_at_ms = 0;
+    tcp_sent(un, c, end, true);
+    if (fin) {
+        c->fin_sent = true;
+        tcp_set_state(un, c, c->state == TCPS_ESTABLISHED ? TCPS_FIN_WAIT_1 : TCPS_LAST_ACK);
+    }
+    return true;
+}
+
+static bool retransmit(struct usernet *un, struct usernet_conn *c, const struct tcp_range *r,
+                       bool rescue)
+{
+    if (!send_range(un, c, r->start, r->end))
+        return false;
+    un->counters[USERNET_TCP_RETRANSMITTED]++;
+    if (rescue)
+        c->rescue_rxt = c->recovery_point;
+    else
+        c->high_rxt = r->end;
+    c->rxt_now = false;
+    tcp_sent(un, c, r->end, false);
+    return true;
+}
+
+/* 先补丢了的，再发新的，都没有时补可能丢了的（RFC 6675 的 NextSeg()），直到 cwnd 或者窗口用完 */
 static bool send_data(struct usernet *un, struct usernet_conn *c)
 {
-    while (!c->fin_sent) {
-        uint32_t off = c->snd_nxt - c->snd_una, len = next_len(un, c);
-        bool fin = fin_is_next(c, len);
-        /* PSH 告诉 guest 后面暂时没有了，不必再等（RFC 9293 3.9.1.2） */
-        unsigned flags = (len && off + len == c->tx.len ? PSH : 0) | (fin ? FIN : 0);
+    for (;;) {
+        uint32_t pipe = tcp_pipe(c), room = c->cc.cwnd > pipe ? c->cc.cwnd - pipe : 0, len;
+        bool full = room < c->snd_mss, rescue, fin;
+        struct tcp_range r;
 
-        if (!len && !fin)
-            break;
-        if (!send_segment(un, c, flags, off, len))
-            return false;
-        c->snd_nxt += len + fin;
-        c->override_ms = 0;
-        if (fin) {
-            c->fin_sent = true;
-            tcp_set_state(un, c, c->state == TCPS_ESTABLISHED ? TCPS_FIN_WAIT_1 : TCPS_LAST_ACK);
+        if (tcp_next_retransmit(c, false, &r, &rescue)) {
+            if (full && !c->rxt_now) {
+                c->limited_seq = c->snd_nxt;
+                break;
+            }
+            if (!retransmit(un, c, &r, rescue))
+                return false;
+            continue;
         }
+        len = c->fin_sent ? 0 : next_len(un, c, room);
+        fin = !c->fin_sent && fin_is_next(c, len);
+        if (len || fin) {
+            if (!send_new(un, c, len, fin))
+                return false;
+            continue;
+        }
+        if (full || !tcp_next_retransmit(c, true, &r, &rescue))
+            break;
+        if (!retransmit(un, c, &r, rescue))
+            return false;
     }
+    c->rxt_now = false;
+    return true;
+}
+
+/* 有东西要发，但是窗口不让，路上又什么都没有，guest 就没有理由再发来任何消息。它打开窗口的那个 ACK
+ * 要是丢了，两边就会永远等下去。所以过一阵主动问一次（RFC 9293 3.8.6.1）：发一个序号已经确认过的空段，
+ * guest 不会接受它，但是必须回一个 ACK，里面有现在的窗口（3.10.7.4 第一步）。
+ *
+ * RFC 说的是发一个字节的新数据。那样的话窗口打开的时候，分不清这个字节收下了没有 */
+static bool probe_window(struct usernet *un, struct usernet_conn *c)
+{
+    if (c->fin_sent || c->snd_una != c->snd_nxt || (!c->tx.len && !c->eof))
+        return true;
+    if (c->probe_at_ms && c->probe_at_ms <= un->now_ms) {
+        if (!send_segment(un, c, 0, c->snd_una - 1, 0))
+            return false;
+        un->counters[USERNET_TCP_PROBE]++;
+        c->backoff++;
+        c->probe_at_ms = 0;
+    }
+    if (!c->probe_at_ms)
+        c->probe_at_ms = un->now_ms + tcp_rto(c);
     return true;
 }
 
 bool tcp_output(struct usernet *un, struct usernet_conn *c)
 {
     if (c->rst_now) {
-        if (!send_segment(un, c, RST, 0, 0))
+        if (!send_segment(un, c, RST, c->snd_nxt, 0))
             return false;
         c->rst_now = false;
         return true;
     }
     if (c->state == TCPS_CLOSED || c->state == TCPS_LISTEN)
         return true;
-    if (c->state == TCPS_SYN_RECEIVED && c->snd_nxt == c->iss)
-        return send_syn_ack(un, c);
+    if (c->state == TCPS_SYN_RECEIVED)
+        return (c->snd_nxt != c->iss && !c->rxt_now) || send_syn_ack(un, c);
     if (c->state == TCPS_ESTABLISHED || c->state == TCPS_FIN_WAIT_1 || c->state == TCPS_FIN_WAIT_2)
         update_window(c);
-    if ((c->state == TCPS_ESTABLISHED || c->state == TCPS_CLOSE_WAIT) && !send_data(un, c))
+    if (c->state != TCPS_TIME_WAIT && (!send_data(un, c) || !probe_window(un, c)))
         return false;
-    return !c->ack_now || send_segment(un, c, 0, 0, 0);
+    return !c->ack_now || tcp_send_ack(un, c);
 }

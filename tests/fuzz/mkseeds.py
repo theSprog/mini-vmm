@@ -393,6 +393,29 @@ def main():
     # 比缓冲还多，让它绕过末尾
     seeds[os.path.join(un_dir, "tcp_long_answer")] = un_arp(1) + un_connect() + (
         un_tcp(TH_ACK) + un_stream(UN_READABLE, 0xffff)) * 4 + un_stream(UN_EOF) + un_tcp(TH_ACK)
+    # 发给 guest 的丢了：第一次由 SACK 指出（不带、带时间戳），第二次等到超时，最后窗口是 0，要去问
+    sack_ok = b"\x02\x04\x05\xb4\x01\x03\x03\x07\x04\x02"
+    many = un_stream(UN_READABLE, 0xffff) + un_tcp(TH_ACK) + un_tcp(TH_ACK)
+    for name, stamps in ("tcp_lost", b""), ("tcp_lost_stamps", b"\x08\x0a" + bytes(8)):
+        def back(ack, start, end, **kw):
+            block = struct.pack(">BBII", 5, 10, start & 0xffffffff, end & 0xffffffff)
+            return un_tcp(TH_ACK, ack=ack, options=stamps + block, **kw)
+        plain = un_tcp(TH_ACK, options=stamps, wnd=0)
+        seeds[os.path.join(un_dir, name)] = (
+            un_arp(1) + un_tcp(TH_SYN, seq=5, options=sack_ok + stamps, relative=False) +
+            un_stream(UN_CONNECTED, 0xffff) + un_tcp(TH_ACK, options=stamps) +
+            many + un_stream(UN_READABLE, 0xffff) +
+            back(-4380, -1460, 0) + back(-4380, -2920, 0) + back(-4380, -2920, 0, flags=UN_FIX | UN_MUCH) +
+            un_tcp(TH_ACK, options=stamps) + un_stream(UN_READABLE, 0xffff) +
+            un_tcp(TH_ACK, ack=-2000, options=stamps, flags=UN_FIX | UN_LATER) +
+            un_tcp(TH_ACK, options=stamps, flags=UN_FIX | UN_LATER) + plain +
+            un_stream(UN_EOF, flags=UN_LATER) + un_tcp(TH_ACK, options=stamps, flags=UN_FIX | UN_LATER))
+    # guest 发的丢了：后面的先到，补上缺口，重叠
+    seeds[os.path.join(un_dir, "tcp_early")] = (
+        un_arp(1) + un_connect(seq=0xfffffff0, options=sack_ok) + un_tcp(TH_ACK, seq=1000, data=500) +
+        un_tcp(TH_ACK, seq=3000, data=700) + un_tcp(TH_ACK, seq=1400, data=300) +
+        un_tcp(fin, seq=3700) + un_tcp(TH_ACK, data=1200) + un_tcp(TH_ACK, data=1460) +
+        un_tcp(TH_ACK, seq=0, data=600) + un_tcp(fin))
     seeds[os.path.join(un_dir, "tcp_broken")] = (
         un_arp(1) + un_connect() + un_connect(sport=40001) + un_tcp(TH_RST) +
         un_stream(UN_BROKEN, index=1) + un_tcp(TH_ACK, data=5, sport=40001) +

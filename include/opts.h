@@ -68,6 +68,9 @@ int  opts_get_mac(const struct opts *o, const char *key, const char *def, uint8_
 int  opts_get_uint(const struct opts *o, const char *key, unsigned min,
                    unsigned max, unsigned def, unsigned *out);
 
+/* 百分数属性，0 到 100，最多四位小数，换算成百万分之一。键不存在时 *out = 0 */
+int  opts_get_ppm(const struct opts *o, const char *key, uint32_t *out);
+
 /* 字节数，可以带 K、M、G 后缀（1024 进制），也可以是 0x 开头的十六进制 */
 int  opts_parse_size(const char *s, uint64_t *out);
 

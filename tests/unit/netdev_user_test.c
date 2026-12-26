@@ -16,6 +16,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #include "vmm.h"
 #include "io/event_loop.h"
@@ -61,6 +62,12 @@ struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, 
     g_ops = ops;
     g_opaque = opaque;
     return &g_stack;
+}
+
+bool usernet_set_congestion(struct usernet *un, const char *name)
+{
+    (void)un;
+    return !strcmp(name, "reno");
 }
 
 void usernet_destroy(struct usernet *un)
@@ -189,6 +196,43 @@ static void expect_expired(const char *what)
           (unsigned long long)(g_expected - g_expired_at));
 }
 
+/* 每个样本一行，格式见 tools/tcp_plot.py */
+static void case_trace(void)
+{
+    static const struct usernet_tcp_sample sample = {
+        .event = "ack", .now_ms = 1234, .guest_port = 40000, .peer = 0xc0000207, .peer_port = 80,
+        .acked = 5, .cwnd = 6, .ssthresh = 7, .pipe = 8, .snd_wnd = 9, .srtt_ms = 10.5, .rto_ms = 11,
+    };
+    char path[] = "/tmp/netdev_user_test.XXXXXX", arg[128], text[256] = "";
+    static struct event_loop loop;
+    static const struct netdev_frontend fe = { .receive = ignore_frame };
+    struct netdev *nd = NULL;
+    int fd = mkstemp(path);
+
+    T_CASE("trace: one line for each sample");
+    CHECK(fd >= 0, "mkstemp");
+    snprintf(arg, sizeof(arg), "user,id=n0,congestion=reno,tcp-trace=%s", path);
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    CHECK_U64(netdev_parse(arg, &nd), VMM_OK, "parse");
+    netdev_set_frontend(nd, &fe, NULL);
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    g_ops->tcp_sample(g_opaque, &sample);
+    netdev_close(nd);
+    free(nd);
+    CHECK(read(fd, text, sizeof(text) - 1) > 0, "empty");
+    CHECK(!strcmp(text, "ms,connection,event,acked,cwnd,ssthresh,pipe,snd_wnd,srtt_ms,rto_ms\n"
+                        "1234,40000-192.0.2.7:80,ack,5,6,7,8,9,10.5,11\n"), "trace: %s", text);
+    close(fd);
+    unlink(path);
+
+    T_CASE("congestion: an unknown algorithm is refused");
+    CHECK_U64(netdev_parse("user,id=n0,congestion=renoo", &nd), VMM_OK, "parse");
+    netdev_set_frontend(nd, &fe, NULL);
+    CHECK(netdev_open(nd, &loop) != VMM_OK, "opened");
+    free(nd);
+    evl_destroy(&loop);
+}
+
 int main(int argc, char **argv)
 {
     static const struct netdev_frontend fe = { .receive = ignore_frame };
@@ -236,5 +280,6 @@ int main(int argc, char **argv)
     netdev_close(nd);
     evl_destroy(&loop);
     free(nd);
+    case_trace();
     return T_SUMMARY();
 }

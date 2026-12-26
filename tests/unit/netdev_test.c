@@ -227,6 +227,38 @@ static void case_parse(void)
     expect_parse_fail("user,id=n0,pcap=", "pcap must be a path");
     expect_parse_fail("tap,id=n0,ifname=t0,vhost=on,pcap=b.pcap",
                       "pcap= does not work with vhost=on");
+
+    T_CASE("--netdev link properties work for every type with one queue in this process");
+    nd = NULL;
+    CHECK_U64(netdev_parse("user,id=n0,loss=1.5,duplicate=2,corrupt=0.1,reorder=3,delay=20,"
+                           "rate=10,queue=50,seed=9", &nd), VMM_OK, "user");
+    CHECK(nd && nd->has_link && nd->link.loss == 15000 && nd->link.duplicate == 20000 &&
+          nd->link.corrupt == 1000 && nd->link.reorder == 30000 && nd->link.delay_us == 20000 &&
+          nd->link.rate == 10000000 && nd->link.queue == 50 && nd->link.seed == 9, "values");
+    free(nd);
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0,loss=0", &nd), VMM_OK, "tap");
+    CHECK(nd && nd->has_link && !netdev_has_offload(nd), "every frame is one of the wire");
+    free(nd);
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0", &nd), VMM_OK, "without");
+    CHECK(nd && !nd->has_link && netdev_has_offload(nd), "an ordinary TAP");
+    free(nd);
+    expect_parse_fail("user,id=n0,loss=101", "'loss' must be a percentage");
+    expect_parse_fail("user,id=n0,reorder=1", "needs delay=");
+    expect_parse_fail("user,id=n0,queue=10", "needs rate=");
+    expect_parse_fail("tap,id=n0,ifname=t0,queues=2,delay=1", "nor with several queues");
+    expect_parse_fail("tap,id=n0,ifname=t0,vhost=on,delay=1", "neither with vhost=on");
+
+    T_CASE("--netdev user takes a congestion control and a file for a trace");
+    nd = NULL;
+    CHECK_U64(netdev_parse("user,id=n0,congestion=reno,tcp-trace=t.csv", &nd), VMM_OK, "user");
+    CHECK(nd && !strcmp(nd->user_opts.congestion, "reno") &&
+          !strcmp(nd->user_opts.trace_path, "t.csv"), "values");
+    free(nd);
+    expect_parse_fail("user,id=n0,congestion=", "congestion must have 1 to 15 characters");
+    expect_parse_fail("user,id=n0,congestion=abcdefghijklmnop", "must have 1 to 15 characters");
+    expect_parse_fail("user,id=n0,tcp-trace=", "tcp-trace must have");
 }
 
 /* ------------------------------------------------------------------ */
@@ -551,7 +583,7 @@ static size_t check_record(const uint8_t *file, size_t size, size_t off, const u
 static char g_pcap[] = "/tmp/netdev_test_XXXXXX";
 
 /* 前端带不带网络头各跑一遍：文件里的内容应该一样 */
-static void check_user(bool vnet_hdr)
+static void check_user(bool vnet_hdr, const char *props)
 {
     static const uint8_t magic[24] = {
         0x4d, 0x3c, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 0, 0,
@@ -570,7 +602,7 @@ static void check_user(bool vnet_hdr)
     char arg[128];
 
     sem_init(&last.got, 0, 0);
-    snprintf(arg, sizeof(arg), "user,id=n0,pcap=%s", g_pcap);
+    snprintf(arg, sizeof(arg), "user,id=n0,pcap=%s%s", g_pcap, props);
     nd = mk_netdev(arg);
     netdev_set_frontend(nd, &fe, &last);
     CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
@@ -612,10 +644,13 @@ static void case_user(void)
     /* 由 pcap_open 新建，权限才是它定的 */
     unlink(g_pcap);
     T_CASE("user: the gateway answers a NIC, pcap holds both frames");
-    check_user(false);
+    check_user(false, "");
     unlink(g_pcap);
     T_CASE("user: the same with virtio net headers, which are not in the pcap");
-    check_user(true);
+    check_user(true, "");
+    unlink(g_pcap);
+    T_CASE("user: the same through a link with a delay");
+    check_user(true, ",delay=1");
 }
 
 static void case_pcap_errors(void)
@@ -644,6 +679,16 @@ static void case_pcap_errors(void)
     netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
     CHECK_U64(netdev_open(nd, &loop), (uint64_t)VMM_ERR_SYS, "netdev_open");
     CHECK(log_has("cannot write the file header"), "%s", g_log);
+    free(nd);
+    nd = mk_netdev("user,id=n0,tcp-trace=/nonexistent/t.csv");
+    netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
+    CHECK_U64(netdev_open(nd, &loop), (uint64_t)VMM_ERR_SYS, "netdev_open");
+    CHECK(log_has("tcp-trace=/nonexistent/t.csv: No such file"), "%s", g_log);
+    free(nd);
+    nd = mk_netdev("user,id=n0,congestion=vegas");
+    netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
+    CHECK_U64(netdev_open(nd, &loop), (uint64_t)VMM_ERR_INVAL, "netdev_open");
+    CHECK(log_has("unknown congestion control 'vegas'"), "%s", g_log);
     free(nd);
 
     /* 文件大小的上限让第二条记录只写进去一部分，和磁盘写满一样 */

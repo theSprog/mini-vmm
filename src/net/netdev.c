@@ -29,7 +29,9 @@ void netdev_list_types(FILE *f)
     fprintf(f, "Available --netdev types:\n");
     for (i = 0; i < NR_TYPES; i++)
         fprintf(f, "  %-12s %s\n", netdev_types[i]->type, netdev_types[i]->help);
-    fprintf(f, "Every type takes pcap=FILE, which records the frames for tcpdump or Wireshark\n");
+    fprintf(f, "Every type takes pcap=FILE, which records the frames for tcpdump or Wireshark,\n"
+               "and the properties of a bad link in both directions: loss, duplicate, corrupt and "
+               "reorder\n(percent), delay (ms), rate (Mbit/s), queue (frames), seed\n");
 }
 
 static const struct netdev_ops *find_type(const char *arg, const char *type)
@@ -65,6 +67,19 @@ static int parse_pcap(struct netdev *nd, const struct opts *o)
         return VMM_ERR_INVAL;
     }
     memcpy(nd->pcap_path, path, strlen(path) + 1);
+    return VMM_OK;
+}
+
+/* 坏线路的每一帧都要是线上真实的一帧：vhost 不经过本进程，多个队列就不是一条线了 */
+static int parse_link(struct netdev *nd, const struct opts *o)
+{
+    if (link_parse(o, &nd->link, &nd->has_link) != VMM_OK)
+        return VMM_ERR_INVAL;
+    if (nd->has_link && (nd->vhost || nd->nr_queues > 1)) {
+        vmm_err("--netdev %s: the properties of a bad link work neither with vhost=on nor with "
+                "several queues", nd->arg);
+        return VMM_ERR_INVAL;
+    }
     return VMM_OK;
 }
 
@@ -111,6 +126,8 @@ int netdev_parse(const char *arg, struct netdev **out)
     r = ops->parse(nd, &o);
     if (r == VMM_OK)
         r = parse_pcap(nd, &o);
+    if (r == VMM_OK)
+        r = parse_link(nd, &o);
     if (r != VMM_OK) {
         free(nd);
         goto out;
@@ -398,6 +415,10 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
         pcap_close(&nd->pcap);
         return r;
     }
+    if (nd->has_link)
+        r = link_relay_open(&nd->relay, &nd->link, nd->id, nd->q[0].loop, hdr_len(nd), &fds[0]);
+    if (r != VMM_OK)
+        goto fail;
     for (i = 0; i < nd->nr_queues; i++)
         nd->q[i].fd = fds[i];
     for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
@@ -418,6 +439,8 @@ fail:
     if (nd->ops->close)
         nd->ops->close(nd);
     close_queues(nd);
+    link_relay_close(nd->relay);
+    nd->relay = NULL;
     pcap_close(&nd->pcap);
     return r;
 }
@@ -463,7 +486,8 @@ static uint8_t iov_byte(const struct iovec *iov, int iovcnt, size_t off)
 
 bool netdev_has_offload(const struct netdev *nd)
 {
-    return nd->ops->set_offload != NULL;
+    /* 没有分段的帧在坏线路上只会遇到一次丢失或损坏，而且一帧长过了线路的队列 */
+    return nd->ops->set_offload != NULL && !nd->has_link;
 }
 
 int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
@@ -562,6 +586,8 @@ void netdev_close(struct netdev *nd)
         nd->fe.close(nd->opaque);
     if (nd->ops->close)
         nd->ops->close(nd);
+    link_relay_close(nd->relay);
+    nd->relay = NULL;
     pcap_close(&nd->pcap);
     if (nd->q[0].fd < 0)
         return;

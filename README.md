@@ -19,6 +19,7 @@
 - PCI 总线：0xCF8/0xCFC 配置访问、host bridge、BAR 预分配与按 COMMAND/BAR 改写实时路由，DSDT 里的 PCI0 给出地址窗口和 `_PRT`，MP table 带同样的 INTx 路由；`--device pci-test` 挂一个演示用的测试设备
 - 全模拟网卡 e1000（82540EM）：`--netdev tap,id=n0,ifname=tap0 --device e1000,netdev=n0`，Linux 自带的 e1000 驱动直接可用，支持校验和 offload 与 TSO
 - 用户态网络：`--netdev user,id=n0` 代替 TAP，网线的另一端是 VMM 进程里的一个网关，不需要 root，也不用在 host 上建网卡，e1000 和 virtio-net 都能接。guest 用 DHCP 得到地址（从 `10.0.2.15` 起）、网关 `10.0.2.2` 和 DNS `10.0.2.3`，直接启动内核时加 `--append ip=dhcp` 就行。TCP、UDP、ping 和 traceroute 能到外面的主机，连不上时 guest 的程序得到和 host 上相同的原因；域名由 `10.0.2.3` 转给 host 当时用的 DNS 服务器，`10.0.2.2` 上的服务就是 host 自己 `127.0.0.1` 上的，host 的代理在 guest 里也用这个地址。ping 外面要求 host 上当前用户的组在 `sysctl net.ipv4.ping_group_range` 的范围里，不在时启动后第一次 ping 会有一条警告。退出时按层列出丢了多少帧、因为什么
+- 坏网线：任何一种 `--netdev` 都可以加上 `loss=`、`duplicate=`、`corrupt=`、`reorder=`（百分比）、`delay=`（毫秒，单程）、`rate=`（Mbit/s）和 `queue=`（瓶颈前面排得下多少帧），两个方向各自按 `seed=` 决定每一帧的命运，同一个种子每次一样。用它看协议怎样从丢包里恢复；`user` 另有 `congestion=cubic|reno` 和 `tcp-trace=FILE`，后者记下拥塞窗口的变化，`tools/tcp_plot.py` 把它（或者 `ss -ti` 的采样）画成图。只支持一对队列，不能和 `vhost=on` 一起用
 - 抓包：任何一种 `--netdev` 都可以加 `pcap=FILE`，把 guest 收发的帧存成 tcpdump、Wireshark 能打开的文件，运行中也能读。和 `vhost=on` 不能一起用，那时帧不经过 VMM，直接在 TAP 上抓
 - 全模拟 AHCI 磁盘控制器：`--drive id=d0,file=disk.img --device ahci,drive=d0`，后端是 raw 镜像，Linux 自带的 ahci 驱动直接可用，支持 NCQ（深度 32），能读写、能 `root=/dev/sda` 从盘启动
 - MSI：PCI 设备可以带单向量 MSI capability，AHCI 用上它，guest 关掉 MSI 时回到 INTx；guest 写进去的非法消息由 VMM 报出原因

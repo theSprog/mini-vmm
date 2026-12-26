@@ -7,12 +7,13 @@
 #ifndef NET_NETDEV_IMPL_H
 #define NET_NETDEV_IMPL_H
 
+#include "net/link_relay.h"
 #include "net/netdev.h"
 
 struct opts;
 
 /* 公共部分处理的属性，每种类型的 props 都以它们开头 */
-#define NETDEV_COMMON_PROPS  "type", "id", "pcap"
+#define NETDEV_COMMON_PROPS  "type", "id", "pcap", LINK_PROPS
 
 struct netdev_ops {
     const char *type;               /* --netdev 的第一个元素 */

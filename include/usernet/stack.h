@@ -206,6 +206,7 @@ struct usernet {
     uint16_t                  next_ip_id;               /* 下一个要分片的包的标识 */
     struct usernet_conn      *conns[TCP_TABLE_SIZE];    /* 见 tcp.h。NULL 表示空项 */
     size_t                    next_conn;                /* usernet_flush 从这一项开始 */
+    const struct tcp_cc_ops  *cc;                       /* 新连接用的拥塞控制算法 */
     bool                      link_full;                /* 最近的一帧对方收不下 */
 };
 

@@ -4,6 +4,7 @@ TCP = "src/usernet/tcp.c"
 INPUT = "src/usernet/tcp_input.c"
 OUTPUT = "src/usernet/tcp_output.c"
 HDR = "include/usernet/tcp.h"
+RANGES = "include/usernet/tcp_ranges.h"
 ARP = "src/usernet/arp.c"
 CORE = "src/usernet/usernet.c"
 STREAMS = "src/net/user_streams.c"
@@ -29,9 +30,9 @@ def e2e(name, breaks, file, old, new, case):
 MUTANTS = [
     # ---- 序号和环形缓冲 ----
     tcp("seq-lt-plain", "RFC 9293 3.4: sequence numbers compare modulo 2^32",
-        HDR, "    return (int32_t)(a - b) < 0;", "    return a < b;"),
+        RANGES, "    return (int32_t)(a - b) < 0;", "    return a < b;"),
     tcp("seq-le-plain", "RFC 9293 3.4: sequence numbers compare modulo 2^32",
-        HDR, "    return (int32_t)(a - b) <= 0;", "    return a <= b;"),
+        RANGES, "    return (int32_t)(a - b) <= 0;", "    return a <= b;"),
     tcp("ring-second-part", "the part past the end starts at the beginning",
         HDR, "(struct iovec){ r->mem, n - first }", "(struct iovec){ r->mem + 1, n - first }"),
 
@@ -51,16 +52,15 @@ MUTANTS = [
     tcp("mss-above-the-mtu", "a segment must fit into a frame",
         TCP, "seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS", "seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS + 4"),
     tcp("unknown-option-stops", "RFC 9293 MUST-6: unknown options are skipped",
-        INPUT, "            seg->wscale = value[0] < MAX_WSCALE ? value[0] : MAX_WSCALE;\n        }",
-        "            seg->wscale = value[0] < MAX_WSCALE ? value[0] : MAX_WSCALE;\n        } else {\n            return;\n        }"),
+        INPUT, "        parse_option(seg, *kind, value, ", "        if (*kind > TCP_OPT_TIMESTAMP)\n            return;\n        parse_option(seg, *kind, value, "),
     tcp("wscale-unlimited", "RFC 7323 2.3: not more than 14",
         INPUT, "value[0] < MAX_WSCALE ? value[0] : MAX_WSCALE", "value[0] & 31"),
     tcp("wscale-always-offered", "RFC 7323 2.2: only when the SYN had it",
-        OUTPUT, "c->rcv_shift ? sizeof(opt) : 4", "sizeof(opt)"),
+        OUTPUT, "    if (c->rcv_shift)\n        memcpy", "    memcpy"),
     tcp("wscale-always-used", "a guest without the option reads the field as it is",
         TCP, "seg->has_wscale ? TCP_WND_SHIFT : 0", "TCP_WND_SHIFT"),
     tcp("syn-ack-window-scaled", "RFC 7323 2.2: the window of a SYN is never scaled",
-        OUTPUT, "SYN | ACK, c->rcv_wnd, opt_len", "SYN | ACK, c->rcv_wnd >> c->rcv_shift, opt_len"),
+        OUTPUT, "SYN | ACK, c->rcv_wnd, p.len", "SYN | ACK, c->rcv_wnd >> c->rcv_shift, p.len"),
     tcp("window-not-scaled", "the guest multiplies what it reads",
         OUTPUT, "flags & RST ? 0 : c->rcv_wnd >> c->rcv_shift", "flags & RST ? 0 : c->rcv_wnd"),
     tcp("guest-window-not-scaled", "the guest has shifted what it says",
@@ -142,10 +142,7 @@ MUTANTS = [
     tcp("ack-of-the-future-silent", "the guest gets the right number",
         INPUT, "seg->ack, c->snd_una, c->snd_nxt);\n    c->ack_now = true;\n", "seg->ack, c->snd_una, c->snd_nxt);\n"),
     tcp("out-of-order-taken", "data after a gap must not be put in its place",
-        INPUT, "    if ((seg.len || seg.fin) && seg.seq != c->rcv_nxt) {", "    if (0) {"),
-    tcp("out-of-order-silent", "RFC 5681 4.2: the guest learns of the gap at once",
-        INPUT, "        un_drop(un, TCP_OUT_OF_ORDER, \"seq %u, want %u\", seg.seq, c->rcv_nxt);\n        c->ack_now = true;\n",
-        "        un_drop(un, TCP_OUT_OF_ORDER, \"seq %u, want %u\", seg.seq, c->rcv_nxt);\n"),
+        INPUT, "    if (gap) {\n        un->counters[USERNET_TCP_EARLY]++;\n        return false;\n    }\n", ""),
 
     # ---- 状态 ----
     tcp("fin-not-counted", "a FIN takes one number",
@@ -169,7 +166,7 @@ MUTANTS = [
 
     # ---- 接收窗口 ----
     tcp("window-stays-open", "the outside does not read, the guest must stop",
-        INPUT, "    c->rcv_wnd -= seg->len;\n", "    c->rcv_wnd -= seg->len / 2;\n"),
+        INPUT, "    c->rcv_wnd -= more;\n", "    c->rcv_wnd -= more / 2;\n"),
     tcp("window-never-reopens", "the outside reads again",
         OUTPUT, "        c->rcv_wnd = space;\n        c->ack_now = true;\n", "        c->ack_now = false;\n"),
     tcp("window-update-silent", "the guest waits for the news",
@@ -177,7 +174,7 @@ MUTANTS = [
     tcp("window-silly", "RFC 9293 MUST-39: the window moves by a segment",
         OUTPUT, "    if (space - c->rcv_wnd >= c->snd_mss || ", "    if (space > c->rcv_wnd || "),
     tcp("ack-per-segment", "RFC 9293 MUST-58: one ACK for a batch",
-        INPUT, "        process_text(c, &seg);\n", "        process_text(c, &seg), tcp_output(un, c);\n"),
+        INPUT, "    if (!process_text(un, c, &seg))\n        tcp_send_ack(un, c);\n    else if (", "    process_text(un, c, &seg);\n    tcp_send_ack(un, c);\n    if ("),
 
     # ---- 发送窗口 ----
     tcp("window-of-the-guest-ignored", "RFC 9293 3.8.6: not beyond the window",
@@ -185,29 +182,27 @@ MUTANTS = [
     tcp("window-shrinks-underflow", "a window may shrink below what is in flight",
         OUTPUT, "c->snd_wnd > in_flight ? c->snd_wnd - in_flight : 0", "c->snd_wnd - in_flight"),
     tcp("old-window-used", "RFC 9293 3.10.7.4: SND.WL1 and SND.WL2 guard it",
-        INPUT, "    if (seq_lt(seg->ack, c->snd_una) ||\n        !(", "    if (seq_lt(seg->ack, c->snd_una - (1u << 30)) ||\n        !(1 || "),
+        INPUT, "    if (!acked && (seq_lt(seg->ack, c->snd_una) || seq_lt(seg->seq, c->snd_wl1)))\n        return;\n", ""),
     tcp("small-window-used", "RFC 9293 MUST-38: sender side silly window avoidance",
-        OUTPUT, "    if (n == unsent)  ", "    if (n)  "),
+        OUTPUT, "    else if (n < c->snd_mss && n != unsent && ", "    else if (0 && "),
     tcp("small-buffer-waits", "rule (3): half of the largest window is enough",
-        OUTPUT, "    if (n && n >= c->snd_wnd_max / 2) ", "    if (0) "),
+        OUTPUT, "             n < c->snd_wnd_max / 2 &&  ", "  "),
     tcp("override-missing", "rule (4): somebody has to move at last",
-        OUTPUT, "        c->override_ms = un->now_ms + OVERRIDE_MS;\n", "        ;\n"),
-    tcp("override-deadline-missing", "nobody would wake up",
-        TCP, "            d = c->override_ms;\n", "            ;\n"),
+        OUTPUT, "    if (!c->probe_at_ms)\n        c->probe_at_ms = un->now_ms + tcp_rto(c);\n", ""),
     tcp("fin-past-the-window", "a FIN needs room in the window too",
         OUTPUT, "end == c->tx.len && end < c->snd_wnd", "end == c->tx.len"),
     tcp("fin-before-the-data", "the FIN is the last thing",
         OUTPUT, "c->eof && end == c->tx.len && ", "c->eof && "),
     tcp("push-missing", "RFC 9293 MUST-61: the last segment carries PSH",
-        OUTPUT, "len && off + len == c->tx.len ? PSH : 0", "0"),
+        OUTPUT, "data_end == fin_seq && data_end != start ? PSH : 0", "0"),
 
     # ---- 网线满了 ----
     tcp("refused-counts-as-sent", "a segment that did not leave was not sent",
-        OUTPUT, "        if (!send_segment(un, c, flags, off, len))\n            return false;\n", "        send_segment(un, c, flags, off, len);\n"),
+        OUTPUT, "    if (!send_range(un, c, c->snd_nxt, end))\n        return false;\n", "    send_range(un, c, c->snd_nxt, end);\n"),
     tcp("refused-ack-forgotten", "the guest waits for this ACK",
-        OUTPUT, "    if (!transmit(un, &p, &e, c->snd_nxt, c->rcv_nxt, flags | ACK,", "    c->ack_now = false;\n    if (!transmit(un, &p, &e, c->snd_nxt, c->rcv_nxt, flags | ACK,"),
+        OUTPUT, "    if (!transmit(un, &p, &e, seq, c->rcv_nxt, flags | ACK,", "    c->ack_now = false;\n    if (!transmit(un, &p, &e, seq, c->rcv_nxt, flags | ACK,"),
     tcp("refused-reset-forgotten", "a reset waits for the link too",
-        OUTPUT, "        if (!send_segment(un, c, RST, 0, 0))\n            return false;\n", "        send_segment(un, c, RST, 0, 0);\n"),
+        OUTPUT, "        if (!send_segment(un, c, RST, c->snd_nxt, 0))\n            return false;\n", "        send_segment(un, c, RST, c->snd_nxt, 0);\n"),
     tcp("full-link-unfair", "every connection gets its turn",
         TCP, "        if (un->link_full)\n            return;\n", "        if (un->link_full) {\n            un->next_conn = i;\n            return;\n        }\n"),
     tcp("unresolved-counts-as-sent", "only one packet waits for ARP",

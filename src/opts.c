@@ -203,6 +203,29 @@ int opts_get_uint(const struct opts *o, const char *key, unsigned min,
     return VMM_OK;
 }
 
+int opts_get_ppm(const struct opts *o, const char *key, uint32_t *out)
+{
+    const char *v = opts_get(o, key), *p = v;
+    uint32_t ppm = 0, unit = 10000;     /* 百分之一是一万个百万分之一 */
+
+    *out = 0;
+    if (!v)
+        return VMM_OK;
+    for (; *p >= '0' && *p <= '9' && ppm <= 100; p++)
+        ppm = ppm * 10 + (uint32_t)(*p - '0');
+    ppm *= 10000;
+    if (p != v && *p == '.')
+        for (p++; *p >= '0' && *p <= '9' && unit > 1; p++) {
+            unit /= 10;
+            ppm += (uint32_t)(*p - '0') * unit;
+        }
+    if (*p || p == v || p[-1] == '.' || ppm > 1000000)
+        return opts_fail(o, "property '%s' must be a percentage from 0 to 100 with at most four "
+                         "decimals, not '%s'", key, v);
+    *out = ppm;
+    return VMM_OK;
+}
+
 int opts_parse_size(const char *s, uint64_t *out)
 {
     unsigned long long v;
@@ -269,7 +292,7 @@ bool opts_id_wellformed(const char *id)
 
 int opts_check_keys(const struct opts *o, const char *const allowed[])
 {
-    char list[256];
+    char list[512];
     size_t n = 0;
     int i, j;
 

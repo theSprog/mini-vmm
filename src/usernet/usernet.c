@@ -4,6 +4,7 @@
 #include <arpa/inet.h>
 
 #include "usernet/stack.h"
+#include "usernet/tcp_cc.h"
 
 const uint8_t un_gateway_mac[ETH_ALEN] = { 0x52, 0x55, 10, 0, 2, 2 };
 const uint8_t un_broadcast_mac[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
@@ -17,7 +18,17 @@ struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, 
     un->name = name;
     un->ops = ops;
     un->opaque = opaque;
+    un->cc = &tcp_cc_cubic;
     return un;
+}
+
+bool usernet_set_congestion(struct usernet *un, const char *name)
+{
+    const struct tcp_cc_ops *cc = tcp_cc_find(name);
+
+    if (cc)
+        un->cc = cc;
+    return cc != NULL;
 }
 
 void usernet_destroy(struct usernet *un)

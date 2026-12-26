@@ -42,6 +42,7 @@ struct netdev_user {
     int             timer_fd;
     uint64_t        armed_ms;   /* timer_fd 会在这时报告，UINT64_MAX 表示没有设 */
     struct user_sockets sockets;
+    FILE           *trace;      /* tcp-trace=，没给时是 NULL */
     size_t          hdr_len;    /* 每帧前面 virtio 网络头的长度，没有时是 0 */
     /* 比最长的帧多一个字节：读满了就说明帧太长，协议栈会按长度丢掉它。网络头的长度是 4 的
      * 倍数，所以有没有它都不影响帧的对齐 */
@@ -50,13 +51,31 @@ struct netdev_user {
 
 _Static_assert(NETDEV_VNET_HDR_LEN % 4 == 0, "frame alignment with a virtio net header");
 
-static const char *const user_props[] = { NETDEV_COMMON_PROPS, NULL };
+static const char *const user_props[] = { NETDEV_COMMON_PROPS, "congestion", "tcp-trace", NULL };
+
+/* 取一个字符串属性，没给时是空串 */
+static int copy_prop(const struct netdev *nd, const struct opts *o, const char *key, char *dst,
+                     size_t size)
+{
+    const char *v = opts_get(o, key);
+
+    if (!v)
+        return VMM_OK;
+    if (!v[0] || strlen(v) >= size) {
+        vmm_err("--netdev %s: %s must have 1 to %zu characters", nd->arg, key, size - 1);
+        return VMM_ERR_INVAL;
+    }
+    memcpy(dst, v, strlen(v) + 1);
+    return VMM_OK;
+}
 
 static int user_parse(struct netdev *nd, const struct opts *o)
 {
-    (void)nd;
-    (void)o;
-    return VMM_OK;
+    if (copy_prop(nd, o, "congestion", nd->user_opts.congestion,
+                  sizeof(nd->user_opts.congestion)) != VMM_OK)
+        return VMM_ERR_INVAL;
+    return copy_prop(nd, o, "tcp-trace", nd->user_opts.trace_path,
+                     sizeof(nd->user_opts.trace_path));
 }
 
 /* 协议栈生成了一帧。校验和总是已经算好、长度不超过 MTU，所以网络头全 0 就对 */
@@ -99,6 +118,19 @@ static uint32_t user_resolver(void *opaque)
     return resolver_ipv4(RESOLVER_CONF);
 }
 
+/* 每行一条，tools/tcp_plot.py 把它画成图 */
+static void user_tcp_sample(void *opaque, const struct usernet_tcp_sample *s)
+{
+    struct netdev_user *u = opaque;
+
+    if (!u->trace)
+        return;
+    fprintf(u->trace, "%llu,%u-%u.%u.%u.%u:%u,%s,%u,%u,%u,%u,%u,%.1f,%u\n",
+            (unsigned long long)s->now_ms, s->guest_port, s->peer >> 24, s->peer >> 16 & 255,
+            s->peer >> 8 & 255, s->peer & 255, s->peer_port, s->event, s->acked, s->cwnd,
+            s->ssthresh, s->pipe, s->snd_wnd, s->srtt_ms, s->rto_ms);
+}
+
 static const struct usernet_ops user_stack_ops = {
     .output   = user_output,
     .open     = user_flow_open,
@@ -110,6 +142,7 @@ static const struct usernet_ops user_stack_ops = {
     .shutdown = user_stream_shutdown,
     .hangup   = user_stream_hangup,
     .resolver = user_resolver,
+    .tcp_sample = user_tcp_sample,
 };
 
 /* 协议栈要等的时刻提前了才重新设定时器。推后了不管：每个包都会让一条流的时限推后，到时候白醒一次
@@ -185,7 +218,27 @@ static void user_free(struct netdev_user *u)
     if (u->timer_fd >= 0)
         close(u->timer_fd);
     usernet_destroy(u->stack);
+    if (u->trace && fclose(u->trace) != 0)
+        vmm_err("netdev %s: the TCP trace is incomplete: %s", u->id, strerror(errno));
     free(u);
+}
+
+static int user_configure(struct netdev_user *u, const char *congestion, const char *trace_path)
+{
+    if (congestion[0] && !usernet_set_congestion(u->stack, congestion)) {
+        vmm_err("netdev %s: unknown congestion control '%s' (valid: cubic, reno)", u->id,
+                congestion);
+        return VMM_ERR_INVAL;
+    }
+    if (!trace_path[0])
+        return VMM_OK;
+    u->trace = fopen(trace_path, "we");
+    if (!u->trace) {
+        vmm_err("netdev %s: tcp-trace=%s: %s", u->id, trace_path, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    fputs("ms,connection,event,acked,cwnd,ssthresh,pipe,snd_wnd,srtt_ms,rto_ms\n", u->trace);
+    return VMM_OK;
 }
 
 /* 失败时已经登记的不用去掉：打开失败时整个 VMM 不会启动，事件循环不会运行 */
@@ -193,9 +246,6 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
 {
     int sv[2], r;
 
-    u->stack = usernet_create(u->id, &user_stack_ops, u);
-    if (!u->stack)
-        return VMM_ERR_NOMEM;
     u->loop = loop;
     u->sockets = (struct user_sockets){
         .id = u->id, .loop = loop, .stack = u->stack, .flush = user_flush, .opaque = u,
@@ -232,7 +282,11 @@ static int user_open(struct netdev *nd, int *fds)
     u->id = nd->id;
     u->hdr_len = nd->fe.vnet_hdr ? NETDEV_VNET_HDR_LEN : 0;
     u->fd = u->timer_fd = -1;
-    r = user_start(u, nd->q[0].loop, &fds[0]);
+    u->stack = usernet_create(u->id, &user_stack_ops, u);
+    r = u->stack ? user_configure(u, nd->user_opts.congestion, nd->user_opts.trace_path)
+                 : VMM_ERR_NOMEM;
+    if (r == VMM_OK)
+        r = user_start(u, nd->q[0].loop, &fds[0]);
     if (r != VMM_OK) {
         user_free(u);
         return r;
@@ -277,7 +331,8 @@ static void user_close(struct netdev *nd)
 const struct netdev_ops netdev_user_ops = {
     .type  = "user",
     .help  = "a gateway inside this process at 10.0.2.2 with DHCP and DNS, TCP, UDP and ping "
-             "reach other hosts, no privileges needed; properties: id",
+             "reach other hosts, no privileges needed; properties: id, "
+             "congestion (cubic or reno), tcp-trace (CSV file)",
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,

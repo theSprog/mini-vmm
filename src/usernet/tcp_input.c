@@ -1,7 +1,7 @@
 /* src/usernet/tcp_input.c — 收到一个段（RFC 9293 3.10.7 SEGMENT ARRIVES）
  *
- * 这里只改连接的状态和缓冲。要发的 ACK 记在 ack_now，由 un_tcp_flush 在这一批帧都处理完之后发，
- * 于是连续到的几个段只引出一个 ACK（RFC 9293 MUST-58、MUST-59）。
+ * 这里只改连接的状态和缓冲。要发的 ACK 记在 ack_now，由 usernet_flush 在这一批帧都处理完之后发，
+ * 于是连续到的几个段只引出一个 ACK（RFC 9293 MUST-58、MUST-59）。次序乱了的段除外。
  */
 #include <arpa/inet.h>
 
@@ -18,6 +18,34 @@
 /* 首部                                                                */
 /* ------------------------------------------------------------------ */
 
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
+}
+
+static void parse_option(struct tcp_seg *seg, uint8_t kind, const uint8_t *value, size_t len)
+{
+    size_t i;
+
+    if (kind == TCP_OPT_MSS && len == 2) {
+        seg->mss = (uint16_t)(value[0] << 8 | value[1]);
+    } else if (kind == TCP_OPT_WSCALE && len == 1) {
+        seg->has_wscale = true;
+        seg->wscale = value[0] < MAX_WSCALE ? value[0] : MAX_WSCALE;
+    } else if (kind == TCP_OPT_SACK_OK && len == 0) {
+        seg->sack_ok = true;
+    } else if (kind == TCP_OPT_TIMESTAMP && len == 8) {
+        seg->has_ts = true;
+        seg->ts_val = get32(value);
+        seg->ts_ecr = get32(value + 4);
+    } else if (kind == TCP_OPT_SACK && len % 8 == 0) {
+        /* 选项一共 40 个字节，放不下比 TCP_MAX_SACKS 更多的 */
+        for (i = 0; i < len / 8 && i < TCP_MAX_SACKS; i++)
+            seg->sacks[i] = (struct tcp_range){ get32(value + 8 * i), get32(value + 8 * i + 4) };
+        seg->nr_sacks = (unsigned)i;
+    }
+}
+
 /* 不认识的选项跳过去（RFC 9293 MUST-6）。长度不对的话，后面的边界都不可信了，到此为止 */
 static void parse_options(struct tcp_seg *seg, struct rx_pkt o)
 {
@@ -32,12 +60,7 @@ static void parse_options(struct tcp_seg *seg, struct rx_pkt o)
         value = rx_pull(&o, *len - 2u);
         if (!value)
             return;
-        if (*kind == TCP_OPT_MSS && *len == 4) {
-            seg->mss = (uint16_t)(value[0] << 8 | value[1]);
-        } else if (*kind == TCP_OPT_WSCALE && *len == 3) {
-            seg->has_wscale = true;
-            seg->wscale = value[0] < MAX_WSCALE ? value[0] : MAX_WSCALE;
-        }
+        parse_option(seg, *kind, value, *len - 2u);
     }
 }
 
@@ -76,6 +99,11 @@ static const struct tcphdr *tcp_parse(struct usernet *un, struct rx_pkt p,
     if (seg->mss < MIN_MSS)
         seg->mss = MIN_MSS;
     return t;
+}
+
+static uint32_t seg_window(const struct usernet_conn *c, const struct tcp_seg *seg)
+{
+    return (uint32_t)seg->wnd << c->snd_shift;
 }
 
 /* SEG.LEN，SYN 和 FIN 各占一个序号 */
@@ -193,16 +221,34 @@ static bool take_ack(struct usernet_conn *c, const struct tcp_seg *seg)
     return fin;
 }
 
-/* 用这个段里的窗口。次序乱了的话，旧的段里是旧的窗口，不能用它盖掉新的 */
-static void take_window(struct usernet_conn *c, const struct tcp_seg *seg)
+/* 时间戳比收过的旧，说明这个段在路上耽搁了很久，序号可能已经绕过一圈，看着在窗口里也不能要（PAWS，
+ * RFC 7323 5.3）。商定了要带却没有带的也不要，否则这里的检查就漏了一个口子（3.2） */
+static bool check_timestamp(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
 {
-    if (seq_lt(seg->ack, c->snd_una) ||
-        !(seq_lt(c->snd_wl1, seg->seq) ||
-          (c->snd_wl1 == seg->seq && seq_le(c->snd_wl2, seg->ack))))
+    if (!c->ts_ok || seg->rst || (seg->has_ts && seq_le(c->ts_recent, seg->ts_val)))
+        return true;
+    un_drop(un, TCP_UNACCEPTABLE, "timestamp %u, had %u", seg->has_ts ? seg->ts_val : 0,
+            c->ts_recent);
+    if (seg->has_ts)
+        c->ack_now = true;
+    return false;
+}
+
+/* 用这个段里的窗口，acked 是它新确认了多少。次序乱了的话，旧的段里是旧的窗口，不能用它盖掉新的。
+ *
+ * RFC 9293 3.10.7.4 只按序号判断新旧。guest 超时之后从头重发时序号变小，确认却向前走了，照那里的规则
+ * 会留着旧的窗口、又把它挪到新的确认号后面，于是发得比 guest 允许的多。所以确认了新内容的一定用 */
+static void take_window(struct usernet_conn *c, const struct tcp_seg *seg, uint32_t acked)
+{
+    if (!acked && (seq_lt(seg->ack, c->snd_una) || seq_lt(seg->seq, c->snd_wl1)))
         return;
-    c->snd_wnd = (uint32_t)seg->wnd << c->snd_shift;
+    /* 窗口打开了，不用再问 */
+    if (seg_window(c, seg) > c->snd_wnd && c->snd_una == c->snd_nxt) {
+        c->probe_at_ms = 0;
+        c->backoff = 0;
+    }
+    c->snd_wnd = seg_window(c, seg);
     c->snd_wl1 = seg->seq;
-    c->snd_wl2 = seg->ack;
     if (c->snd_wnd > c->snd_wnd_max)
         c->snd_wnd_max = c->snd_wnd;
 }
@@ -210,18 +256,20 @@ static void take_window(struct usernet_conn *c, const struct tcp_seg *seg)
 /* 第五步的后一半：按确认号转移状态 */
 static void process_ack(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
 {
+    uint32_t acked = seq_lt(c->snd_una, seg->ack) ? seg->ack - c->snd_una : 0;
     bool fin_acked = false;
 
     if (c->state == TCPS_SYN_RECEIVED) {
         c->snd_una = seg->ack;
         c->snd_wl1 = seg->seq;
-        c->snd_wl2 = seg->ack;
         un->counters[USERNET_TCP_CONNECTED]++;
+        tcp_recovery_start(un, c, seg);
         tcp_set_state(un, c, TCPS_ESTABLISHED);
-    } else if (seq_lt(c->snd_una, seg->ack)) {
-        fin_acked = take_ack(c, seg);
+    } else if (seq_le(c->snd_una, seg->ack)) {
+        fin_acked = acked && take_ack(c, seg);
+        tcp_acked(un, c, seg, acked, seg_window(c, seg) == c->snd_wnd);
     }
-    take_window(c, seg);
+    take_window(c, seg, acked);
     if (!fin_acked)
         return;
     if (c->state == TCPS_FIN_WAIT_1)
@@ -232,13 +280,32 @@ static void process_ack(struct usernet *un, struct usernet_conn *c, const struct
         tcp_set_state(un, c, TCPS_CLOSED);
 }
 
-/* 第七步。URG（第六步）不用处理：紧急数据本来就在字节流里，和别的数据一起到达外面 */
-static void process_text(struct usernet_conn *c, const struct tcp_seg *seg)
+/* 第七步。URG（第六步）不用处理：紧急数据本来就在字节流里，和别的数据一起到达外面。返回 false 表示
+ * 前面缺了一段 */
+static bool process_text(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
 {
-    ring_put(&c->rx, seg->data, seg->len);
-    c->rcv_nxt += seg->len;
-    c->rcv_wnd -= seg->len;
-    c->ack_now = true;
+    uint32_t gap = seg->seq - c->rcv_nxt, end = seg->seq + seg->len, more;
+
+    if (gap && seg->len && !tcp_ranges_add(&c->early, seg->seq, end)) {
+        un_drop(un, TCP_OUT_OF_ORDER, "seq %u, want %u", seg->seq, c->rcv_nxt);
+        return false;
+    }
+    ring_write(&c->rx, gap, seg->data, seg->len);
+    if (seg->fin) {
+        c->fin_early = true;
+        c->fin_seq = end;
+    }
+    if (gap) {
+        un->counters[USERNET_TCP_EARLY]++;
+        return false;
+    }
+    /* 补上了缺口的话，和后面先到的连成了一片 */
+    more = tcp_ranges_skip(&c->early, end) - c->rcv_nxt;
+    c->rcv_nxt += more;
+    c->rx.len += more;
+    c->rcv_wnd -= more;
+    tcp_ranges_drop_below(&c->early, c->rcv_nxt);
+    return true;
 }
 
 /* 第八步 */
@@ -257,6 +324,13 @@ static void process_fin(struct usernet *un, struct usernet_conn *c)
 
 static void segment_arrives(struct usernet *un, struct usernet_conn *c, struct tcp_seg seg)
 {
+    /* guest 没有收到 SYN,ACK */
+    if (c->state == TCPS_SYN_RECEIVED && seg.syn && seg.seq == c->irs) {
+        c->rxt_now = true;
+        return;
+    }
+    if (!check_timestamp(un, c, &seg))
+        return;
     if (!in_window(c, &seg)) {
         un_drop(un, TCP_UNACCEPTABLE, "seq %u length %u, want %u", seg.seq, seg_len(&seg),
                 c->rcv_nxt);
@@ -281,19 +355,21 @@ static void segment_arrives(struct usernet *un, struct usernet_conn *c, struct t
     }
     if (!seg.has_ack || !check_ack(un, c, &seg))
         return;
+    /* 回给 guest 的是它最近一个没有缺口的段里的时间戳（RFC 7323 4.3） */
+    if (seq_le(seg.seq, c->last_ack_sent))
+        c->ts_recent = seg.ts_val;
     trim(c, &seg);
     process_ack(un, c, &seg);
     if (c->fin_received || c->state == TCPS_CLOSED)
         return;
-    if ((seg.len || seg.fin) && seg.seq != c->rcv_nxt) {
-        /* 前面缺了一段。不留着它，立刻回 ACK，guest 从缺的地方开始重发 */
-        un_drop(un, TCP_OUT_OF_ORDER, "seq %u, want %u", seg.seq, c->rcv_nxt);
-        c->ack_now = true;
+    if (!seg.len && !seg.fin)
         return;
-    }
-    if (seg.len)
-        process_text(c, &seg);
-    if (seg.fin)
+    c->ack_now = true;
+    /* 前面缺了一段的话，每来一个段都要立刻回一个 ACK，不和别的合并：guest 从 ACK 的个数和里面的 SACK
+     * 判断丢了什么（RFC 5681 4.2）。网线满了发不出去也没关系，欠着的那个还会发 */
+    if (!process_text(un, c, &seg))
+        tcp_send_ack(un, c);
+    else if (c->fin_early && c->fin_seq == c->rcv_nxt)
         process_fin(un, c);
 }
 

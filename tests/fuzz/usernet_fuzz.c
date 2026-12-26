@@ -15,7 +15,8 @@
  *   4. 交给 host 的数据报和连接只发往外面的主机、127.0.0.1 或 DNS 服务器，开着的 socket 有上限，
  *      销毁之后一个不剩；
  *   5. TCP 两个方向的内容不多、不少、不乱：每个字节的值由它的位置决定（见 stream_byte），位置错一个
- *      就对不上。发给 guest 的段首尾相接，通告过的窗口不收回（RFC 9293 3.8.6）。
+ *      就对不上。发给 guest 的段可以重复，但是不跳过、不超出 guest 给过的窗口；SACK 只报告确认号
+ *      和窗口右边界之间的；通告过的窗口不收回（RFC 9293 3.8.6）。
  *
  * 输入格式：一条记录接一条记录，直到数据用完
  *   [0]      标志，见 enum
@@ -25,7 +26,7 @@
  *
  * 校验和是 fuzz 过不去的坎：随机改一个字节几乎总是先被它挡住。标志可以让 harness 在喂进去之前
  * 重新填好校验和，后面的代码才走得到；不修的那一半仍然覆盖校验和检查本身。TCP 的初始序号是同样的
- * 坎，F_RELATIVE 让首部里的序号和确认号从这条连接现在的位置算起。
+ * 坎，F_RELATIVE 让首部和 SACK 里的序号、确认号从这条连接现在的位置算起。
  */
 #include <errno.h>
 #include <stdarg.h>
@@ -48,8 +49,8 @@ enum {
     F_FIX_IP    = 1,            /* 填好 IPv4 首部的校验和 */
     F_FIX_UPPER = 2,            /* 填好 IPv4 里面的内容的校验和，不是 UDP 和 TCP 的都按 ICMP */
     F_REFUSE    = 4,            /* 输出的帧对方都收不下 */
-    F_LATER     = 8,            /* 离上一帧过了这么久：一秒，或者（加上下一位）一分钟 */
-    F_MUCH      = 16,
+    F_LATER     = 8,            /* 离上一帧过了这么久：一秒，加上下一位是一分钟 */
+    F_MUCH      = 16,           /* 只有它时是 50 毫秒，一次往返 */
     F_HOST      = 32,           /* 内容来自外面，不是 guest 的帧 */
     F_NO_SOCKET = 64,           /* host 开不了 socket */
     F_SEND_FAIL = 128,          /* 发送或者开始连接失败，原因由内容的长度决定 */
@@ -139,13 +140,18 @@ struct usernet_stream {
     uint32_t readable, writable;        /* 还能读、写多少字节 */
     uint32_t nr_read;
     uint32_t next_seq;                  /* 下一个写进来的字节在 guest 那里的序号 */
+    uint8_t  key[12];                   /* 同 tcp_model */
+    uint8_t  guest_shift;               /* guest 的 SYN 里的窗口移位 */
 };
 
 static struct usernet_stream streams[MAX_SOCKETS];
-/* guest 正在发的这个 SYN 的序号 */
+/* guest 正在发的这个 SYN：它的序号，它属于哪条连接，窗口的移位 */
 static uint32_t syn_seq;
+static uint8_t syn_key[12], syn_shift;
 /* guest 用分片发过 TCP：内容不是 stream_byte 填的，写给 host 的就不检查了 */
 static bool tcp_in_fragments;
+
+static void forget_model(const uint8_t key[12]);
 
 static struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
                                            struct usernet_conn *c, int *err)
@@ -162,7 +168,11 @@ static struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t
     for (i = 0; i < MAX_SOCKETS && streams[i].conn; i++)
         ;
     ENSURE(i < MAX_SOCKETS);
-    streams[i] = (struct usernet_stream){ .conn = c, .next_seq = syn_seq + 1 };
+    streams[i] = (struct usernet_stream){
+        .conn = c, .next_seq = syn_seq + 1, .guest_shift = syn_shift,
+    };
+    memcpy(streams[i].key, syn_key, 12);
+    forget_model(syn_key);
     return &streams[i];
 }
 
@@ -302,13 +312,14 @@ static void check_icmp(const uint8_t *ip, const uint8_t *p, size_t len)
     ENSURE(p[8] >> 4 == 4 && !memcmp(p + 8 + 12, ip + 16, 4));
 }
 
-/* 从协议栈发出的段里看到的一条连接 */
+/* 从双方的段里看到的一条连接 */
 struct tcp_model {
     uint8_t  key[12];                   /* 协议栈的地址、guest 的地址、两个端口 */
     bool     used;
-    uint32_t iss, next;                 /* 协议栈的初始序号，下一个段应该从哪里开始 */
+    uint32_t iss, next;                 /* 协议栈的初始序号，下一个新的字节的序号 */
     uint32_t acked, edge;               /* 它的确认号，窗口的右边界 */
-    uint8_t  shift;
+    uint32_t guest_edge;                /* guest 给过的窗口最远到哪里 */
+    uint8_t  shift, guest_shift;
 };
 
 static struct tcp_model models[MAX_SOCKETS];
@@ -329,13 +340,40 @@ static struct tcp_model *find_model(const uint8_t key[12])
     return NULL;
 }
 
-/* SYN,ACK：一条新的连接。装不下时最早的让位，它之后的段就不检查了 */
-static void check_syn_ack(const uint8_t key[12], const uint8_t *p, size_t hdr, size_t len)
+/* 同样的地址和端口上开始了新的一条连接 */
+static void forget_model(const uint8_t key[12])
 {
     struct tcp_model *m = find_model(key);
+
+    if (m)
+        m->used = false;
+}
+
+/* 段的第一个种类为 kind、长度为 len（0 表示不限）的选项，没有就是 NULL */
+static uint8_t *find_option(uint8_t *p, size_t hdr, uint8_t kind, uint8_t len)
+{
     size_t i;
 
+    for (i = 20; i < hdr && p[i]; i += p[i] == 1 ? 1 : p[i + 1]) {
+        if (p[i] == 1)
+            continue;
+        if (i + 1 >= hdr || p[i + 1] < 2 || i + p[i + 1] > hdr)
+            return NULL;
+        if (p[i] == kind && (!len || p[i + 1] == len))
+            return p + i;
+    }
+    return NULL;
+}
+
+/* SYN,ACK：一条新的连接，或者重发的。装不下时最早的让位，它之后的段就不检查了 */
+static void check_syn_ack(const uint8_t key[12], uint8_t *p, size_t hdr, size_t len)
+{
+    struct tcp_model *m = find_model(key);
+    const uint8_t *scale = find_option(p, hdr, 3, 3);
+
     ENSURE(len == hdr && hdr >= 24 && p[20] == 2 && p[21] == 4 && rd16(p + 22) == 1460);
+    if (m && m->iss == rd32(p + 4) && m->acked == rd32(p + 8))
+        return;
     if (flags & F_REFUSE)
         return;
     if (!m)
@@ -343,19 +381,33 @@ static void check_syn_ack(const uint8_t key[12], const uint8_t *p, size_t hdr, s
     *m = (struct tcp_model){
         .used = true, .iss = rd32(p + 4), .next = rd32(p + 4) + 1,
         .acked = rd32(p + 8), .edge = rd32(p + 8) + rd16(p + 14),
+        .guest_edge = rd32(p + 4) + 1,
+        .shift = scale ? scale[2] : 0,
     };
+    for (size_t i = 0; scale && i < MAX_SOCKETS; i++)
+        if (streams[i].conn && !memcmp(streams[i].key, key, 12))
+            m->guest_shift = streams[i].guest_shift;
     memcpy(m->key, key, 12);
-    for (i = 24; i + 2 < hdr; i++)
-        if (p[i] == 3 && p[i + 1] == 3) {
-            m->shift = p[i + 2];
-            break;
-        }
 }
 
-static void check_tcp(const uint8_t *ip, const uint8_t *p, size_t len)
+/* 报告的每一段都是收下了、但是前面还有缺口的 */
+static void check_sack(uint8_t *p, size_t hdr, uint32_t ack, uint32_t edge)
+{
+    const uint8_t *o = find_option(p, hdr, 5, 0);
+    size_t i;
+
+    ENSURE(!o || (o[1] > 2 && o[1] % 8 == 2));
+    for (i = 2; o && i < o[1]; i += 8) {
+        uint32_t start = rd32(o + i) - ack, end = rd32(o + i + 4) - ack;
+
+        ENSURE(0 < start && start < end && end <= edge - ack);
+    }
+}
+
+static void check_tcp(const uint8_t *ip, uint8_t *p, size_t len)
 {
     size_t hdr = (p[12] >> 4) * 4u, i;
-    uint32_t seq = rd32(p + 4), edge;
+    uint32_t seq = rd32(p + 4), edge, end;
     struct tcp_model *m;
     uint8_t key[12];
 
@@ -374,19 +426,22 @@ static void check_tcp(const uint8_t *ip, const uint8_t *p, size_t len)
         check_syn_ack(key, p, hdr, len);
         return;
     }
-    ENSURE(hdr == 20);
-    if (!m)
+    if (!m || tcp_in_fragments)
         return;
-    ENSURE(seq == m->next);
+    end = seq + (uint32_t)(len - hdr) + (p[13] & 1);
+    ENSURE((int32_t)(seq - m->iss) >= 0 && (int32_t)(m->next - seq) >= 0);
+    ENSURE(end == seq || (int32_t)(m->guest_edge - end) >= 0);
     for (i = hdr; i < len; i++)
         ENSURE(p[i] == stream_byte(seq + (uint32_t)(i - hdr) - m->iss - 1));
     edge = rd32(p + 8) + ((uint32_t)rd16(p + 14) << m->shift);
     ENSURE((int32_t)(rd32(p + 8) - m->acked) >= 0);
     /* 首部里的窗口以 2^shift 字节为单位，去掉的零头会让右边界看上去退回一点（RFC 7323 2.4） */
     ENSURE((int32_t)(edge - m->edge) > -(1 << m->shift));
+    check_sack(p, hdr, rd32(p + 8), edge + (1u << m->shift));
     if (flags & F_REFUSE)
         return;
-    m->next = seq + (uint32_t)(len - hdr) + (p[13] & 1);
+    if ((int32_t)(end - m->next) > 0)
+        m->next = end;
     m->acked = rd32(p + 8);
     m->edge = edge;
 }
@@ -401,7 +456,7 @@ static bool check_fragment(const uint8_t *ip, size_t len)
     return off == 0;
 }
 
-static void check_upper(const uint8_t *ip, const uint8_t *p, size_t len, bool broadcast)
+static void check_upper(const uint8_t *ip, uint8_t *p, size_t len, bool broadcast)
 {
     if (ip[9] == 1) {
         check_icmp(ip, p, len);
@@ -418,11 +473,12 @@ static void check_upper(const uint8_t *ip, const uint8_t *p, size_t len, bool br
 
 static bool check_output(void *opaque, const uint8_t *f, size_t len)
 {
-    const uint8_t *p = f + 14;
+    uint8_t copy[USERNET_FRAME_MAX], *p = copy;
     size_t total;
 
     (void)opaque;
     ENSURE(len >= 60 && len <= USERNET_FRAME_MAX);
+    memcpy(copy, f + 14, len - 14);
     ENSURE(!memcmp(f + 6, gateway_mac, 6));
     if (rd16(f + 12) == ETH_P_ARP) {
         static const uint8_t fixed[6] = { 0, 1, 8, 0, 6, 4 };
@@ -433,7 +489,7 @@ static bool check_output(void *opaque, const uint8_t *f, size_t len)
         /* 问的时候广播，答的时候只给问的人 */
         ENSURE((f[0] & 1) == (rd16(p + 6) == 1));
         check_peer(p + 24, rd16(p + 6) == 2);
-        check_zero(p + 28, f + len);
+        check_zero(p + 28, p + len - 14);
         return !(flags & F_REFUSE);
     }
     ENSURE(rd16(f + 12) == ETH_P_IP);
@@ -452,7 +508,7 @@ static bool check_output(void *opaque, const uint8_t *f, size_t len)
         outputs++;
         check_upper(p, p + 20, total - 20, f[0] & 1);
     }
-    check_zero(p + total, f + len);
+    check_zero(p + total, p + len - 14);
     ENSURE(len == 60 || total == len - 14);
     return !(flags & F_REFUSE);
 }
@@ -476,24 +532,40 @@ static void add32(uint8_t *field, uint32_t n)
     field[3] = (uint8_t)n;
 }
 
+/* guest 给了窗口。它的段不一定会被接受，所以这是上限 */
+static void widen_window(struct tcp_model *m, const uint8_t *p)
+{
+    uint32_t ack = rd32(p + 8), edge = ack + ((uint32_t)rd16(p + 14) << m->guest_shift);
+
+    if ((p[13] & 16) && ack - m->iss <= m->next - m->iss && (int32_t)(edge - m->guest_edge) > 0)
+        m->guest_edge = edge;
+}
+
 /* 把 guest 的一个段变成它此刻真的可能发出的：序号按 F_RELATIVE 换算，内容按位置填好 */
 static void fix_tcp(const uint8_t *ip, uint8_t *p, size_t len)
 {
     size_t hdr = (p[12] >> 4) * 4u, i;
     struct tcp_model *m;
-    uint8_t key[12];
+    uint8_t *o;
 
     if (hdr < 20 || hdr > len)
         return;
-    memcpy(key, ip + 16, 4);
-    memcpy(key + 4, ip + 12, 4);
-    memcpy(key + 8, p + 2, 2);
-    memcpy(key + 10, p, 2);
-    m = find_model(key);
+    memcpy(syn_key, ip + 16, 4);
+    memcpy(syn_key + 4, ip + 12, 4);
+    memcpy(syn_key + 8, p + 2, 2);
+    memcpy(syn_key + 10, p, 2);
+    o = find_option(p, hdr, 3, 3);
+    syn_shift = !o ? 0 : o[2] > 14 ? 14 : o[2];
+    m = find_model(syn_key);
     if (m && (flags & F_RELATIVE)) {
         add32(p + 4, m->acked);
         add32(p + 8, m->next);
+        o = find_option(p, hdr, 5, 0);
+        for (i = 2; o && i + 4 <= o[1]; i += 4)
+            add32(o + i, m->next);
     }
+    if (m)
+        widen_window(m, p);
     syn_seq = rd32(p + 4);
     /* SYN 自己占一个序号，内容排在它后面 */
     for (i = hdr; i < len; i++)
@@ -650,6 +722,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
             input_len = size;
         if (flags & F_LATER)
             now += flags & F_MUCH ? 60000 : 1000;
+        else if (flags & F_MUCH)
+            now += 50;
         usernet_set_time(un, now);
         usernet_expire(un);
         ENSURE(usernet_deadline(un) > now);

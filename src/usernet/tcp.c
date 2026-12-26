@@ -64,6 +64,7 @@ static void free_buffers(struct usernet_conn *c)
 void tcp_abort(struct usernet *un, struct usernet_conn *c, bool tell_guest)
 {
     un->counters[USERNET_TCP_ABORTED]++;
+    c->rto_at_ms = c->probe_at_ms = 0;
     hang_up(un, c, true);
     tcp_set_state(un, c, TCPS_CLOSED);
     c->rst_now = tell_guest;
@@ -77,11 +78,11 @@ static void reap(struct usernet *un, size_t i)
 
     if (c->stream && c->eof && c->shut)
         hang_up(un, c, false);
-    if (c->stream || c->rst_now)
+    if (c->stream)
         return;
     if (c->state == TCPS_CLOSED || c->state == TCPS_TIME_WAIT)
         free_buffers(c);
-    if (c->state == TCPS_CLOSED) {
+    if (c->state == TCPS_CLOSED && !c->rst_now) {
         un->counters[USERNET_TCP_CLOSED]++;
         free(c);
         un->conns[i] = NULL;
@@ -183,10 +184,13 @@ void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, ui
         .state = TCPS_LISTEN,
         .guest = ip->src, .guest_port = sport, .peer = ip->dst, .peer_port = dport,
         .iss = iss,
-        .snd_mss = seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS,
+        /* MSS 不算选项（RFC 9293 3.7.1），每个段都有的时间戳要自己减掉 */
+        .snd_mss = (uint16_t)((seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS) -
+                              (seg->has_ts ? TCP_TS_LEN : 0)),
         .snd_shift = seg->wscale,
         .irs = seg->seq, .rcv_nxt = seg->seq + 1, .rcv_wnd = TCP_BUF_SIZE,
         .rcv_shift = seg->has_wscale ? TCP_WND_SHIFT : 0,
+        .sack_ok = seg->sack_ok, .ts_ok = seg->has_ts, .ts_recent = seg->ts_val,
         .used_ms = un->now_ms,
     };
     un->counters[USERNET_TCP_OPENED]++;
@@ -290,8 +294,7 @@ void usernet_flush(struct usernet *un)
         un->conns[i]->dirty = !flush_conn(un, un->conns[i]);
         if (un->link_full)
             return;
-        if (!un->conns[i]->dirty)
-            reap(un, i);
+        reap(un, i);
     }
 }
 
@@ -318,8 +321,11 @@ uint64_t un_tcp_deadline(const struct usernet *un)
 
         if (c && idle_deadline(c) < d)
             d = idle_deadline(c);
-        if (c && c->override_ms > un->now_ms && c->override_ms < d)
-            d = c->override_ms;
+        if (c && c->rto_at_ms && c->rto_at_ms < d)
+            d = c->rto_at_ms;
+        /* 还有事没做完，说明网线满了，等的是 usernet_flush，不是时间 */
+        if (c && c->probe_at_ms && !c->dirty && c->probe_at_ms < d)
+            d = c->probe_at_ms;
     }
     return d;
 }
@@ -333,7 +339,9 @@ void un_tcp_expire(struct usernet *un)
 
         if (!c)
             continue;
-        if (c->override_ms && c->override_ms <= un->now_ms)
+        if (c->rto_at_ms && c->rto_at_ms <= un->now_ms)
+            tcp_timeout(un, c);
+        if (c->probe_at_ms && c->probe_at_ms <= un->now_ms && !tcp_give_up(un, c))
             c->dirty = true;
         if (idle_deadline(c) > un->now_ms)
             continue;
