@@ -7,8 +7,7 @@
 #   - 串口输入：远长于 FIFO 的命令完整到达 shell（FIFO 满时输入留在 chardev）
 #   - 退出路径：reboot -f 走 i8042 的 0xFE 脉冲
 #
-# 这些断言都是“驱动探测走对了分支”的证据，配套 learning-note
-# 《07. Linux 眼中的 PC 传统设备》。失败时先看 --trace-pio 的记录。
+# 这些断言都是“驱动探测走对了分支”的证据。失败时先看 --trace-pio 的记录。
 #
 # 用法：
 #   VMLINUX=/path/to/vmlinux ./tests/e2e/legacy-devices.sh        全部

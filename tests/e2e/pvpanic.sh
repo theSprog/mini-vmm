@@ -17,7 +17,7 @@
 #   bit 1 CRASH_LOADED、bit 2 SHUTDOWN）。
 #   驱动行为：drivers/misc/pvpanic/pvpanic-mmio.c 把 capability 设成“驱动
 #   认识的位 & 读端口的值”，events 初值等于 capability，两者在 sysfs 里以
-#   十六进制给出。7.x 的驱动三个位都认识（capability 7），更早的驱动没有
+#   十六进制给出。较新的驱动三个位都认识（capability 7），更早的驱动没有
 #   SHUTDOWN（capability 3）。pvpanic.c 的 panic notifier 在没有
 #   装载 kdump 内核时发 PANICKED，并且只发 events 里打开的位。
 #   SHUTDOWN 挂在 SYS_OFF_PRIO_LOW 的 sys_off handler 上，ACPI 的关机

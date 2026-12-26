@@ -320,7 +320,6 @@ guest_ready() {
 # 嵌套环境下内核 irqchip 的 PIT 多数启动是 Unable（读得快、10 倍阈值太紧），
 # split 模式的用户态 PIT 多数是 Using PIT（读得慢、读次数贴着 1000 的下限）。
 # 两种 irqchip 模式下三种结局都是 Linux 对参照时钟不可信的正当反应，一并接受。
-# 详见 learning-note 卷七第 3 节和 blog 37（split irqchip P4）第六节。
 expect_tsc_calibrated() {
     if printf '%s' "$CUR_OUT" | grep -qF -- "kvm-clock: Using msrs"; then
         expect_has "tsc: Detected "

@@ -1,7 +1,7 @@
 /* tests/unit/serial8250_test.c — 用 Linux 8250 的探测序列判定 UART 型号；
  * 接收 FIFO 对 host 输入的反压
  *
- * 判据（oracle）：Linux 6.6 drivers/tty/serial/8250/8250_port.c 里
+ * 判据（oracle）：Linux drivers/tty/serial/8250/8250_port.c 里
  * autoconfig()、autoconfig_16550a()、size_fifo() 的寄存器访问顺序和判定条件，
  * 按原样转写在下面。我们要的结论只有一个：任何内核配置下都认成 16550A。
  *

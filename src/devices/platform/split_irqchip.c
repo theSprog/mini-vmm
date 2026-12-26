@@ -66,7 +66,7 @@ static void route_entry(const struct split_irqchip *s, int pin,
      * KVM 内核 PIT 为此在补发时禁用 APICv（i8254.c kvm_pit_set_reinject 的
      * APICV_INHIBIT_REASON_PIT_REINJ），用户态补发时 KVM 不知道、不会禁用。
      * 所以 kvm_amd avic=1 的 host 上 IOAPIC 路径收不到确认，补发卡在第一个
-     * tick 之后；avic=0（6.6 默认）的 host 上 split-irqchip 套件的补发用例
+     * tick 之后；avic=0 的 host 上 split-irqchip 套件的补发用例
      * 能挡住这条路径的回归，avic=1 的组合要在那类 host 上另行验证 */
     if (pin == 0 && s->pit_reinject &&
         IOAPIC_RTE_DELMOD(rte) <= IOAPIC_DELMOD_LOWEST)

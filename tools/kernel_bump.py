@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """tools/kernel_bump.py — 换 guest 内核（或换 host KVM 参照版本）时核对文档和测试里对内核的引用
 
-blog、learning-note 和源码注释里有大量对内核源码的引用（`arch/x86/kernel/tsc.c:1234`、
+blog 和源码注释里有大量对内核源码的引用（`arch/x86/kernel/tsc.c:1234`、
 附录里的函数名清单），还有大段 guest 日志原文和 e2e 里匹配内核消息的
 expect_not。换内核版本后它们会悄悄过期：行号漂到别的函数里、函数被改名、日志措辞变了，
 文档照样能读，测试照样通过，没有任何信号。这个脚本把可以机械判断的部分查出来：
@@ -865,10 +865,10 @@ output: one line per finding, "DOC:LINE: KIND detail"; a summary goes to stderr.
   expect-not: FRAGMENT, NOTFOUND
 
 EXAMPLE:
-  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest learning-note/0[5-7]*.md
-  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest --apply learning-note/0[5-7]*.md
-  tools/kernel_bump.py refs --tree ~/linux-guest blog/*.md learning-note/0[4-7]*.md src/*.c
-  tools/kernel_bump.py refs --side host --tree ~/linux-6.6 learning-note/04*.md src/arch/amd/*.c
+  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest blog/*.md
+  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest --apply blog/*.md
+  tools/kernel_bump.py refs --tree ~/linux-guest blog/*.md src/*.c
+  tools/kernel_bump.py refs --side host --tree ~/linux-host blog/*.md src/arch/amd/*.c
   tools/kernel_bump.py logs --log /tmp/boot.log blog/12*.md
   tools/kernel_bump.py expect-not --tree ~/linux-guest
 

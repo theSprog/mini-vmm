@@ -13,7 +13,7 @@
  *     核对
  *   - linux/kvm.h、asm/kvm.h：struct kvm_guest_debug、kvm_debug_exit_arch、
  *     KVM_GUESTDBG_*
- *   - KVM 的实现（linux-6.6 arch/x86/kvm/svm/svm.c bp_interception()、
+ *   - KVM 的实现（arch/x86/kvm/svm/svm.c bp_interception()、
  *     db_interception()）：#BP 退出时 debug.arch.pc 是 int3 指令本身的地址，
  *     #DB 退出时带回 dr6
  */

@@ -4,7 +4,7 @@
  *   - 芯片语义：ref/8259A_PIC_231468.pdf。边沿检测、IRR 透明锁存、ICW1
  *     的副作用来自图 9 和第 9-10 页 a-f；OCW2/OCW3 编码来自图 8；
  *   - ELCR 和 PIIX4 的固定连线：ref/82371AB_PIIX4_290562.pdf 第 4.2.2 节；
- *   - Linux 6.6 arch/x86/kernel/i8259.c 的 init_8259A、mask_and_ack_8259A、
+ *   - Linux arch/x86/kernel/i8259.c 的 init_8259A、mask_and_ack_8259A、
  *     probe_8259A、i8259A_irq_real，按原样回放端口序列；
  *   - 期望向量按 8086 模式的格式（ICW2 bit 7:3 加 IR 号）手工写出。
  *
@@ -69,7 +69,7 @@ static uint8_t inb(uint16_t port)
     return v;
 }
 
-/* Linux 6.6：ISA_IRQ_VECTOR(irq) = ((FIRST_EXTERNAL_VECTOR + 16) & ~15) + irq，
+/* Linux：ISA_IRQ_VECTOR(irq) = ((FIRST_EXTERNAL_VECTOR + 16) & ~15) + irq，
  * FIRST_EXTERNAL_VECTOR = 0x20，所以主片 0x30、从片 0x38 */
 #define ISA_IRQ_VECTOR(i)   (0x30 + (i))
 #define MASTER_ICW4_DEFAULT 0x01

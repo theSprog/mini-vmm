@@ -133,7 +133,7 @@ static void cpuid_fill_topology_leaf(struct kvm_cpuid2 *cpuid,
 /*
  * vCPU 数超过 8 时提醒一句：部分 guest CPU 上 Linux 不看 CPUID 0x8000001D
  * 报的缓存共享关系，而是直接拿 APIC ID 的第 3 位往上当核簇（CCX）号：
- *   Linux 7.4 arch/x86/kernel/cpu/cacheinfo.c
+ *   arch/x86/kernel/cpu/cacheinfo.c
  *     cacheinfo_hygon_init_llc_id()：所有海光型号
  *     cacheinfo_amd_init_llc_id()：AMD family 0x17 model <= 0x1f（Zen1）
  *       c->topo.llc_id = c->topo.apicid >> 3;

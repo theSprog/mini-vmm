@@ -13,7 +13,7 @@
  *   PIC INT ──KVM_INTERRUPT──▶ vCPU 0 LINT0  ExtINT，交出向量即 INTA
  *
  * KVM 侧的约定（Documentation/virt/kvm/api.rst 的 KVM_CAP_SPLIT_IRQCHIP、
- * KVM_INTERRUPT、KVM_EXIT_IOAPIC_EOI；host 6.6 arch/x86/kvm）：
+ * KVM_INTERRUPT、KVM_EXIT_IOAPIC_EOI；host 内核的 arch/x86/kvm）：
  *   - KVM_ENABLE_CAP(KVM_CAP_SPLIT_IRQCHIP) 必须在创建 vCPU 之前，args[0] 是
  *     保留给 IOAPIC 的 GSI 路由条数，这里是 24。
  *   - KVM 只对“前 args[0] 条路由里、类型为 MSI 且 trigger 位为 level、目标
@@ -52,7 +52,6 @@
  *   off  一次唤醒里攒下多个上升沿时只送一个脉冲，多出的计入 pit_coalesced；
  *        前一个还没被处理时 PIC/IOAPIC 的 IRR 本来也会把它们合并。guest
  *        看到的是丢 tick，不是一串背靠背的中断。
- * 两种策略的取舍和测得的漂移见 blog 的 split irqchip 系列。
  *
  * 加锁：三颗芯片共用 lock（LOCK_IRQCHIP）。设备在自己的线程上只持自己的锁就拉
  * 中断线，所以芯片不能挂在 io_lock 下。

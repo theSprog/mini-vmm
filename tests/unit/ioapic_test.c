@@ -4,7 +4,7 @@
  *   - 寄存器复位值、只读位、位域：ref/82093AA_IOAPIC_290566.pdf 第 3 章；
  *   - level 触发的 Remote IRR 握手、屏蔽期间的边沿丢弃：同上第 3.2.4 节
  *     bit 14、bit 16 的文字；
- *   - “masked + edge 再写回”清 Remote IRR：Linux 6.6
+ *   - “masked + edge 再写回”清 Remote IRR：Linux
  *     arch/x86/kernel/apic/io_apic.c __eoi_ioapic_pin 的写序列，按原样回放；
  *   - 中断消息格式：Intel SDM Vol.3 第 13.11.1、13.11.2 节，期望值在用例里
  *     手工按位拼出，不调用被测的 ioapic_rte_msi。

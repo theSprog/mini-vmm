@@ -7,7 +7,7 @@
  *     来自第 6-8 页，read-back 的组合直接回放图 13；
  *   - ref/82371AB_PIIX4_290562.pdf：CLK = 14.31818 MHz / 12（8.8），
  *     TMRSTS 和 NMISC 的复位值与位定义（4.2.3.2、4.2.4.1）；
- *   - Linux 6.6 drivers/clocksource/i8253.c（periodic / oneshot / shutdown）、
+ *   - Linux drivers/clocksource/i8253.c（periodic / oneshot / shutdown）、
  *     arch/x86/kernel/tsc.c（pit_calibrate_tsc、quick_pit_calibrate）、
  *     drivers/input/misc/pcspkr.c 的端口序列按原样回放。
  *
