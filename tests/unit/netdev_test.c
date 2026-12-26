@@ -143,7 +143,7 @@ static void case_parse(void)
     CHECK_U64(netdev_parse("tap,id=n0,ifname=tap0", &nd), VMM_OK, "valid");
     if (nd) {
         CHECK(!strcmp(nd->id, "n0"), "id %s", nd->id);
-        CHECK(!strcmp(nd->ifname, "tap0"), "ifname %s", nd->ifname);
+        CHECK(!strcmp(nd->tap.ifname, "tap0"), "ifname %s", nd->tap.ifname);
         CHECK(nd->q[0].fd == -1 && nd->q[0].wake_fd == -1, "fds open at parse time");
         CHECK_U64(nd->nr_queues, 1, "one queue by default");
         free(nd);
@@ -561,7 +561,7 @@ static void case_tap(void)
     CHECK_U64(netdev_send(nd, 0, iov, 2), (uint64_t)VMM_ERR_SYS, "send while down");
     CHECK_U64(nd->q[0].stats.tx_errors, 2, "tx_errors");
     CHECK(log_has("Input/output error"), "%s", g_log);
-    CHECK_U64(log_count("write to TAP"), 1, "failure warnings: %s", g_log);
+    CHECK_U64(log_count("sending a frame failed"), 1, "failure warnings: %s", g_log);
 
     netdev_close(nd);
     evl_destroy(&loop);

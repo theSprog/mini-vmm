@@ -9,7 +9,6 @@
 #   tests/mutate.py virtio-net
 
 NET = "src/virtio/net.c"
-NETDEV = "src/net/netdev.c"
 TAP = "src/net/tap.c"
 T = ["virtio_net_test"]
 
@@ -271,7 +270,7 @@ MUTANTS = [
     dict(
         name="tap-offload-not-applied",
         breaks="the TAP hands GSO frames to the guest only after TUNSETOFFLOAD enables them",
-        file=NETDEV,
+        file=TAP,
         old="    if (ioctl(nd->q[0].fd, TUNSETOFFLOAD, (unsigned long)tun_flags) < 0) {\n",
         new="    if (0) {\n",
         suite="virtio-net",

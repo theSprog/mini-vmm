@@ -1,7 +1,7 @@
 /* include/net/netdev.h — 网络后端（--netdev）与网卡前端之间的接口
  *
  * 分层：网卡模型（e1000、virtio-net）是前端，只和 guest 的寄存器、描述符环
- * 打交道；后端负责把以太网帧送进、送出 host（目前只有 TAP）。前端不碰后端
+ * 打交道；后端负责把以太网帧送进、送出 host。前端不碰后端
  * fd，后端不认识任何寄存器，两者之间只有三个动作，都带队列号 qi：
  *
  *   TX  前端调用 netdev_send()，一次一整帧，可以是多段 iovec
@@ -63,6 +63,7 @@
 
 struct event_loop;
 struct vmm_device;
+struct netdev_ops;
 
 /* virtio 网络头的长度：VIRTIO_F_VERSION_1 之后 num_buffers 总是存在 */
 #define NETDEV_VNET_HDR_LEN  12
@@ -146,7 +147,7 @@ struct netdev_queue {
 
 struct netdev {
     BACKEND_HDR;                    /* id、arg、user，见 backend.h */
-    char        ifname[IFNAMSIZ];
+    const struct netdev_ops *ops;
 
     struct netdev_frontend fe;
     void       *opaque;
@@ -157,9 +158,12 @@ struct netdev {
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
 
-    int         rss_fds[2];         /* rss-fds= 给的程序和 map，没给时是 -1 */
-    struct rss_steer steer;         /* netdev_rss_open 之后可用 */
-    bool        steering;           /* 程序挂在 TAP 上 */
+    struct {                        /* 类型是 tap 时 */
+        char    ifname[IFNAMSIZ];
+        int     rss_fds[2];         /* rss-fds= 给的程序和 map，没给时是 -1 */
+        struct rss_steer steer;     /* netdev_rss_open 之后可用 */
+        bool    steering;           /* 程序挂在 TAP 上 */
+    } tap;
 
     struct netdev_queue q[];        /* nr_queues 个 */
 };
@@ -202,6 +206,31 @@ int  netdev_open(struct netdev *nd, struct event_loop *loop);
  * nr_attached 停在失败之前的位置 */
 int  netdev_set_queues(struct netdev *nd, unsigned n);
 
+/* 从队列 qi 发送一帧，任意线程。发到摘下的队列也照常发出（tun_get_user
+ * 不检查），只是内核不为它记流表。帧丢失时返回 VMM_ERR_SYS 并计入
+ * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。 */
+int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt);
+
+/* 帧能不能带着没做完的校验和与分段来往。不能时，前端不能让 guest 发出这样的帧 */
+bool netdev_has_offload(const struct netdev *nd);
+
+/* 设置 TAP 可以交给前端的 offload（TUN_F_* 的组合，TUNSETOFFLOAD），作用于
+ * 整个接口而不是某个队列。只在 vnet_hdr 时可用，任意线程。内核要求 TSO 以
+ * TUN_F_CSUM 为前提，不满足时返回 VMM_ERR_INVAL。失败时已打印原因，TAP
+ * 保持原来的设置 */
+int  netdev_set_offload(struct netdev *nd, unsigned tun_flags);
+
+/* 前端给队列 qi 补充了 RX 缓冲之后调用，任意线程。后端没有暂停时几乎没有
+ * 开销（一次原子交换），所以前端每次补充缓冲都可以调用。 */
+void netdev_rx_resume(struct netdev *nd, unsigned qi);
+
+/* 关闭 fd。调用前 I/O 线程必须已经停止（evl_stop） */
+void netdev_close(struct netdev *nd);
+
+/* ------------------------------------------------------------------ */
+/* 只有 TAP 支持，前端用到它们的条件（vhost=on、多个队列）别的后端都不满足 */
+/* ------------------------------------------------------------------ */
+
 /* 准备好 RSS 用的 eBPF 程序。前端要用 netdev_set_rss 时在 attach 时调用一次。失败时已打印原因
  * 和处理建议 */
 int  netdev_rss_open(struct netdev *nd);
@@ -210,17 +239,6 @@ int  netdev_rss_open(struct netdev *nd);
  * nr_attached：内核对程序的结果取余，超出的会进别的队列。调用者之间自己串行。已经排在队列里
  * 的帧不受影响。失败时已打印原因，分流保持原样 */
 int  netdev_set_rss(struct netdev *nd, const struct rss_config *c);
-
-/* 从队列 qi 发送一帧，任意线程。发到摘下的队列也照常发出（tun_get_user
- * 不检查），只是内核不为它记流表。帧丢失时返回 VMM_ERR_SYS 并计入
- * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。 */
-int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt);
-
-/* 设置 TAP 可以交给前端的 offload（TUN_F_* 的组合，TUNSETOFFLOAD），作用于
- * 整个接口而不是某个队列。只在 vnet_hdr 时可用，任意线程。内核要求 TSO 以
- * TUN_F_CSUM 为前提，不满足时返回 VMM_ERR_INVAL。失败时已打印原因，TAP
- * 保持原来的设置 */
-int  netdev_set_offload(struct netdev *nd, unsigned tun_flags);
 
 /* 让 TAP 丢掉目的地址不在 addrs（n 个）里的帧；allmulti 时组播全部放行。
  * 广播也要列出来才放行。n 为 0 时不过滤。内核只有 8 个精确匹配的位置，多出来的
@@ -233,12 +251,5 @@ int  netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addr
 /* 丢掉此刻排在各个 TAP 队列里的帧，之后才到的帧可能也丢几个。只在 vhost=on 且
  * 没有别人在读 TAP 时调用。失败时已打印原因 */
 int  netdev_rx_drain(struct netdev *nd);
-
-/* 前端给队列 qi 补充了 RX 缓冲之后调用，任意线程。后端没有暂停时几乎没有
- * 开销（一次原子交换），所以前端每次补充缓冲都可以调用。 */
-void netdev_rx_resume(struct netdev *nd, unsigned qi);
-
-/* 关闭 fd。调用前 I/O 线程必须已经停止（evl_stop） */
-void netdev_close(struct netdev *nd);
 
 #endif /* NET_NETDEV_H */

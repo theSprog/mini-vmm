@@ -1,6 +1,6 @@
 /* src/net/netdev.c — --netdev 的解析、前后端连接、帧收发与 RX 流控
  *
- * 接口约定和生命周期见 include/net/netdev.h，TAP 的打开见 tap.c。
+ * 接口约定和生命周期见 include/net/netdev.h，和后端类型之间的接口见 include/net/netdev_impl.h。
  */
 #include <errno.h>
 #include <stdlib.h>
@@ -8,84 +8,65 @@
 #include <unistd.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
-#include <sys/ioctl.h>
-#include <linux/if_tun.h>
 #include <linux/virtio_net.h>
 
 #include "vmm.h"
 #include "opts.h"
 #include "io/event_loop.h"
-#include "net/netdev.h"
-#include "net/tap.h"
+#include "net/netdev_impl.h"
 
-static const char *const tap_props[] = {
-    "type", "id", "ifname", "queues", "vhost", "rss-fds", NULL
+static const struct netdev_ops *const netdev_types[] = {
+    &netdev_tap_ops,
 };
+
+#define NR_TYPES  (sizeof(netdev_types) / sizeof(netdev_types[0]))
 
 void netdev_list_types(FILE *f)
 {
+    size_t i;
+
     fprintf(f, "Available --netdev types:\n");
-    fprintf(f, "  %-12s %s\n", "tap",
-            "host TAP interface; properties: id, ifname, queues (default 1), "
-            "vhost=on|off (default off), rss-fds=PROG:MAP (files left open by rss-load, "
-            "for a NIC with rss=on when this process has no CAP_BPF)");
+    for (i = 0; i < NR_TYPES; i++)
+        fprintf(f, "  %-12s %s\n", netdev_types[i]->type, netdev_types[i]->help);
 }
 
-/* rss-fds=PROG:MAP。fds 是 -1 表示没给 */
-static int parse_rss_fds(const struct opts *o, const char *arg, int fds[2])
+static const struct netdev_ops *find_type(const char *arg, const char *type)
 {
-    const char *v = opts_get(o, "rss-fds");
-    char end;
+    size_t i;
 
-    fds[0] = fds[1] = -1;
-    if (!v || (sscanf(v, "%d:%d%c", &fds[0], &fds[1], &end) == 2 && fds[0] >= 0 && fds[1] >= 0))
-        return VMM_OK;
-    vmm_err("--netdev %s: rss-fds= needs two file numbers, PROG:MAP", arg);
-    return VMM_ERR_INVAL;
+    if (!type) {
+        vmm_err("--netdev %s: missing type (see --netdev help)", arg);
+        return NULL;
+    }
+    for (i = 0; i < NR_TYPES; i++)
+        if (!strcmp(netdev_types[i]->type, type))
+            return netdev_types[i];
+    vmm_err("--netdev %s: unknown type '%s' (see --netdev help)", arg, type);
+    return NULL;
 }
 
 int netdev_parse(const char *arg, struct netdev **out)
 {
+    const struct netdev_ops *ops;
     struct netdev *nd = NULL;
-    const char *type, *id, *ifname;
     unsigned queues, i;
-    int r, rss_fds[2];
+    const char *id;
     struct opts o;
-    bool vhost;
+    int r;
 
     r = opts_parse(&o, "--netdev", arg, "type");
     if (r != VMM_OK)
         return r;
 
     r = VMM_ERR_INVAL;
-    type = opts_get(&o, "type");
-    if (!type) {
-        vmm_err("--netdev %s: missing type (see --netdev help)", arg);
+    ops = find_type(arg, opts_get(&o, "type"));
+    if (!ops || opts_check_keys(&o, ops->props) != VMM_OK)
         goto out;
-    }
-    if (strcmp(type, "tap")) {
-        vmm_err("--netdev %s: unknown type '%s' (see --netdev help)", arg, type);
-        goto out;
-    }
-    if (opts_check_keys(&o, tap_props) != VMM_OK)
-        goto out;
-
     id = opts_require(&o, "id");
-    ifname = opts_require(&o, "ifname");
-    if (!id || !ifname)
+    if (!id || backend_check_id("--netdev", arg, id) != VMM_OK)
         goto out;
-    if (backend_check_id("--netdev", arg, id) != VMM_OK)
-        goto out;
-    /* 其余字符规则（不能含 '/'、':'、空白等）由内核在 TUNSETIFF 时检查，
-     * 这里只管长度，因为它决定能不能放进 ifreq.ifr_name */
-    if (!ifname[0] || strlen(ifname) >= IFNAMSIZ) {
-        vmm_err("--netdev %s: ifname must be 1 to %d characters",
-                arg, IFNAMSIZ - 1);
-        goto out;
-    }
-    if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK ||
-        opts_get_bool(&o, "vhost", false, &vhost) != VMM_OK ||
-        parse_rss_fds(&o, arg, rss_fds) != VMM_OK)
+    /* 只有一个队列的类型不接受 queues=，这里取到的是默认值 */
+    if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK)
         goto out;
 
     nd = calloc(1, sizeof(*nd) + queues * sizeof(nd->q[0]));
@@ -94,10 +75,8 @@ int netdev_parse(const char *arg, struct netdev **out)
         goto out;
     }
     memcpy(nd->id, id, strlen(id) + 1);
-    memcpy(nd->ifname, ifname, strlen(ifname) + 1);
     nd->arg = arg;
-    nd->vhost = vhost;
-    memcpy(nd->rss_fds, rss_fds, sizeof(rss_fds));
+    nd->ops = ops;
     nd->nr_queues = nd->nr_attached = queues;
     for (i = 0; i < queues; i++) {
         nd->q[i].nd = nd;
@@ -105,8 +84,12 @@ int netdev_parse(const char *arg, struct netdev **out)
         nd->q[i].fd = -1;
         nd->q[i].wake_fd = -1;
     }
+    r = ops->parse(nd, &o);
+    if (r != VMM_OK) {
+        free(nd);
+        goto out;
+    }
     *out = nd;
-    r = VMM_OK;
 out:
     opts_free(&o);
     return r;
@@ -253,9 +236,8 @@ static void rx_read_batch(struct netdev_queue *q)
                     return;
                 /* 典型情况是接口被 "ip link del" 删掉了（EBADFD，poll
                  * 报 EPOLLERR）。不删 fd 的话水平触发会无限重报 */
-                vmm_err("netdev %s: read from TAP %s queue %u failed: %s, "
-                        "receive path stopped", nd->id, nd->ifname, q->index,
-                        strerror(errno));
+                vmm_err("netdev %s: reading a frame from queue %u failed: %s, "
+                        "receive path stopped", nd->id, q->index, strerror(errno));
                 q->stats.rx_errors++;
                 evl_del(q->loop, q->fd);
                 return;
@@ -372,21 +354,22 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
                 nd->id);
         return VMM_ERR_INVAL;
     }
-    r = tap_open(nd->id, nd->ifname, nd->fe.vnet_hdr, nd->nr_queues, fds);
+    for (i = 0; i < nd->nr_queues; i++)
+        if (!nd->q[i].loop)
+            nd->q[i].loop = loop;
+    r = nd->ops->open(nd, fds);
     if (r != VMM_OK)
         return r;
     for (i = 0; i < nd->nr_queues; i++)
         nd->q[i].fd = fds[i];
     for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
-        if (!nd->q[i].loop)
-            nd->q[i].loop = loop;
         r = register_queue(&nd->q[i]);
         if (r != VMM_OK) {
             unregister_queues(nd, i);
             goto fail;
         }
     }
-    /* tap_open 挂上了全部队列 */
+    /* 打开之后全部队列都挂着 */
     nd->nr_attached = nd->nr_queues;
     r = netdev_set_queues(nd, want);
     if (r == VMM_OK)
@@ -401,7 +384,7 @@ fail:
 int netdev_set_queues(struct netdev *nd, unsigned n)
 {
     if (n < 1 || n > nd->nr_queues) {
-        vmm_err("netdev %s: %u queues requested, the TAP has %u", nd->id, n,
+        vmm_err("netdev %s: %u queues requested, it has %u", nd->id, n,
                 nd->nr_queues);
         return VMM_ERR_INVAL;
     }
@@ -411,44 +394,16 @@ int netdev_set_queues(struct netdev *nd, unsigned n)
     }
     /* 挂上从低往高、摘下从高往低，任何时刻挂着的都是前 nr_attached 个 */
     while (nd->nr_attached < n) {
-        if (tap_set_queue(nd->id, nd->ifname, nd->q[nd->nr_attached].fd, true) != VMM_OK)
+        if (nd->ops->set_queue(nd, nd->nr_attached, true) != VMM_OK)
             return VMM_ERR_SYS;
         nd->nr_attached++;
     }
     while (nd->nr_attached > n) {
-        if (tap_set_queue(nd->id, nd->ifname, nd->q[nd->nr_attached - 1].fd, false) != VMM_OK)
+        if (nd->ops->set_queue(nd, nd->nr_attached - 1, false) != VMM_OK)
             return VMM_ERR_SYS;
         nd->nr_attached--;
     }
-    vmm_dbg("netdev %s: %u of %u TAP queues attached", nd->id, n, nd->nr_queues);
-    return VMM_OK;
-}
-
-int netdev_rss_open(struct netdev *nd)
-{
-    int prog = nd->rss_fds[0], map = nd->rss_fds[1];
-
-    if (prog < 0 && rss_steer_load(&prog, &map, NULL, 0) != VMM_OK) {
-        int e = errno;
-
-        vmm_err("netdev %s: rss=on: cannot load the eBPF program: %s", nd->id, strerror(e));
-        if (e == EPERM)
-            vmm_err("netdev %s: loading it needs CAP_BPF; let 'rss-load' do it and pass "
-                    "rss-fds=$RSS_FDS (see rss-load --help)", nd->id);
-        return VMM_ERR_SYS;
-    }
-    return rss_steer_open(&nd->steer, nd->id, prog, map);
-}
-
-int netdev_set_rss(struct netdev *nd, const struct rss_config *c)
-{
-    if (c)
-        rss_steer_update(&nd->steer, c);
-    if (nd->steering == (c != NULL))
-        return VMM_OK;
-    if (tap_set_steering(nd->id, nd->ifname, nd->q[0].fd, c ? nd->steer.prog_fd : -1) != VMM_OK)
-        return VMM_ERR_SYS;
-    nd->steering = c != NULL;
+    vmm_dbg("netdev %s: %u of %u queues attached", nd->id, n, nd->nr_queues);
     return VMM_OK;
 }
 
@@ -465,6 +420,26 @@ static uint8_t iov_byte(const struct iovec *iov, int iovcnt, size_t off)
     return 0;
 }
 
+bool netdev_has_offload(const struct netdev *nd)
+{
+    return nd->ops->set_offload != NULL;
+}
+
+int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
+{
+    if (!nd->fe.vnet_hdr) {
+        vmm_err("netdev %s: offloads need virtio net headers", nd->id);
+        return VMM_ERR_INVAL;
+    }
+    if (netdev_has_offload(nd))
+        return nd->ops->set_offload(nd, tun_flags);
+    /* 不会交出用了 offload 的帧，全部关掉就是它本来的状态 */
+    if (!tun_flags)
+        return VMM_OK;
+    vmm_err("netdev %s: '%s' has no offloads", nd->id, nd->ops->type);
+    return VMM_ERR_INVAL;
+}
+
 int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
 {
     struct netdev_queue *q = &nd->q[qi];
@@ -475,7 +450,7 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     for (i = 0; i < iovcnt; i++)
         want += iov[i].iov_len;
 
-    /* TAP 的一次 write 就是一帧（tun_get_user），不存在“写了一半再补” */
+    /* 一次 write 就是一帧，不存在“写了一半再补” */
     n = writev(q->fd, iov, iovcnt);
     if (n >= 0 && (size_t)n == want) {
         q->stats.tx_frames++;
@@ -489,81 +464,13 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
      * guest 每发一帧就打一行 */
     if (q->stats.tx_errors++ == 0) {
         if (n < 0)
-            vmm_warn("netdev %s: write to TAP %s failed: %s (further failures "
-                     "are only counted)", nd->id, nd->ifname, strerror(errno));
+            vmm_warn("netdev %s: sending a frame failed: %s (further failures "
+                     "are only counted)", nd->id, strerror(errno));
         else
-            vmm_warn("netdev %s: short write to TAP %s: %zd of %zu bytes",
-                     nd->id, nd->ifname, n, want);
+            vmm_warn("netdev %s: short write of a frame: %zd of %zu bytes",
+                     nd->id, n, want);
     }
     return VMM_ERR_SYS;
-}
-
-int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
-{
-    if (!nd->fe.vnet_hdr) {
-        vmm_err("netdev %s: offloads need virtio net headers", nd->id);
-        return VMM_ERR_INVAL;
-    }
-    /* 设置记在接口上，用哪个队列的 fd 都一样；摘下的队列 fd 也能用
-     * （它仍连着接口，tun_get 不为 NULL） */
-    if (ioctl(nd->q[0].fd, TUNSETOFFLOAD, (unsigned long)tun_flags) < 0) {
-        int e = errno;
-
-        vmm_err("netdev %s: TUNSETOFFLOAD 0x%x on TAP %s: %s", nd->id, tun_flags,
-                nd->ifname, strerror(e));
-        return e == EINVAL ? VMM_ERR_INVAL : VMM_ERR_SYS;
-    }
-    return VMM_OK;
-}
-
-int netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
-                         unsigned n)
-{
-    struct tun_filter *f;
-    int r;
-
-    /* 还没打开：tap_open 打开之后就是不过滤，前端的复位状态也是不过滤 */
-    if (nd->q[0].fd < 0)
-        return VMM_OK;
-    f = calloc(1, sizeof(*f) + n * sizeof(f->addr[0]));
-    if (!f)
-        return VMM_ERR_NOMEM;
-    f->flags = allmulti ? TUN_FLT_ALLMULTI : 0;
-    f->count = (uint16_t)n;
-    if (n)
-        memcpy(f->addr, addrs, n * sizeof(f->addr[0]));
-    r = ioctl(nd->q[0].fd, TUNSETTXFILTER, f);
-    if (r < 0)
-        vmm_err("netdev %s: TUNSETTXFILTER with %u addresses on TAP %s: %s", nd->id, n,
-                nd->ifname, strerror(errno));
-    free(f);
-    return r < 0 ? VMM_ERR_SYS : VMM_OK;
-}
-
-int netdev_rx_drain(struct netdev *nd)
-{
-    /* 队列里的帧数不超过接口的发送队列长度，读过这么多之后剩下的都是新到的。
-     * 不能只等 EAGAIN：host 一直在发时读不空 */
-    int left, len = tap_queue_len(nd->id, nd->ifname);
-    unsigned i, dropped = 0;
-
-    if (len < 0)
-        return VMM_ERR_SYS;
-    for (i = 0; i < nd->nr_queues; i++) {
-        struct netdev_queue *q = &nd->q[i];
-
-        for (left = len; left > 0; left--, dropped++) {
-            if (read(q->fd, q->rxbuf, sizeof(q->rxbuf)) < 0)
-                break;
-        }
-        if (left > 0 && errno != EAGAIN) {
-            vmm_err("netdev %s: read from TAP %s queue %u failed: %s", nd->id, nd->ifname, i,
-                    strerror(errno));
-            return VMM_ERR_SYS;
-        }
-    }
-    vmm_dbg("netdev %s: drained %u frames from the TAP", nd->id, dropped);
-    return VMM_OK;
 }
 
 void netdev_rx_resume(struct netdev *nd, unsigned qi)
@@ -608,8 +515,8 @@ void netdev_close(struct netdev *nd)
 
     if (nd->fe.close)
         nd->fe.close(nd->opaque);
-    netdev_set_rss(nd, NULL);
-    rss_steer_close(&nd->steer);
+    if (nd->ops->close)
+        nd->ops->close(nd);
     if (nd->q[0].fd < 0)
         return;
     if (nd->vhost) {

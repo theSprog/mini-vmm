@@ -218,8 +218,8 @@ MUTANTS = [
         name="vhost-tap-still-polled",
         breaks="with vhost=on only vhost-net reads the TAP",
         file=NETDEV,
-        old="    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {\n        if (!nd->q[i].loop)\n            nd->q[i].loop = loop;\n        r = register_queue(",
-        new="    for (i = 0; i < nd->nr_queues; i++) {\n        if (!nd->q[i].loop)\n            nd->q[i].loop = loop;\n        r = register_queue(",
+        old="    for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {\n        r = register_queue(",
+        new="    for (i = 0; i < nd->nr_queues; i++) {\n        r = register_queue(",
         tests=TD,
     ),
     dict(
@@ -233,7 +233,7 @@ MUTANTS = [
     dict(
         name="allmulti-lost",
         breaks="allmulti lets every multicast frame pass the TAP filter",
-        file=NETDEV,
+        file=TAP,
         old="    f->flags = allmulti ? TUN_FLT_ALLMULTI : 0;\n",
         new="    f->flags = 0;\n",
         tests=TD,
@@ -241,7 +241,7 @@ MUTANTS = [
     dict(
         name="drain-nothing",
         breaks="netdev_rx_drain removes the frames queued so far",
-        file=NETDEV,
+        file=TAP,
         old="        for (left = len; left > 0; left--, dropped++) {\n",
         new="        for (left = 0; left > 0; left--, dropped++) {\n",
         tests=TD,

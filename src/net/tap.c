@@ -1,6 +1,6 @@
-/* src/net/tap.c — 打开 TAP 设备
+/* src/net/tap.c — --netdev tap：打开和设置 TAP 设备
  *
- * 只负责拿到 fd 和给出可操作的错误提示，收发在 netdev.c。TUNSETIFF 的
+ * 只负责拿到 fd、设置接口和给出可操作的错误提示，收发在 netdev.c。TUNSETIFF 的
  * 语义见 linux drivers/net/tun.c tun_set_iff：
  *   名字不存在   新建一个 TAP，要求调用者在所属 netns 有 CAP_NET_ADMIN；
  *               这样建出来的接口不是 persistent，进程退出就消失
@@ -17,6 +17,7 @@
  */
 #include <errno.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <net/if.h>
@@ -25,8 +26,44 @@
 #include <linux/if_tun.h>
 
 #include "vmm.h"
-#include "net/netdev.h"
-#include "net/tap.h"
+#include "opts.h"
+#include "net/netdev_impl.h"
+
+static const char *const tap_props[] = {
+    "type", "id", "ifname", "queues", "vhost", "rss-fds", NULL
+};
+
+/* rss-fds=PROG:MAP。fds 是 -1 表示没给 */
+static int parse_rss_fds(const struct opts *o, const char *arg, int fds[2])
+{
+    const char *v = opts_get(o, "rss-fds");
+    char end;
+
+    fds[0] = fds[1] = -1;
+    if (!v || (sscanf(v, "%d:%d%c", &fds[0], &fds[1], &end) == 2 && fds[0] >= 0 && fds[1] >= 0))
+        return VMM_OK;
+    vmm_err("--netdev %s: rss-fds= needs two file numbers, PROG:MAP", arg);
+    return VMM_ERR_INVAL;
+}
+
+static int tap_parse(struct netdev *nd, const struct opts *o)
+{
+    const char *ifname = opts_require(o, "ifname");
+
+    if (!ifname)
+        return VMM_ERR_INVAL;
+    /* 其余字符规则（不能含 '/'、':'、空白等）由内核在 TUNSETIFF 时检查，
+     * 这里只管长度，因为它决定能不能放进 ifreq.ifr_name */
+    if (!ifname[0] || strlen(ifname) >= IFNAMSIZ) {
+        vmm_err("--netdev %s: ifname must be 1 to %d characters",
+                nd->arg, IFNAMSIZ - 1);
+        return VMM_ERR_INVAL;
+    }
+    memcpy(nd->tap.ifname, ifname, strlen(ifname) + 1);
+    if (opts_get_bool(o, "vhost", false, &nd->vhost) != VMM_OK)
+        return VMM_ERR_INVAL;
+    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);
+}
 
 /* 接口没 up 时往 TAP 写会得到 EIO（tun_get_user 检查 IFF_UP），guest 发出
  * 的帧全部丢失。这不妨碍启动，接口可以在 VM 运行中再 up，所以只警告。 */
@@ -118,10 +155,13 @@ static int tap_open_one(const char *id, struct ifreq *ifr, bool multi, int *fd_o
     return VMM_OK;
 }
 
-int tap_open(const char *id, const char *ifname, bool vnet_hdr, unsigned nr_queues,
-             int *fds)
+/* 以 IFF_TAP | IFF_NO_PI 打开每个队列；多于一个时加 IFF_MULTI_QUEUE，每个 fd 各做一次
+ * TUNSETIFF（第一个不存在时建接口，后面的挂到同一个接口上） */
+static int tap_open(struct netdev *nd, int *fds)
 {
-    bool multi = nr_queues > 1;
+    const char *id = nd->id, *ifname = nd->tap.ifname;
+    unsigned nr_queues = nd->nr_queues;
+    bool vnet_hdr = nd->fe.vnet_hdr, multi = nr_queues > 1;
     struct ifreq ifr;
     unsigned i;
 
@@ -147,41 +187,156 @@ int tap_open(const char *id, const char *ifname, bool vnet_hdr, unsigned nr_queu
     return VMM_OK;
 }
 
-int tap_set_queue(const char *id, const char *ifname, int fd, bool attach)
+static int tap_set_queue(struct netdev *nd, unsigned qi, bool attach)
 {
     struct ifreq ifr;
 
     memset(&ifr, 0, sizeof(ifr));
     ifr.ifr_flags = attach ? IFF_ATTACH_QUEUE : IFF_DETACH_QUEUE;
-    if (ioctl(fd, TUNSETQUEUE, &ifr) < 0) {
-        vmm_err("netdev %s: TAP %s: TUNSETQUEUE %s: %s", id, ifname,
+    if (ioctl(nd->q[qi].fd, TUNSETQUEUE, &ifr) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETQUEUE %s: %s", nd->id, nd->tap.ifname,
                 attach ? "attach" : "detach", strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;
 }
 
-int tap_set_steering(const char *id, const char *ifname, int fd, int prog_fd)
+/* 让 TAP 用 prog_fd 这个 eBPF 程序给每一帧挑队列，-1 恢复内核自己的分流。作用于整个接口 */
+static int tap_set_steering(struct netdev *nd, int prog_fd)
 {
-    if (ioctl(fd, TUNSETSTEERINGEBPF, &prog_fd) < 0) {
-        vmm_err("netdev %s: TAP %s: TUNSETSTEERINGEBPF: %s", id, ifname, strerror(errno));
+    if (ioctl(nd->q[0].fd, TUNSETSTEERINGEBPF, &prog_fd) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETSTEERINGEBPF: %s", nd->id, nd->tap.ifname,
+                strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;
 }
 
-int tap_queue_len(const char *id, const char *ifname)
+/* 接口的发送队列长度，也就是每个 TAP 队列最多能积压的帧数。失败时返回 -1 */
+static int tap_queue_len(const struct netdev *nd)
 {
     struct ifreq ifr;
     int s, r;
 
     memset(&ifr, 0, sizeof(ifr));
-    memcpy(ifr.ifr_name, ifname, strlen(ifname) + 1);
+    memcpy(ifr.ifr_name, nd->tap.ifname, sizeof(nd->tap.ifname));
     s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     r = s < 0 ? -1 : ioctl(s, SIOCGIFTXQLEN, &ifr);
     if (r < 0)
-        vmm_err("netdev %s: TAP %s: SIOCGIFTXQLEN: %s", id, ifname, strerror(errno));
+        vmm_err("netdev %s: TAP %s: SIOCGIFTXQLEN: %s", nd->id, nd->tap.ifname,
+                strerror(errno));
     if (s >= 0)
         close(s);
     return r < 0 ? -1 : ifr.ifr_qlen;
 }
+
+static int tap_set_offload(struct netdev *nd, unsigned tun_flags)
+{
+    /* 设置记在接口上，用哪个队列的 fd 都一样；摘下的队列 fd 也能用
+     * （它仍连着接口，tun_get 不为 NULL） */
+    if (ioctl(nd->q[0].fd, TUNSETOFFLOAD, (unsigned long)tun_flags) < 0) {
+        int e = errno;
+
+        vmm_err("netdev %s: TUNSETOFFLOAD 0x%x on TAP %s: %s", nd->id, tun_flags,
+                nd->tap.ifname, strerror(e));
+        return e == EINVAL ? VMM_ERR_INVAL : VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
+int netdev_rss_open(struct netdev *nd)
+{
+    int prog = nd->tap.rss_fds[0], map = nd->tap.rss_fds[1];
+
+    if (prog < 0 && rss_steer_load(&prog, &map, NULL, 0) != VMM_OK) {
+        int e = errno;
+
+        vmm_err("netdev %s: rss=on: cannot load the eBPF program: %s", nd->id, strerror(e));
+        if (e == EPERM)
+            vmm_err("netdev %s: loading it needs CAP_BPF; let 'rss-load' do it and pass "
+                    "rss-fds=$RSS_FDS (see rss-load --help)", nd->id);
+        return VMM_ERR_SYS;
+    }
+    return rss_steer_open(&nd->tap.steer, nd->id, prog, map);
+}
+
+int netdev_set_rss(struct netdev *nd, const struct rss_config *c)
+{
+    if (c)
+        rss_steer_update(&nd->tap.steer, c);
+    if (nd->tap.steering == (c != NULL))
+        return VMM_OK;
+    if (tap_set_steering(nd, c ? nd->tap.steer.prog_fd : -1) != VMM_OK)
+        return VMM_ERR_SYS;
+    nd->tap.steering = c != NULL;
+    return VMM_OK;
+}
+
+int netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
+                         unsigned n)
+{
+    struct tun_filter *f;
+    int r;
+
+    /* 还没打开：tap_open 打开之后就是不过滤，前端的复位状态也是不过滤 */
+    if (nd->q[0].fd < 0)
+        return VMM_OK;
+    f = calloc(1, sizeof(*f) + n * sizeof(f->addr[0]));
+    if (!f)
+        return VMM_ERR_NOMEM;
+    f->flags = allmulti ? TUN_FLT_ALLMULTI : 0;
+    f->count = (uint16_t)n;
+    if (n)
+        memcpy(f->addr, addrs, n * sizeof(f->addr[0]));
+    r = ioctl(nd->q[0].fd, TUNSETTXFILTER, f);
+    if (r < 0)
+        vmm_err("netdev %s: TUNSETTXFILTER with %u addresses on TAP %s: %s", nd->id, n,
+                nd->tap.ifname, strerror(errno));
+    free(f);
+    return r < 0 ? VMM_ERR_SYS : VMM_OK;
+}
+
+int netdev_rx_drain(struct netdev *nd)
+{
+    /* 队列里的帧数不超过接口的发送队列长度，读过这么多之后剩下的都是新到的。
+     * 不能只等 EAGAIN：host 一直在发时读不空 */
+    int left, len = tap_queue_len(nd);
+    unsigned i, dropped = 0;
+
+    if (len < 0)
+        return VMM_ERR_SYS;
+    for (i = 0; i < nd->nr_queues; i++) {
+        struct netdev_queue *q = &nd->q[i];
+
+        for (left = len; left > 0; left--, dropped++) {
+            if (read(q->fd, q->rxbuf, sizeof(q->rxbuf)) < 0)
+                break;
+        }
+        if (left > 0 && errno != EAGAIN) {
+            vmm_err("netdev %s: read from TAP %s queue %u failed: %s", nd->id,
+                    nd->tap.ifname, i, strerror(errno));
+            return VMM_ERR_SYS;
+        }
+    }
+    vmm_dbg("netdev %s: drained %u frames from the TAP", nd->id, dropped);
+    return VMM_OK;
+}
+
+static void tap_close(struct netdev *nd)
+{
+    netdev_set_rss(nd, NULL);
+    rss_steer_close(&nd->tap.steer);
+}
+
+const struct netdev_ops netdev_tap_ops = {
+    .type        = "tap",
+    .help        = "host TAP interface; properties: id, ifname, queues (default 1), "
+                   "vhost=on|off (default off), rss-fds=PROG:MAP (files left open by rss-load, "
+                   "for a NIC with rss=on when this process has no CAP_BPF)",
+    .props       = tap_props,
+    .parse       = tap_parse,
+    .open        = tap_open,
+    .set_queue   = tap_set_queue,
+    .set_offload = tap_set_offload,
+    .close       = tap_close,
+};

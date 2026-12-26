@@ -10,7 +10,6 @@
 CLASSIFY = "include/net/rss_classify.h"
 RSS = "src/net/rss.c"
 STEER = "src/net/rss_steer.c"
-NETDEV = "src/net/netdev.c"
 TAP = "src/net/tap.c"
 NET = "src/virtio/net.c"
 TR = ["rss_test"]
@@ -57,11 +56,11 @@ MUTANTS = [
     unit("rules-not-switched", "new rules take effect", STEER,
          "    __atomic_store_n(&s->shared->active, next, __ATOMIC_RELEASE);\n", "", TS),
     unit("program-stays-on-the-tap", "without rules the TAP steers by its flow table again",
-         NETDEV, "c ? nd->steer.prog_fd : -1", "nd->steer.prog_fd", TS),
+         TAP, "c ? nd->tap.steer.prog_fd : -1", "nd->tap.steer.prog_fd", TS),
     unit("old-program-not-removed", "a persistent TAP keeps the program of its last user",
          TAP, "ioctl(fd, TUNSETSTEERINGEBPF, &none) < 0 && errno != EINVAL", "none != -1", TS),
     unit("rss-fds-negative", "rss-fds= takes two file numbers",
-         NETDEV, " == 2 && fds[0] >= 0 && fds[1] >= 0", " >= 1", TS),
+         TAP, " == 2 && fds[0] >= 0 && fds[1] >= 0", " >= 1", TS),
     # ---- 命令 ----
     unit("types-not-checked", "RSS_CONFIG: hash types must be a subset of the offered ones",
          NET, "    if (c->hash_types & ~VIRTIO_NET_HASH_TYPES)\n        return ctrl_err(n, \"RSS_CONFIG",
@@ -102,8 +101,9 @@ MUTANTS = [
     unit("hash-with-vhost", "vhost-net does not fill in the hash",
          NET, "    if (dev->net->vhost && d->hash) {", "    if (0) {", TN),
     e2e("rss-fds-dropped", "rss-fds= lets a VMM without privileges use the program",
-        NETDEV, "    memcpy(nd->rss_fds, rss_fds, sizeof(rss_fds));\n",
-        "    memset(nd->rss_fds, 0xFF, sizeof(rss_fds));\n", "驱动协商 RSS，默认的间接表"),
+        TAP, "    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);\n",
+        "    int fds[2];\n    nd->tap.rss_fds[0] = nd->tap.rss_fds[1] = -1;\n"
+        "    return parse_rss_fds(o, nd->arg, fds);\n", "驱动协商 RSS，默认的间接表"),
     e2e("rss-not-offered", "rss=on offers VIRTIO_NET_F_RSS",
         NET, "virtio_net_offer_rss(&d->net, d->rss, d->hash)",
         "virtio_net_offer_rss(&d->net, false, d->hash)", "收发不经过 VMM"),

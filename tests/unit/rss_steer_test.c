@@ -363,7 +363,7 @@ static void case_tap(int prog, int map)
     {
         struct frame f = ipv4(0, 6, (const uint8_t *)"\x0A\0\0\x01\x0A\0\0\x02",
                               (const uint8_t *)"\0\x50\x30\x3A", 0, 0);
-        struct rss_steer s = nd->steer;
+        struct rss_steer s = nd->tap.steer;
         int persist = 1, keep = dup(nd->q[0].fd), on = dup(s.prog_fd);
 
         for (i = 0; i < RSS_TABLE_LEN; i++)
@@ -417,7 +417,7 @@ static void case_parse(void)
         CHECK_U64(netdev_parse(arg, &nd), VMM_ERR_INVAL, "%s", arg);
     }
     CHECK_U64(netdev_parse("tap,id=n0,ifname=t0,rss-fds=13:4", &nd), VMM_OK, "valid");
-    CHECK(nd->rss_fds[0] == 13 && nd->rss_fds[1] == 4, "%d:%d", nd->rss_fds[0], nd->rss_fds[1]);
+    CHECK(nd->tap.rss_fds[0] == 13 && nd->tap.rss_fds[1] == 4, "%d:%d", nd->tap.rss_fds[0], nd->tap.rss_fds[1]);
     free(nd);
 }
 

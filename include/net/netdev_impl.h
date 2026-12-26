@@ -1,0 +1,34 @@
+/* include/net/netdev_impl.h — netdev 的公共部分和各后端类型之间的接口
+ *
+ * 只给实现后端的文件用。公共部分（netdev.c）负责解析共有的属性、连接前后端、读写每个队列的
+ * fd、流控和计数；一种后端类型只负责让这些 fd 存在：每次 read 得到一帧，每次 write 送出一帧，
+ * 不阻塞，读得到时 poll 报可读。
+ */
+#ifndef NET_NETDEV_IMPL_H
+#define NET_NETDEV_IMPL_H
+
+#include "net/netdev.h"
+
+struct opts;
+
+struct netdev_ops {
+    const char *type;               /* --netdev 的第一个元素 */
+    const char *help;               /* --netdev help 里的一行 */
+    /* 合法属性名，NULL 结尾，含 "type" 和 "id"。列了 "queues" 就要实现 set_queue */
+    const char *const *props;
+    /* 读自己的属性，只检查和记录。失败时已打印原因，nd 由调用方释放 */
+    int  (*parse)(struct netdev *nd, const struct opts *o);
+    /* 打开 nd->nr_queues 个队列，fd 依次放进 fds，全部挂着，offload 全关。nd->fe 和每个队列的
+     * loop 已设好。失败时已打印原因，不留下打开的 fd */
+    int  (*open)(struct netdev *nd, int *fds);
+    /* 挂上或摘下一个队列。失败时已打印原因 */
+    int  (*set_queue)(struct netdev *nd, unsigned qi, bool attach);
+    /* 可选，没有表示这种后端不会交出、也不接受用了 offload 的帧。见 netdev_set_offload */
+    int  (*set_offload)(struct netdev *nd, unsigned tun_flags);
+    /* 可选。在关闭各队列的 fd 之前调用，I/O 线程已经停止；没打开过的也会调用 */
+    void (*close)(struct netdev *nd);
+};
+
+extern const struct netdev_ops netdev_tap_ops;
+
+#endif /* NET_NETDEV_IMPL_H */
