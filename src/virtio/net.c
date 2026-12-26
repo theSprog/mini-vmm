@@ -376,9 +376,14 @@ static bool tx_header_ok(const struct virtio_net *n, const struct virtio_net_hdr
     return true;
 }
 
-/* 从第 k 对发送一条 chain 并还回去。chain 不符合 spec 时返回 false，队列
- * 已 broken */
-static bool tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
+enum tx_result {
+    TX_DONE,
+    TX_FULL,                    /* 后端收不下，chain 退回了环里 */
+    TX_BROKEN,                  /* chain 不符合 spec，队列已 broken */
+};
+
+/* 从第 k 对发送一条 chain 并还回去 */
+static enum tx_result tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
 {
     struct virtio_net_pair *p = &n->pair[k];
     struct vq *q = queue(n, 2 * k + 1);
@@ -388,11 +393,11 @@ static bool tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
 
     if (e->n_in) {
         vq_fail_elem(q, e, "transmit buffer has device-writable descriptors");
-        return false;
+        return TX_BROKEN;
     }
     if (out < n->hdr_len) {
         vq_fail_elem(q, e, "transmit buffer shorter than the virtio net header");
-        return false;
+        return TX_BROKEN;
     }
     vq_iov_copy_out(&h, p->iov, vq_seg_slice(p->iov, e->seg, e->n_out, 0, HDR_LEN));
     if (tx_header_ok(n, &h)) {
@@ -402,33 +407,47 @@ static bool tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
         h.num_buffers = 0;
         p->iov[0] = (struct iovec){ .iov_base = &h, .iov_len = HDR_LEN };
         cnt = vq_seg_slice(p->iov + 1, e->seg, e->n_out, n->hdr_len, out - n->hdr_len);
-        netdev_send(n->net, k, p->iov, cnt + 1);
+        if (netdev_send(n->net, k, p->iov, cnt + 1) == NETDEV_TX_FULL) {
+            vq_rewind(q, &e->ref);
+            return TX_FULL;
+        }
     } else {
         p->tx_dropped++;
     }
     vq_push(q, e, 0);
-    return true;
+    return TX_DONE;
 }
 
 /* 处理一批（VIRTIO_NET_TX_BATCH 帧），每批发布一次、判断一次中断。返回 true
- * 表示额度用完、队列里可能还有 */
+ * 表示额度用完、队列里可能还有。后端收不下时停在那一帧，等 virtio_net_tx_ready；guest 的
+ * 环因此会满，它的协议栈就知道该慢下来 */
 static bool tx_run(struct virtio_net *n, unsigned k)
 {
     struct vq *q = queue(n, 2 * k + 1);
     struct vq_elem e = { .seg = n->pair[k].seg, .cap = VIRTIO_NET_QUEUE_SIZE };
     unsigned left = VIRTIO_NET_TX_BATCH;
+    enum tx_result r = TX_DONE;
 
     do {
         vq_kick_disable(q);
-        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, k, &e))
+        while (left && vq_pop(q, &e) == VQ_GOT && (r = tx_one(n, k, &e)) == TX_DONE)
             left--;
         vq_flush(q);
         virtio_queue_notify(&n->vd, 2 * k + 1);
-        /* 通知还关着就返回：下一轮由 virtio 层重新写 eventfd 触发 */
-        if (vq_broken(q) || !left)
-            return !vq_broken(q);
+        /* 通知还关着就返回：下一轮由 virtio 层或者 virtio_net_tx_ready 触发 */
+        if (vq_broken(q) || r == TX_FULL)
+            return false;
+        if (!left)
+            return true;
     } while (vq_kick_enable(q));
     return false;
+}
+
+void virtio_net_tx_ready(void *opaque, unsigned qi)
+{
+    struct virtio_net *n = opaque;
+
+    virtio_queue_rerun(&n->vd, 2 * qi + 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -1005,6 +1024,7 @@ struct net_glue {
 static const struct netdev_frontend net_frontend = {
     .receive      = virtio_net_receive,
     .rx_batch_end = virtio_net_rx_batch_end,
+    .tx_ready     = virtio_net_tx_ready,
     .close        = virtio_net_backend_close,
     .vhost        = true,
     .vnet_hdr     = true,

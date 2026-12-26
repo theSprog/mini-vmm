@@ -542,6 +542,11 @@ static void queue_on_kick(void *opaque, int fd, uint32_t events)
         queue_run_exclusive(q);
 }
 
+void virtio_queue_rerun(struct virtio_dev *vd, unsigned qi)
+{
+    queue_signal(&vd->queues[qi]);
+}
+
 void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on)
 {
     struct virtio_queue *q = &vd->queues[qi];

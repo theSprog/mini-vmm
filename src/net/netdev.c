@@ -121,6 +121,7 @@ int netdev_parse(const char *arg, struct netdev **out)
         nd->q[i].index = i;
         nd->q[i].fd = -1;
         nd->q[i].wake_fd = -1;
+        pthread_mutex_init(&nd->q[i].events_lock, NULL);
     }
     nd->pcap.fd = -1;
     r = ops->parse(nd, &o);
@@ -217,10 +218,18 @@ static size_t hdr_len(const struct netdev *nd)
     return nd->fe.vnet_hdr ? NETDEV_VNET_HDR_LEN : 0;
 }
 
+static void set_polling(struct netdev_queue *q, uint32_t event, bool on)
+{
+    pthread_mutex_lock(&q->events_lock);
+    q->events = on ? q->events | event : q->events & ~event;
+    /* 失败只可能是 fd 已经不在 epoll 里（读出错后已删除），没有别的补救 */
+    evl_mod(q->loop, q->fd, q->events);
+    pthread_mutex_unlock(&q->events_lock);
+}
+
 static void rx_set_polling(struct netdev_queue *q, bool on)
 {
-    /* 失败只可能是 fd 已经不在 epoll 里（读出错后已删除），没有别的补救 */
-    evl_mod(q->loop, q->fd, on ? EPOLLIN : 0);
+    set_polling(q, EPOLLIN, on);
 }
 
 /* 前端缓冲用尽：停止读这个 TAP 队列，等 netdev_rx_resume 唤醒。
@@ -306,14 +315,20 @@ static void rx_read_batch(struct netdev_queue *q)
     }
 }
 
-static void netdev_on_rx(void *opaque, int fd, uint32_t events)
+static void netdev_on_queue(void *opaque, int fd, uint32_t events)
 {
     struct netdev_queue *q = opaque;
 
     (void)fd;
-    (void)events;
-    rx_read_batch(q);
-    rx_batch_end(q);
+    if (events & EPOLLOUT) {
+        /* 先关再通知：前端马上接着发，再次装不下时会重新打开 */
+        set_polling(q, EPOLLOUT, false);
+        q->nd->fe.tx_ready(q->nd->opaque, q->index);
+    }
+    if (events & ~(uint32_t)EPOLLOUT) {
+        rx_read_batch(q);
+        rx_batch_end(q);
+    }
 }
 
 /* netdev_rx_resume 写了 eventfd：重试挂着的帧，成功就恢复读 TAP */
@@ -362,7 +377,8 @@ static int register_queue(struct netdev_queue *q)
         vmm_err("netdev %s: eventfd: %s", q->nd->id, strerror(errno));
         return VMM_ERR_SYS;
     }
-    r = evl_add(q->loop, q->fd, EPOLLIN, netdev_on_rx, q);
+    q->events = EPOLLIN;
+    r = evl_add(q->loop, q->fd, q->events, netdev_on_queue, q);
     if (r != VMM_OK)
         return r;
     r = evl_add(q->loop, q->wake_fd, EPOLLIN, netdev_on_wake, q);
@@ -515,12 +531,18 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     for (i = 0; i < iovcnt; i++)
         want += iov[i].iov_len;
     /* 在交给后端之前记：写进去之后，对面的回应可能先被 I/O 线程记下来，文件里就成了先有
-     * 回应后有请求 */
-    if (nd->pcap_path[0])
+     * 回应后有请求。被退回之后再发的那一帧上次已经记过了 */
+    if (nd->pcap_path[0] && !q->tx_refused)
         pcap_frame(&nd->pcap, iov, iovcnt, hdr_len(nd));
 
     /* 一次 write 就是一帧，不存在“写了一半再补” */
     n = writev(q->fd, iov, iovcnt);
+    q->tx_refused = n < 0 && errno == EAGAIN && nd->fe.tx_ready;
+    if (q->tx_refused) {
+        q->stats.tx_pauses++;
+        set_polling(q, EPOLLOUT, true);
+        return NETDEV_TX_FULL;
+    }
     if (n >= 0 && (size_t)n == want) {
         q->stats.tx_frames++;
         q->stats.tx_bytes += want;
@@ -571,6 +593,7 @@ struct netdev_stats netdev_total(const struct netdev *nd)
         t.tx_frames  += s->tx_frames;
         t.tx_bytes   += s->tx_bytes;
         t.tx_errors  += s->tx_errors;
+        t.tx_pauses  += s->tx_pauses;
         t.rx_gso     += s->rx_gso;
         t.tx_gso     += s->tx_gso;
     }
@@ -599,12 +622,13 @@ void netdev_close(struct netdev *nd)
     /* 暂停次数说明前端的环满过几次（rx_pause()）。后端流控有没有真的被
      * 用到只有这里看得到：帧在 TAP 队列里等着，guest 侧没有对应的计数 */
     vmm_info("netdev %s: rx %llu frames, %llu dropped by the NIC, %llu pauses, %llu errors; "
-             "tx %llu frames, %llu errors",
+             "tx %llu frames, %llu pauses, %llu errors",
              nd->id, (unsigned long long)t.rx_frames,
              (unsigned long long)t.rx_dropped,
              (unsigned long long)t.rx_pauses,
              (unsigned long long)t.rx_errors,
              (unsigned long long)t.tx_frames,
+             (unsigned long long)t.tx_pauses,
              (unsigned long long)t.tx_errors);
     if (nd->fe.vnet_hdr)
         vmm_info("netdev %s: gso frames rx %llu, tx %llu", nd->id,

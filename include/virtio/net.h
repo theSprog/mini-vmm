@@ -198,6 +198,7 @@ void virtio_net_offer_rss(struct virtio_net *n, bool steer, bool report);
 enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
                                          const uint8_t *frame, size_t len);
 void virtio_net_rx_batch_end(void *opaque, unsigned qi);
+void virtio_net_tx_ready(void *opaque, unsigned qi);
 
 /* netdev 关闭时的回调（struct netdev_frontend 的 close） */
 void virtio_net_backend_close(void *opaque);

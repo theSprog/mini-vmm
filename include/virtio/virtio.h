@@ -306,6 +306,10 @@ void virtio_queue_notify(struct virtio_dev *vd, unsigned qi);
  * 到它们。持设备每一组的锁调用。exclusive 的队列由本层在处理之前调 */
 void virtio_settle(struct virtio_dev *vd);
 
+/* 在队列 qi 自己的事件循环上再调用一次 handle_queue，和驱动 kick 了一次相同。任意线程。handle_queue
+ * 因为后端收不下而停在半路的设备，等后端又收得下时用它接着做 */
+void virtio_queue_rerun(struct virtio_dev *vd, unsigned qi);
+
 /* 队列 qi 的 kick 交给进程外的处理方（on）或收回本进程，只用于没有置
  * vd->offloaded 的设备。交出去之后本层不再为它调 handle_queue */
 void virtio_queue_set_offloaded(struct virtio_dev *vd, unsigned qi, bool on);

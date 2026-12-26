@@ -183,8 +183,8 @@ MUTANTS = [
         name="tx-batch-unbounded",
         breaks="a transmit batch ends after VIRTIO_NET_TX_BATCH frames",
         file=NET,
-        old="        while (left && vq_pop(q, &e) == VQ_GOT && tx_one(n, k, &e))\n            left--;\n",
-        new="        while (vq_pop(q, &e) == VQ_GOT && tx_one(n, k, &e))\n            left--;\n",
+        old="        while (left && vq_pop(q, &e) == VQ_GOT && (r",
+        new="        while (vq_pop(q, &e) == VQ_GOT && (r",
         tests=T,
     ),
     dict(

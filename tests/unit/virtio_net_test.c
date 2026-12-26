@@ -102,10 +102,14 @@ static unsigned io_run(void)
     return n;
 }
 
+/* 直到没有事可做。上限兜的是设备不停地叫醒自己，正常时远远到不了 */
 static void io_drain(void)
 {
-    while (io_run())
+    unsigned rounds = 0;
+
+    while (io_run() && ++rounds < 10000)
         ;
+    CHECK(rounds < 10000, "the device never comes to rest");
 }
 
 /* 设备的 --device 胶水经 virtio/bind.h 挂到 transport 上，这里不经过 transport。
@@ -178,6 +182,8 @@ static unsigned g_ntx;
 static unsigned g_tun_flags = ~0u;  /* 最后一次 TUNSETOFFLOAD 的值 */
 static unsigned g_offload_calls;
 static bool     g_offload_fail;
+static unsigned g_tx_room = ~0u;    /* 后端还收得下几帧 */
+static unsigned g_tx_full;          /* 因此退回了几次 */
 static unsigned g_resumes;
 static unsigned g_resumed_q;        /* 最后一次 netdev_rx_resume 的队列 */
 static unsigned g_tx_q[TX_KEEP];    /* 每一帧从哪个 TAP 队列发出 */
@@ -208,6 +214,11 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     int i;
 
     (void)nd;
+    if (!g_tx_room) {
+        g_tx_full++;
+        return NETDEV_TX_FULL;
+    }
+    g_tx_room--;
     if (g_ntx < TX_KEEP)
         g_tx_q[g_ntx] = qi;
     for (i = 0; i < iovcnt; i++) {
@@ -780,6 +791,59 @@ static void case_tx_batch(void)
     io_drain();
     CHECK_U64(g_ntx, 70, "the rest");
     CHECK_U64(g_notify[TXQ], 2, "and its notification");
+}
+
+/* 后端每次只收得下几帧，其余的必须原样留在环里 */
+static void case_tx_full(void)
+{
+    struct virtio_net_hdr_v1 h = { 0 };
+    struct chain c;
+    unsigned i;
+
+    T_CASE("transmit: frames the back end cannot take stay in the ring, in order, until it can");
+    device();
+    start(F_ALL);
+    g_ntx = g_tx_full = 0;
+    g_tx_room = 3;
+    for (i = 0; i < 8; i++) {
+        c = chain(TXQ, i & 1 ? "o12 o100" : "o112");
+        put(&c, 0, &h, HDR);
+        frame(OTHER, 100);
+        g_frame[14] = (uint8_t)i;
+        put(&c, HDR, g_frame, 100);
+        post(TXQ, &c);
+    }
+    kick(TXQ);
+    CHECK_U64(g_ntx, 3, "frames taken");
+    CHECK_U64(g_tx_full, 1, "attempts after the back end was full");
+    CHECK_U64(used(TXQ)[1], 3, "buffers returned");
+    CHECK(g_notify[TXQ] > 0, "the driver is told about the frames that were sent");
+
+    g_tx_room = 1;
+    virtio_net_tx_ready(&g_n, 0);
+    io_drain();
+    CHECK_U64(used(TXQ)[1], 4, "buffers returned after room for one more");
+    g_tx_room = ~0u;
+    virtio_net_tx_ready(&g_n, 0);
+    io_drain();
+    CHECK_U64(g_ntx, 8, "frames taken in the end");
+    CHECK_U64(used(TXQ)[1], 8, "buffers returned in the end");
+    for (i = 0; i < 8; i++)
+        CHECK(g_tx_len[i] == HDR + 100 && g_tx[i][HDR + 14] == i, "position %u: %zu bytes, frame %u",
+              i, g_tx_len[i], g_tx[i][HDR + 14]);
+
+    T_CASE("transmit: a reset while the back end is full");
+    g_tx_room = 0;
+    c = chain(TXQ, "o72");
+    put(&c, 0, &h, HDR);
+    post(TXQ, &c);
+    kick(TXQ);
+    CHECK_U64(g_ntx, 8, "frames taken");
+    virtio_set_status(&g_n.vd, 0);
+    g_tx_room = ~0u;
+    virtio_net_tx_ready(&g_n, 0);
+    io_drain();
+    CHECK_U64(g_ntx, 8, "a frame of the old driver was sent after the reset");
 }
 
 static struct chain rx_post(const char *spec)
@@ -1903,6 +1967,7 @@ int main(int argc, char **argv)
     case_tx_refused();
     case_tx_broken();
     case_tx_batch();
+    case_tx_full();
     case_rx_basic();
     case_rx_mergeable();
     case_rx_full();

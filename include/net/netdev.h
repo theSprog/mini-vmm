@@ -10,7 +10,9 @@
  *       一次发布、一次通知
  *   流控 前端某个队列没有空闲 RX 缓冲时 receive() 返回 NETDEV_RX_FULL；后端
  *       留住这一帧、停止读这个队列，直到前端调用 netdev_rx_resume()（guest
- *       补充了缓冲，例如 e1000 的 RDT 写）。各队列互不影响
+ *       补充了缓冲，例如 e1000 的 RDT 写）。反方向上，后端收不下时 netdev_send() 返回
+ *       NETDEV_TX_FULL，帧还是前端的，它停止发送，直到后端调用 tx_ready()；前端没有
+ *       登记 tx_ready 时这一帧就丢了。各队列互不影响
  *
  * 多队列（queues=N）：TAP 以 IFF_MULTI_QUEUE 打开 N 次，每个 fd 是一个队列。
  * 收包时由 host 内核挑队列（drivers/net/tun.c tun_automq_select_queue）：
@@ -56,6 +58,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <limits.h>
+#include <pthread.h>
 #include <net/if.h>
 #include <sys/uio.h>
 
@@ -100,6 +103,9 @@ enum netdev_rx_result {
                                网卡没在工作。不重试 */
 };
 
+/* netdev_send 的返回值之一：后端现在收不下，帧没有发出去，之后会调用 tx_ready */
+#define NETDEV_TX_FULL  1
+
 /* 前端登记的回调，在队列 qi 的 I/O 线程上调用，不同的队列可以同时进来；qi 是帧从哪个
  * TAP 队列读出来的 */
 struct netdev_frontend {
@@ -112,6 +118,8 @@ struct netdev_frontend {
      * 才让 guest 看到，一批帧只需一次发布和一次中断；返回 FULL 之后的这次
      * 调用让 guest 看到已经交付的帧，它才会去补充缓冲 */
     void (*rx_batch_end)(void *opaque, unsigned qi);
+    /* 可选。netdev_send 从队列 qi 返回过 NETDEV_TX_FULL，现在又收得下了 */
+    void (*tx_ready)(void *opaque, unsigned qi);
     /* 可选。netdev_close 关闭队列 fd 之前调用，I/O 线程已经停止。前端在这里
      * 停掉别的使用者（vhost-net） */
     void (*close)(void *opaque);
@@ -130,6 +138,7 @@ struct netdev_stats {
     uint64_t rx_pauses;             /* 因前端缓冲用尽而暂停读 fd 的次数 */
     uint64_t tx_frames, tx_bytes;
     uint64_t tx_errors;             /* writev() 失败或写不全，帧丢失 */
+    uint64_t tx_pauses;             /* 返回 NETDEV_TX_FULL 的次数 */
     uint64_t rx_gso, tx_gso;
 };
 
@@ -149,6 +158,11 @@ struct netdev_queue {
     bool        rx_blocked;         /* 原子访问：I/O 线程置位，任意线程清零 */
     size_t      pending_len;        /* >0 表示 rxbuf 里有一帧还没被前端接受；
                                        只有 I/O 线程访问 */
+
+    /* 事件循环关心 fd 的哪些事件。收由 I/O 线程开关，发由发送的线程打开，所以要一把锁 */
+    pthread_mutex_t events_lock;
+    uint32_t    events;
+    bool        tx_refused;         /* 上一次 netdev_send 返回了 NETDEV_TX_FULL */
 
     struct netdev_stats stats;
     uint8_t     rxbuf[NETDEV_RX_BUF];
@@ -231,7 +245,8 @@ int  netdev_set_queues(struct netdev *nd, unsigned n);
 
 /* 从队列 qi 发送一帧，任意线程。发到摘下的队列也照常发出（tun_get_user
  * 不检查），只是内核不为它记流表。帧丢失时返回 VMM_ERR_SYS 并计入
- * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。 */
+ * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。登记了 tx_ready 的前端还
+ * 可能得到 NETDEV_TX_FULL。 */
 int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt);
 
 /* 帧能不能带着没做完的校验和与分段来往。不能时，前端不能让 guest 发出这样的帧 */
