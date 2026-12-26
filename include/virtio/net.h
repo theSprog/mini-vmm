@@ -1,9 +1,10 @@
-/* include/virtio/net.h — virtio 网卡（--device virtio-net-pci|virtio-net-mmio,netdev=ID[,mac=MAC]）
+/* include/virtio/net.h — virtio 网卡（--device virtio-net-pci|virtio-net-mmio,netdev=ID[,mac=MAC]
+ * [,rss=on][,hash=on]）
  *
  * 队列按收发对组织（spec 5.1.2）：第 k 对是 2k 接收、2k+1 发送，控制队列在所有
  * 收发对之后。netdev 有 N 个队列（queues=N）时设备有 N 对，N > 1 才提供
  * VIRTIO_NET_F_MQ 和配置空间的 max_virtqueue_pairs，所以 N=1 时 guest 看到的
- * 设备和单队列网卡完全一样。没协商 MQ 时只有第一对可用，控制队列在 2；协商了
+ * 设备和单队列网卡完全一样。MQ 和 RSS 都没协商时只有第一对可用，控制队列在 2；协商了
  * 在 2N。transport 报的队列数总是 2N+1，没协商时 3..2N 不被使用。
  *
  * 用几对（virtqueue_pairs）由驱动的 VQ_PAIRS_SET 决定，复位后是 1。第 k 对和
@@ -14,6 +15,15 @@
  * 之外的队列上时丢弃：spec 规定设备从放回 VQ_PAIRS_SET 那一刻起不能再往那些
  * 接收队列放包。发送队列不受 virtqueue_pairs 限制：驱动在命令之前放进去的帧
  * 仍要发出去，之后驱动不再往那里放。
+ *
+ * 一帧进哪个接收队列有两种规则（spec 的 Device operation in multiqueue mode），由驱动最后一条
+ * MQ 类命令决定，两种都由 TAP 在帧到达时执行：
+ *   自动  VQ_PAIRS_SET 和 HASH_CONFIG 之后。就是上面说的内核流表。
+ *   RSS   rss=on 才提供 VIRTIO_NET_F_RSS。RSS_CONFIG 给出哈希的 key、间接表和没算哈希的帧去
+ *         哪个队列，用 netdev_set_rss 交给 TAP 上的程序。挂着的 TAP 队列数取表里最大的队列号
+ *         加 1，它可以小于驱动说的发送队列数：发送不要求队列挂着。
+ * hash=on 提供 VIRTIO_NET_F_HASH_REPORT：网络头多出 8 字节，带上这一帧的哈希值和类型，guest 就
+ * 不用自己算。TAP 没有这个字段，由本进程按同样的规则算出来，所以它不能和 vhost=on 一起用。
  *
  * 收发队列有两种处理方，guest 看到的设备完全一样：
  *   本进程（默认）  每对收发队列是一组（virtio/virtio.h 的“线程模型”），和同号的
@@ -67,6 +77,7 @@
 
 #include "devices/device.h"
 #include "net/netdev.h"
+#include "net/rss_config.h"
 #include "virtio/virtio.h"
 
 /* 第一对收发队列；没协商 MQ 时控制队列紧跟其后 */
@@ -86,11 +97,21 @@
 /* 单播、组播各自的 MAC 表容量，和 QEMU 的 MAC_TABLE_ENTRIES 一样 */
 #define VIRTIO_NET_MAC_TABLE    64
 
-/* 配置空间只到 status，提供 MQ 时再加 max_virtqueue_pairs；之后的字段依赖没有
- * 提供的 feature。不用 sizeof(struct virtio_net_config)，它随编译机的头文件
- * 版本增长 */
+/* 配置空间只到 status，提供 MQ 时再加 max_virtqueue_pairs，提供 RSS 或 HASH_REPORT 时到
+ * supported_hash_types（中间的 mtu、speed、duplex 依赖没有提供的 feature，驱动不会读）。
+ * 不用 sizeof(struct virtio_net_config)，它随编译机的头文件版本增长 */
 #define VIRTIO_NET_CONFIG_LEN    (offsetof(struct virtio_net_config, max_virtqueue_pairs))
 #define VIRTIO_NET_CONFIG_LEN_MQ (offsetof(struct virtio_net_config, mtu))
+
+#define VIRTIO_NET_CONFIG_LEN_RSS                                             \
+    (offsetof(struct virtio_net_config, supported_hash_types) + sizeof(uint32_t))
+
+/* 带扩展头的那三种（_EX）不提供：它们要从目的选项头里取家乡地址，只有移动 IPv6 用得到，Linux
+ * 驱动也不接受 */
+#define VIRTIO_NET_HASH_TYPES                                                 \
+    (VIRTIO_NET_RSS_HASH_TYPE_IPv4 | VIRTIO_NET_RSS_HASH_TYPE_TCPv4 |         \
+     VIRTIO_NET_RSS_HASH_TYPE_UDPv4 | VIRTIO_NET_RSS_HASH_TYPE_IPv6 |         \
+     VIRTIO_NET_RSS_HASH_TYPE_TCPv6 | VIRTIO_NET_RSS_HASH_TYPE_UDPv6)
 
 #define VIRTIO_NET_DEFAULT_MAC  "52:54:00:12:34:57"
 
@@ -100,6 +121,15 @@
      (1ULL << VIRTIO_NET_F_GUEST_TSO6))
 
 struct vhost_net;
+
+/* 交给 guest 的网络头，没协商 HASH_REPORT 时只有前 12 字节。没用头文件里的 struct
+ * virtio_net_hdr_v1_hash，它的成员在不同版本里不一样 */
+struct virtio_net_rx_hdr {
+    struct virtio_net_hdr_v1 h;
+    uint32_t                 hash_value;    /* 以下是小端 */
+    uint16_t                 hash_report;
+    uint16_t                 padding;
+};
 
 struct virtio_net_filter {
     bool    promisc, allmulti;
@@ -138,10 +168,16 @@ struct virtio_net {
 
     /* 协商结果和控制队列设置的状态，复位清零。收发时都要看，所以只在设备停下时改 */
     bool                     mrg_rxbuf;
-    bool                     mq;                /* 协商了 MQ */
+    bool                     mq;                /* 协商了 MQ 或 RSS，所有的对都可用 */
+    bool                     hash_report;       /* 协商了 HASH_REPORT */
+    unsigned                 hdr_len;           /* 网络头的长度，两个方向一样 */
     unsigned                 pairs;             /* virtqueue_pairs，复位后 1 */
     uint64_t                 guest_offloads;    /* VIRTIO_NET_GUEST_OFFLOADS 的子集 */
     struct virtio_net_filter filter;
+    /* 最近一次 RSS_CONFIG 或 HASH_CONFIG 的内容。rss_on 时 TAP 正按它分流；不分流时其中的
+     * key 和 hash_types 仍用来算报告给 guest 的哈希。rss_new 是正在解析的命令 */
+    bool                     rss_on;
+    struct rss_config        rss, rss_new;
 
     struct virtio_net_pair   pair[VIRTIO_NET_MAX_PAIRS];
     /* 控制队列的 chain */
@@ -153,6 +189,9 @@ struct virtio_net {
  * 调用方保证不超过 VIRTIO_NET_MAX_PAIRS */
 void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
                      const uint8_t mac[6]);
+
+/* 在 virtio_net_init 之后调用：提供 RSS（steer）和 HASH_REPORT（report） */
+void virtio_net_offer_rss(struct virtio_net *n, bool steer, bool report);
 
 /* netdev 的前端回调，在第 qi 对的 I/O 线程上调用，自己拿这一对的锁。qi 是 TAP 队列号，也就是
  * 收发对的编号。放在这里给单元测试直接调 */

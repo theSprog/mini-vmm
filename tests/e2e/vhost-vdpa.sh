@@ -69,7 +69,7 @@ run_case "vdpa= 和 netdev=、mac= 不能同时给" \
     "$VMM" --mode linux --device virtio-net-pci,vdpa=/dev/null,mac=52:54:00:00:00:01 \
     --initrd "$ROOT/Makefile" "$ROOT/Makefile"
 expect_rc 1
-expect_has "virtio-net-pci: vdpa= takes the NIC from the vDPA device, netdev= and mac= do not apply"
+expect_has "virtio-net-pci: vdpa= takes the NIC from the vDPA device, netdev=, mac=, rss= and hash= do not apply"
 end_case
 
 run_case "vdpa= 和 drive=、num-queues= 不能同时给" \

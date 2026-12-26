@@ -11,6 +11,7 @@
 #include "opts.h"
 #include "net/checksum.h"
 #include "net/netdev.h"
+#include "net/rss.h"
 #include "vhost/net.h"
 #include "vhost/vdpa.h"
 #include "virtio/net.h"
@@ -23,6 +24,8 @@ _Static_assert(offsetof(struct virtio_net, vd) == 0, "vd is cast back to struct 
 _Static_assert(sizeof(struct virtio_net_hdr_v1) == NETDEV_VNET_HDR_LEN, "header layout");
 _Static_assert(VIRTIO_NET_CONFIG_LEN == 8, "config layout");
 _Static_assert(VIRTIO_NET_CONFIG_LEN_MQ == 10, "config layout with max_virtqueue_pairs");
+_Static_assert(VIRTIO_NET_CONFIG_LEN_RSS == 24, "config layout with supported_hash_types");
+_Static_assert(sizeof(struct virtio_net_rx_hdr) == 20, "header layout with the hash");
 
 #define OFFERED                                                               \
     (FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |          \
@@ -167,10 +170,10 @@ static bool rx_fix_header(const struct virtio_net *n, uint8_t *fixbuf,
     return true;
 }
 
-/* 帧在接收 buffer 里的字节流：先是 12 字节网络头，然后是帧。把从 pos 开始的
+/* 帧在接收 buffer 里的字节流：先是 hdr_len 字节网络头，然后是帧。把从 pos 开始的
  * 字节写进一个 buffer 的各段，返回写了多少 */
-static size_t rx_fill(const struct vq_elem *e, const struct virtio_net_hdr_v1 *h,
-                      const uint8_t *data, size_t total, size_t pos)
+static size_t rx_fill(const struct vq_elem *e, const struct virtio_net_rx_hdr *h,
+                      size_t hdr_len, const uint8_t *data, size_t total, size_t pos)
 {
     size_t start = pos;
     unsigned i;
@@ -180,15 +183,16 @@ static size_t rx_fill(const struct vq_elem *e, const struct virtio_net_hdr_v1 *h
         uint8_t *dst = s->hva;
         size_t room = s->len, k;
 
-        if (pos < HDR_LEN) {
-            k = HDR_LEN - pos < room ? HDR_LEN - pos : room;
+        if (pos < hdr_len) {
+            k = hdr_len - pos < room ? hdr_len - pos : room;
             memcpy(dst, (const uint8_t *)h + pos, k);
             dst += k;
             room -= k;
             pos += k;
         }
         k = total - pos < room ? total - pos : room;
-        memcpy(dst, data + (pos - HDR_LEN), k);
+        if (k)
+            memcpy(dst, data + (pos - hdr_len), k);
         pos += k;
     }
     return pos - start;
@@ -225,13 +229,13 @@ static enum netdev_rx_result rx_broken(struct virtio_net *n, struct vq *q,
  * 看不出设备取过它们。返回 NETDEV_RX_FULL 表示环里的 buffer 不够，DROPPED
  * 表示这一帧永远放不下（或者队列坏了） */
 static enum netdev_rx_result rx_put(struct virtio_net *n, unsigned k,
-                                    const struct virtio_net_hdr_v1 *h,
+                                    const struct virtio_net_rx_hdr *h,
                                     const uint8_t *data, size_t len)
 {
     struct virtio_net_pair *p = &n->pair[k];
     struct vq *q = queue(n, 2 * k);
     struct vq_elem e = { .seg = p->seg, .cap = VIRTIO_NET_QUEUE_SIZE };
-    size_t total = HDR_LEN + len, pos = 0;
+    size_t total = n->hdr_len + len, pos = 0;
     unsigned nb = 0, limit = n->mrg_rxbuf ? q->cfg.num : 1, i;
     uint16_t nbuf;
 
@@ -254,7 +258,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, unsigned k,
         }
         if (e.n_out)
             return rx_broken(n, q, &e, "receive buffer has device-readable descriptors");
-        if (n->mrg_rxbuf && vq_seg_len(e.seg, e.n_in) < HDR_LEN)
+        if (n->mrg_rxbuf && vq_seg_len(e.seg, e.n_in) < n->hdr_len)
             return rx_broken(n, q, &e,
                              "mergeable receive buffer shorter than the virtio net header");
         if (nb == 0) {
@@ -262,7 +266,7 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, unsigned k,
             p->rx_nbuf[1] = in_byte(&e, offsetof(struct virtio_net_hdr_v1, num_buffers) + 1);
         }
         p->rx_ref[nb] = e.ref;
-        p->rx_len[nb]  = (uint32_t)rx_fill(&e, h, data, total, pos);
+        p->rx_len[nb]  = (uint32_t)rx_fill(&e, h, n->hdr_len, data, total, pos);
         pos += p->rx_len[nb++];
     }
 
@@ -279,11 +283,23 @@ static enum netdev_rx_result rx_put(struct virtio_net *n, unsigned k,
     return NETDEV_RX_DONE;
 }
 
+/* 告诉 guest 这一帧的哈希（spec 的 Hash reporting for incoming packets） */
+static void rx_report_hash(const struct virtio_net *n, struct virtio_net_rx_hdr *h,
+                           const uint8_t *data, size_t len)
+{
+    uint32_t v = 0;
+
+    if (!n->hash_report)
+        return;
+    h->hash_report = htole16(rss_hash_frame(&n->rss, data, len, &v));
+    h->hash_value = htole32(v);
+}
+
 enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
                                          const uint8_t *frame, size_t len)
 {
     struct virtio_net *n = opaque;
-    struct virtio_net_hdr_v1 h;
+    struct virtio_net_rx_hdr h = { 0 };
     const uint8_t *data = frame + HDR_LEN;
     enum netdev_rx_result r = NETDEV_RX_DROPPED;
     bool fixed;
@@ -299,9 +315,10 @@ enum netdev_rx_result virtio_net_receive(void *opaque, unsigned qi,
         !rx_accept(n, data))
         goto out;
     len -= HDR_LEN;
-    memcpy(&h, frame, HDR_LEN);
-    if (!rx_fix_header(n, n->pair[qi].fixbuf, &h, &data, len, &fixed))
+    memcpy(&h.h, frame, HDR_LEN);
+    if (!rx_fix_header(n, n->pair[qi].fixbuf, &h.h, &data, len, &fixed))
         goto out;
+    rx_report_hash(n, &h, data, len);
     r = rx_put(n, qi, &h, data, len);
     /* 环里不够时请驱动补充后 kick，再看一眼：请求生效之前驱动可能刚好补了，
      * 那次补充不会有 kick。之后补充的一定会 kick（net_handle_queue） */
@@ -369,7 +386,7 @@ static bool tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
         vq_fail_elem(q, e, "transmit buffer has device-writable descriptors");
         return false;
     }
-    if (out < HDR_LEN) {
+    if (out < n->hdr_len) {
         vq_fail_elem(q, e, "transmit buffer shorter than the virtio net header");
         return false;
     }
@@ -380,7 +397,7 @@ static bool tx_one(struct virtio_net *n, unsigned k, struct vq_elem *e)
         h.flags &= VIRTIO_NET_HDR_F_NEEDS_CSUM;
         h.num_buffers = 0;
         p->iov[0] = (struct iovec){ .iov_base = &h, .iov_len = HDR_LEN };
-        cnt = vq_seg_slice(p->iov + 1, e->seg, e->n_out, HDR_LEN, out - HDR_LEN);
+        cnt = vq_seg_slice(p->iov + 1, e->seg, e->n_out, n->hdr_len, out - n->hdr_len);
         netdev_send(n->net, k, p->iov, cnt + 1);
     } else {
         p->tx_dropped++;
@@ -597,19 +614,118 @@ static int set_pairs(struct virtio_net *n, unsigned v)
     return r;
 }
 
-/* VQ_PAIRS_SET（spec 5.1.6.5.6） */
+/* 改成用 pairs 对、按 c 分流，c 为 NULL 时是自动分流。对数增加时先挂上队列再换规则，减少时反过
+ * 来，这样 TAP 上的程序选出的队列任何时刻都挂着。中途失败时退回原来的样子 */
+static int set_steering(struct virtio_net *n, const struct rss_config *c, unsigned pairs)
+{
+    unsigned old = n->pairs;
+    int r = pairs > old ? set_pairs(n, pairs) : VMM_OK;
+
+    if (r == VMM_OK)
+        r = netdev_set_rss(n->net, c);
+    if (r == VMM_OK && pairs < old)
+        r = set_pairs(n, pairs);
+    if (r != VMM_OK) {
+        netdev_set_rss(n->net, n->rss_on ? &n->rss : NULL);
+        if (n->pairs != old)
+            set_pairs(n, old);
+        return r;
+    }
+    n->rss_on = c != NULL;
+    return VMM_OK;
+}
+
+/* RSS_CONFIG 和 HASH_CONFIG 共同的结尾：key。它后面多出来的字节不算错：Linux 按结构体的大小发
+ * 命令，末尾的对齐填充也在里面 */
+static bool ctrl_rss_key(struct rss_config *c, struct ctrl_reader *r)
+{
+    uint8_t len, key[RSS_KEY_LEN];
+
+    if (!ctrl_read(r, &len, 1) || len > sizeof(key) || r->left < len)
+        return false;
+    ctrl_read(r, key, len);
+    rss_set_key(c, key, len);
+    return true;
+}
+
+/* RSS_CONFIG：hash_types、间接表、发送队列数、key */
+static uint8_t ctrl_rss_config(struct virtio_net *n, struct ctrl_reader *r)
+{
+    struct rss_config *c = &n->rss_new;
+    struct { uint32_t types; uint16_t mask, unclassified; } h;
+    unsigned i, last;
+    uint16_t max_tx;
+
+    if (!ctrl_read(r, &h, sizeof(h)))
+        return ctrl_err(n, "RSS_CONFIG shorter than its fixed part");
+    c->hash_types = le32toh(h.types);
+    c->table_mask = le16toh(h.mask);
+    c->unclassified = le16toh(h.unclassified);
+    if (c->hash_types & ~VIRTIO_NET_HASH_TYPES)
+        return ctrl_err(n, "RSS_CONFIG hash types 0x%x were not offered", c->hash_types);
+    if (c->table_mask >= RSS_TABLE_LEN || (c->table_mask & (c->table_mask + 1)))
+        return ctrl_err(n, "RSS_CONFIG table mask 0x%x is not 2^k - 1 below %u", c->table_mask,
+                        RSS_TABLE_LEN);
+    if (!ctrl_read(r, c->table, (c->table_mask + 1u) * sizeof(c->table[0])) ||
+        !ctrl_read(r, &max_tx, sizeof(max_tx)) || !ctrl_rss_key(c, r))
+        return ctrl_err(n, "RSS_CONFIG table and key do not match the data length");
+    last = c->unclassified;
+    for (i = 0; i <= c->table_mask; i++) {
+        c->table[i] = le16toh(c->table[i]);
+        if (c->table[i] > last)
+            last = c->table[i];
+    }
+    if (last >= n->max_pairs)
+        return ctrl_err(n, "RSS_CONFIG steers to pair %u of %u", last, n->max_pairs);
+    if (!max_tx || le16toh(max_tx) > n->max_pairs)
+        return ctrl_err(n, "RSS_CONFIG max_tx_vq %u outside 1..%u", le16toh(max_tx),
+                        n->max_pairs);
+    if (set_steering(n, c, last + 1) != VMM_OK)
+        return VIRTIO_NET_ERR;
+    n->rss = *c;
+    vmm_dbg("%s: rss over %u queue pairs, hash types 0x%x, %u table entries", n->vd.name,
+            n->pairs, c->hash_types, c->table_mask + 1u);
+    return VIRTIO_NET_OK;
+}
+
+/* HASH_CONFIG：只设置报告给 guest 的哈希怎么算，分流是自动的 */
+static uint8_t ctrl_hash_config(struct virtio_net *n, struct ctrl_reader *r)
+{
+    struct rss_config *c = &n->rss_new;
+    uint8_t reserved[8];
+    uint32_t types;
+
+    /* reserved 不检查：spec 要求是 0，但 Linux 把队列对数写在里面 */
+    if (!ctrl_read(r, &types, sizeof(types)) || !ctrl_read(r, reserved, sizeof(reserved)) ||
+        !ctrl_rss_key(c, r))
+        return ctrl_err(n, "HASH_CONFIG key does not match the data length");
+    c->hash_types = le32toh(types);
+    if (c->hash_types & ~VIRTIO_NET_HASH_TYPES)
+        return ctrl_err(n, "HASH_CONFIG hash types 0x%x were not offered", c->hash_types);
+    if (set_steering(n, NULL, n->pairs) != VMM_OK)
+        return VIRTIO_NET_ERR;
+    n->rss = *c;
+    vmm_dbg("%s: reported hash types 0x%x", n->vd.name, c->hash_types);
+    return VIRTIO_NET_OK;
+}
+
+/* MQ 类命令（spec 5.1.6.5.6）。三条命令各自以一个 feature 为前提，最后一条决定怎样分流 */
 static uint8_t ctrl_mq(struct virtio_net *n, uint8_t cmd, struct ctrl_reader *r)
 {
     uint16_t v;
 
-    if (cmd != VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET)
-        return ctrl_err(n, "MQ command %u needs RSS or hash reporting", cmd);
+    if (cmd == VIRTIO_NET_CTRL_MQ_RSS_CONFIG && negotiated(n, VIRTIO_NET_F_RSS))
+        return ctrl_rss_config(n, r);
+    if (cmd == VIRTIO_NET_CTRL_MQ_HASH_CONFIG && negotiated(n, VIRTIO_NET_F_HASH_REPORT))
+        return ctrl_hash_config(n, r);
+    if (cmd != VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET || !negotiated(n, VIRTIO_NET_F_MQ))
+        return ctrl_err(n, "the feature MQ command %u needs was not negotiated", cmd);
     if (r->left != sizeof(v) || !ctrl_read(r, &v, sizeof(v)))
         return ctrl_err(n, "VQ_PAIRS_SET needs exactly 2 bytes of data");
     v = le16toh(v);
     if (v < VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN || v > n->max_pairs)
         return ctrl_err(n, "VQ_PAIRS_SET %u outside 1..%u", v, n->max_pairs);
-    if (set_pairs(n, v) != VMM_OK)
+    if (set_steering(n, NULL, v) != VMM_OK)
         return VIRTIO_NET_ERR;
     vmm_dbg("%s: %u queue pairs", n->vd.name, v);
     return VIRTIO_NET_OK;
@@ -629,8 +745,6 @@ static uint8_t ctrl_exec(struct virtio_net *n, uint8_t cls, uint8_t cmd, struct 
             return ctrl_err(n, "class %u needs VIRTIO_NET_F_CTRL_GUEST_OFFLOADS", cls);
         return ctrl_offloads(n, cmd, r);
     case VIRTIO_NET_CTRL_MQ:
-        if (!n->mq)
-            return ctrl_err(n, "class %u needs VIRTIO_NET_F_MQ", cls);
         return ctrl_mq(n, cmd, r);
     default:
         return ctrl_err(n, "unsupported class %u command %u", cls, cmd);
@@ -684,7 +798,7 @@ static bool ctrl_run(struct virtio_net *n, unsigned qi)
 /* 设备                                                                */
 /* ------------------------------------------------------------------ */
 
-/* 控制队列的位置跟随协商结果（spec 5.1.2）：协商了 MQ 在所有收发对之后，
+/* 控制队列的位置跟随协商结果（spec 5.1.2）：协商了 MQ 或 RSS 时在所有收发对之后，
  * 没协商在第一对之后 */
 static unsigned ctrl_index(const struct virtio_net *n)
 {
@@ -705,7 +819,7 @@ static bool net_handle_queue(struct virtio_dev *vd, unsigned qi)
         return ctrl_run(n, qi);
     if (qi > ctrl) {
         /* 没协商 MQ 时 3..2N 不是任何队列，驱动本不该启用它们 */
-        virtio_guest_warn(vd, "queue %u is not used without VIRTIO_NET_F_MQ", qi);
+        virtio_guest_warn(vd, "queue %u is not used without VIRTIO_NET_F_MQ or RSS", qi);
         return false;
     }
     if (qi & 1)
@@ -727,6 +841,7 @@ static const struct { uint8_t feature, requires; } feature_deps[] = {
     { VIRTIO_NET_F_CTRL_MAC_ADDR,        VIRTIO_NET_F_CTRL_VQ },
     { VIRTIO_NET_F_CTRL_GUEST_OFFLOADS,  VIRTIO_NET_F_CTRL_VQ },
     { VIRTIO_NET_F_MQ,                   VIRTIO_NET_F_CTRL_VQ },
+    { VIRTIO_NET_F_RSS,                  VIRTIO_NET_F_CTRL_VQ },
 };
 
 static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
@@ -745,7 +860,9 @@ static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
     if (set_guest_offloads(n, f & VIRTIO_NET_GUEST_OFFLOADS) != VMM_OK)
         return false;
     n->mrg_rxbuf = f & FEATURE(VIRTIO_NET_F_MRG_RXBUF);
-    n->mq = f & FEATURE(VIRTIO_NET_F_MQ);
+    n->mq = f & (FEATURE(VIRTIO_NET_F_MQ) | FEATURE(VIRTIO_NET_F_RSS));
+    n->hash_report = f & FEATURE(VIRTIO_NET_F_HASH_REPORT);
+    n->hdr_len = n->hash_report ? sizeof(struct virtio_net_rx_hdr) : HDR_LEN;
     return true;
 }
 
@@ -770,6 +887,11 @@ static void net_reset(struct virtio_dev *vd)
     /* 复位后只用第一对（spec 5.1.6.5.6.1）。TAP 摘不下时接收照样只往第一对放，
      * 别的队列来的帧丢弃（virtio_net_receive） */
     n->mq = false;
+    n->hash_report = false;
+    n->hdr_len = HDR_LEN;
+    netdev_set_rss(n->net, NULL);
+    n->rss_on = false;
+    n->rss.hash_types = 0;
     n->pairs = 1;
     netdev_set_queues(n->net, 1);
     /* TAP 关不掉时 guest_offloads 照样清零：每一帧都按它检查，guest 不会收到
@@ -779,7 +901,7 @@ static void net_reset(struct virtio_dev *vd)
     n->guest_offloads = 0;
 }
 
-/* 没协商 MQ 时只有第一对是收发队列，2 号是控制队列，留在本进程 */
+/* MQ 和 RSS 都没协商时只有第一对是收发队列，2 号是控制队列，留在本进程 */
 static void net_driver_ok(struct virtio_dev *vd)
 {
     struct virtio_net *n = (struct virtio_net *)vd;
@@ -823,6 +945,7 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
     n->net = net;
     n->max_pairs = net->nr_queues;
     n->pairs = 1;
+    n->hdr_len = HDR_LEN;
     memcpy(n->perm_mac, mac, ETH_ALEN);
     memcpy(n->cfg.mac, mac, ETH_ALEN);
     n->cfg.status = htole16(VIRTIO_NET_S_LINK_UP);
@@ -846,6 +969,18 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
     vd->dev_features = OFFERED | (n->max_pairs > 1 ? FEATURE(VIRTIO_NET_F_MQ) : 0);
 }
 
+void virtio_net_offer_rss(struct virtio_net *n, bool steer, bool report)
+{
+    n->vd.dev_features |= (steer ? FEATURE(VIRTIO_NET_F_RSS) : 0) |
+                          (report ? FEATURE(VIRTIO_NET_F_HASH_REPORT) : 0);
+    if (!steer && !report)
+        return;
+    n->vd.config_len = VIRTIO_NET_CONFIG_LEN_RSS;
+    n->cfg.rss_max_key_size = RSS_KEY_LEN;
+    n->cfg.rss_max_indirection_table_length = htole16(steer ? RSS_TABLE_LEN : 0);
+    n->cfg.supported_hash_types = htole32(VIRTIO_NET_HASH_TYPES);
+}
+
 /* ------------------------------------------------------------------ */
 /* --device virtio-net-pci / virtio-net-mmio                           */
 /* ------------------------------------------------------------------ */
@@ -857,6 +992,7 @@ struct net_glue {
     struct virtio_net  net;
     struct vhost_net   vhost;
     uint8_t            mac[ETH_ALEN];
+    bool               rss, hash;
     char              *vdpa_path;
     struct vdpa_dev    vdpa;
 };
@@ -876,10 +1012,11 @@ static int net_create(const struct opts *o, void **dev, enum virtio_bind_kind ki
     struct net_glue *d;
     uint8_t mac[ETH_ALEN];
 
-    /* MAC 和收发帧的去处都由 vDPA 设备决定 */
-    if (vdpa && (opts_get(o, "netdev") || opts_get(o, "mac"))) {
+    /* MAC、分流和收发帧的去处都由 vDPA 设备决定 */
+    if (vdpa && (opts_get(o, "netdev") || opts_get(o, "mac") || opts_get(o, "rss") ||
+                 opts_get(o, "hash"))) {
         vmm_err("%s: vdpa= takes the NIC from the vDPA device, "
-                "netdev= and mac= do not apply", name);
+                "netdev=, mac=, rss= and hash= do not apply", name);
         return VMM_ERR_INVAL;
     }
     if (vdpa && opts_get(o, "iothreads")) {
@@ -893,6 +1030,8 @@ static int net_create(const struct opts *o, void **dev, enum virtio_bind_kind ki
     if (!d)
         return VMM_ERR_NOMEM;
     if (virtio_bind_get_opts(&d->bind, kind, name, o) != VMM_OK ||
+        opts_get_bool(o, "rss", false, &d->rss) != VMM_OK ||
+        opts_get_bool(o, "hash", false, &d->hash) != VMM_OK ||
         (vdpa && !(d->vdpa_path = strdup(vdpa)))) {
         free(d);
         return VMM_ERR_INVAL;
@@ -912,6 +1051,38 @@ static int net_mmio_create(const struct opts *o, void **dev)
     return net_create(o, dev, VIRTIO_BIND_MMIO, "virtio-net-mmio");
 }
 
+/* 命令行给的组合能不能用。能不能用取决于 netdev=，解析 --device 时还不知道它 */
+static int net_check(const struct net_glue *d, const struct vmm_device *dev)
+{
+    const char *name = d->bind.name, *id = dev->net->id;
+
+    if (dev->net->nr_queues > VIRTIO_NET_MAX_PAIRS) {
+        vmm_err("%s: netdev %s has %u queues, at most %u queue pairs fit", name, id,
+                dev->net->nr_queues, VIRTIO_NET_MAX_PAIRS);
+        return VMM_ERR_INVAL;
+    }
+    if (dev->net->vhost && d->bind.packed) {
+        vmm_err("%s: packed=on does not work with vhost=on on netdev %s, vhost-net only "
+                "implements split virtqueues", name, id);
+        return VMM_ERR_INVAL;
+    }
+    if (dev->net->vhost && dev->nr_iothreads) {
+        vmm_err("%s: iothreads= does not work with vhost=on on netdev %s, the kernel "
+                "processes the queues", name, id);
+        return VMM_ERR_INVAL;
+    }
+    if (dev->net->vhost && d->hash) {
+        vmm_err("%s: hash=on does not work with vhost=on on netdev %s, vhost-net does not "
+                "fill in the hash", name, id);
+        return VMM_ERR_INVAL;
+    }
+    if (d->rss && dev->net->nr_queues == 1) {
+        vmm_err("%s: rss=on needs more than one queue, set queues= on netdev %s", name, id);
+        return VMM_ERR_INVAL;
+    }
+    return VMM_OK;
+}
+
 static int net_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
 {
     struct net_glue *d = dev->dev;
@@ -922,22 +1093,12 @@ static int net_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
                           ctx->vm, ctx->loop);
         return r != VMM_OK ? r : virtio_bind_attach(&d->bind, &d->vdpa.vd, ctx);
     }
-    if (dev->net->nr_queues > VIRTIO_NET_MAX_PAIRS) {
-        vmm_err("%s: netdev %s has %u queues, at most %u queue pairs fit", d->bind.name,
-                dev->net->id, dev->net->nr_queues, VIRTIO_NET_MAX_PAIRS);
+    if (net_check(d, dev) != VMM_OK)
         return VMM_ERR_INVAL;
-    }
-    if (dev->net->vhost && d->bind.packed) {
-        vmm_err("%s: packed=on does not work with vhost=on on netdev %s, vhost-net only "
-                "implements split virtqueues", d->bind.name, dev->net->id);
-        return VMM_ERR_INVAL;
-    }
-    if (dev->net->vhost && dev->nr_iothreads) {
-        vmm_err("%s: iothreads= does not work with vhost=on on netdev %s, the kernel "
-                "processes the queues", d->bind.name, dev->net->id);
-        return VMM_ERR_INVAL;
-    }
+    if (d->rss && netdev_rss_open(dev->net) != VMM_OK)
+        return VMM_ERR_SYS;
     virtio_net_init(&d->net, d->bind.name, dev->net, d->mac);
+    virtio_net_offer_rss(&d->net, d->rss, d->hash);
     r = virtio_spread_groups(&d->net.vd, dev->iothreads, dev->nr_iothreads);
     if (r != VMM_OK)
         return r;
@@ -964,17 +1125,24 @@ static void net_glue_reset(void *dev)
     virtio_bind_reset(&d->bind);
 }
 
+#define NET_PROPS "netdev", "mac", "vdpa", "iothreads", "rss", "hash"
+
 static const char *const net_pci_props[] = {
-    "driver", "netdev", "mac", "vdpa", "iothreads", VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", NET_PROPS, VIRTIO_PCI_PROPS, VIRTIO_BIND_PROPS, NULL
 };
 
 static const char *const net_mmio_props[] = {
-    "driver", "netdev", "mac", "vdpa", "iothreads", VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
+    "driver", NET_PROPS, VIRTIO_MMIO_PROPS, VIRTIO_BIND_PROPS, NULL
 };
+
+#define NET_DESC                                                                          \
+    " on netdev= (optional mac=, iothreads=ID1[:ID2...] spreads the queue pairs over "    \
+    "--iothread threads, rss=on lets the guest steer flows, hash=on reports the hash of " \
+    "each packet) or vdpa=/dev/vhost-vdpa-N, "
 
 VMM_DEVICE_TYPE(virtio_net_pci_device_type) = {
     .name   = "virtio-net-pci",
-    .desc   = "virtio NIC (modern virtio-pci) on netdev= (optional mac=, iothreads=ID1[:ID2...] spreads the queue pairs over --iothread threads) or vdpa=/dev/vhost-vdpa-N, ioeventfd=/irqfd= default on",
+    .desc   = "virtio NIC (modern virtio-pci)" NET_DESC "ioeventfd=/irqfd= default on",
     .props  = net_pci_props,
     .create = net_pci_create,
     .attach = net_attach,
@@ -983,7 +1151,8 @@ VMM_DEVICE_TYPE(virtio_net_pci_device_type) = {
 
 VMM_DEVICE_TYPE(virtio_net_mmio_device_type) = {
     .name   = "virtio-net-mmio",
-    .desc   = "virtio NIC (virtio-mmio) on netdev= (optional mac=, iothreads=ID1[:ID2...] spreads the queue pairs over --iothread threads) or vdpa=/dev/vhost-vdpa-N, discovery=acpi|cmdline (default acpi), ioeventfd= default on",
+    .desc   = "virtio NIC (virtio-mmio)" NET_DESC
+              "discovery=acpi|cmdline (default acpi), ioeventfd= default on",
     .props  = net_mmio_props,
     .create = net_mmio_create,
     .attach = net_attach,

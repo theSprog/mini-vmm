@@ -76,6 +76,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
   # virtio-net with and without the in-kernel fast paths, in one run
   $ tests/net_iperf.py --devices virtio-net-pci \\
         --dev-props ioeventfd=on,irqfd=on --dev-props ioeventfd=off,irqfd=off
+  # automatic steering against RSS (build/rss-load needs CAP_BPF)
+  $ build/rss-load sh -c 'tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 \\
+        --loads tcp-rx --netdev-props queues=4,vhost=on,rss-fds=$RSS_FDS \\
+        --dev-props "" --dev-props rss=on'
   # the user-space backend against vhost-net, one and four queue pairs
   $ tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 \\
         --netdev-props vhost=off --netdev-props vhost=on \\
@@ -163,7 +167,7 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, net_props: st
     uuid = subprocess.run(["blkid", "-p", "-o", "value", "-s", "UUID", root],
                           check=True, text=True, stdout=subprocess.PIPE).stdout.strip()
     cmd = [sys.executable, str(ROOT / "tests" / "guest_shell.py"), "--timeout", "900",
-           "--login", "root", *guest_steps(a, sock), "--stop", "exec systemctl poweroff", "--",
+           "--inherit-fds", "--login", "root", *guest_steps(a, sock), "--stop", "exec systemctl poweroff", "--",
            str(a.vmm), "--mode", "linux", "--smp", str(a.smp), "--mem", "2G",
            *(x for i in range(a.iothreads) for x in ("--iothread", f"id=io{i}")),
            "--drive", f"id=d0,file={root}", "--device", "ahci,drive=d0",
@@ -171,7 +175,8 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, net_props: st
            "--device", device_opt(dev, "netdev=n0", props),
            "--monitor", str(sock), "--initrd", str(image / "initramfs-linux.img"),
            "--append", f"root=UUID={uuid} rw", *a.vmm_arg, str(image / "vmlinuz-linux")]
-    r = subprocess.run(cmd, text=True, errors="replace", stdin=subprocess.DEVNULL,
+    # 留着继承来的描述符：rss-fds= 说的就是它们
+    r = subprocess.run(cmd, text=True, errors="replace", close_fds=False, stdin=subprocess.DEVNULL,
                        stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     if a.keep:
         a.keep.mkdir(parents=True, exist_ok=True)
@@ -293,7 +298,8 @@ def main(argv: list[str]) -> int:
     # 在新的 user + net namespace 里把自己再执行一次：TAP 和 iperf3 服务端都在
     # 里面，随进程退出消失，不碰 host 的网络配置
     os.environ[IN_NETNS] = "1"
-    r = subprocess.run(["unshare", "-rn", sys.executable, __file__, *argv], stdin=subprocess.DEVNULL)
+    r = subprocess.run(["unshare", "-rn", sys.executable, __file__, *argv], stdin=subprocess.DEVNULL,
+                       close_fds=False)
     return r.returncode
 
 

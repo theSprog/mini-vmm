@@ -46,15 +46,14 @@ static void warn_if_down(const char *id, const char *ifname)
     close(s);
 }
 
-/* 打开之后的设置。offload 和接收过滤无条件清零：TUNSETOFFLOAD 和
- * TUNSETTXFILTER 的结果记在接口上，预先建好的持久 TAP 会留着上一个使用者的
- * 设置。没有网络头的前端拿到 GSO 大帧或者只有部分校验和的帧，既分辨不出来也
- * 处理不了；有网络头的前端在 guest 协商之前也不能收到这些帧。留下的过滤会让
- * 发给这个 guest 的帧在内核里无声地消失 */
+/* 打开之后的设置。offload、接收过滤和分流程序无条件清掉：它们都记在接口上，预先建好的持久
+ * TAP 会留着上一个使用者的设置。没有网络头的前端拿到 GSO 大帧或者只有部分校验和的帧，既分辨不
+ * 出来也处理不了；有网络头的前端在 guest 协商之前也不能收到这些帧。留下的过滤会让发给这个 guest
+ * 的帧在内核里无声地消失，留下的分流程序会让帧进错队列 */
 static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
 {
     struct tun_filter accept_all = { .count = 0 };
-    int sz = NETDEV_VNET_HDR_LEN;
+    int sz = NETDEV_VNET_HDR_LEN, none = -1;
 
     if (vnet_hdr && ioctl(fd, TUNSETVNETHDRSZ, &sz) < 0) {
         vmm_err("netdev %s: TAP %s: TUNSETVNETHDRSZ %d: %s", id, ifname, sz, strerror(errno));
@@ -66,6 +65,11 @@ static int tap_setup(const char *id, const char *ifname, int fd, bool vnet_hdr)
     }
     if (ioctl(fd, TUNSETTXFILTER, &accept_all) < 0) {
         vmm_err("netdev %s: TAP %s: TUNSETTXFILTER: %s", id, ifname, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    /* EINVAL 是内核不认识这个 ioctl，那样也就不会有程序留下 */
+    if (ioctl(fd, TUNSETSTEERINGEBPF, &none) < 0 && errno != EINVAL) {
+        vmm_err("netdev %s: TAP %s: TUNSETSTEERINGEBPF: %s", id, ifname, strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;
@@ -152,6 +156,15 @@ int tap_set_queue(const char *id, const char *ifname, int fd, bool attach)
     if (ioctl(fd, TUNSETQUEUE, &ifr) < 0) {
         vmm_err("netdev %s: TAP %s: TUNSETQUEUE %s: %s", id, ifname,
                 attach ? "attach" : "detach", strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
+int tap_set_steering(const char *id, const char *ifname, int fd, int prog_fd)
+{
+    if (ioctl(fd, TUNSETSTEERINGEBPF, &prog_fd) < 0) {
+        vmm_err("netdev %s: TAP %s: TUNSETSTEERINGEBPF: %s", id, ifname, strerror(errno));
         return VMM_ERR_SYS;
     }
     return VMM_OK;

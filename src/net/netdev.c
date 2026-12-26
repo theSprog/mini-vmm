@@ -18,14 +18,30 @@
 #include "net/netdev.h"
 #include "net/tap.h"
 
-static const char *const tap_props[] = { "type", "id", "ifname", "queues", "vhost", NULL };
+static const char *const tap_props[] = {
+    "type", "id", "ifname", "queues", "vhost", "rss-fds", NULL
+};
 
 void netdev_list_types(FILE *f)
 {
     fprintf(f, "Available --netdev types:\n");
     fprintf(f, "  %-12s %s\n", "tap",
             "host TAP interface; properties: id, ifname, queues (default 1), "
-            "vhost=on|off (default off)");
+            "vhost=on|off (default off), rss-fds=PROG:MAP (files left open by rss-load, "
+            "for a NIC with rss=on when this process has no CAP_BPF)");
+}
+
+/* rss-fds=PROG:MAP。fds 是 -1 表示没给 */
+static int parse_rss_fds(const struct opts *o, const char *arg, int fds[2])
+{
+    const char *v = opts_get(o, "rss-fds");
+    char end;
+
+    fds[0] = fds[1] = -1;
+    if (!v || (sscanf(v, "%d:%d%c", &fds[0], &fds[1], &end) == 2 && fds[0] >= 0 && fds[1] >= 0))
+        return VMM_OK;
+    vmm_err("--netdev %s: rss-fds= needs two file numbers, PROG:MAP", arg);
+    return VMM_ERR_INVAL;
 }
 
 int netdev_parse(const char *arg, struct netdev **out)
@@ -33,9 +49,9 @@ int netdev_parse(const char *arg, struct netdev **out)
     struct netdev *nd = NULL;
     const char *type, *id, *ifname;
     unsigned queues, i;
+    int r, rss_fds[2];
     struct opts o;
     bool vhost;
-    int r;
 
     r = opts_parse(&o, "--netdev", arg, "type");
     if (r != VMM_OK)
@@ -68,7 +84,8 @@ int netdev_parse(const char *arg, struct netdev **out)
         goto out;
     }
     if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK ||
-        opts_get_bool(&o, "vhost", false, &vhost) != VMM_OK)
+        opts_get_bool(&o, "vhost", false, &vhost) != VMM_OK ||
+        parse_rss_fds(&o, arg, rss_fds) != VMM_OK)
         goto out;
 
     nd = calloc(1, sizeof(*nd) + queues * sizeof(nd->q[0]));
@@ -80,6 +97,7 @@ int netdev_parse(const char *arg, struct netdev **out)
     memcpy(nd->ifname, ifname, strlen(ifname) + 1);
     nd->arg = arg;
     nd->vhost = vhost;
+    memcpy(nd->rss_fds, rss_fds, sizeof(rss_fds));
     nd->nr_queues = nd->nr_attached = queues;
     for (i = 0; i < queues; i++) {
         nd->q[i].nd = nd;
@@ -406,6 +424,34 @@ int netdev_set_queues(struct netdev *nd, unsigned n)
     return VMM_OK;
 }
 
+int netdev_rss_open(struct netdev *nd)
+{
+    int prog = nd->rss_fds[0], map = nd->rss_fds[1];
+
+    if (prog < 0 && rss_steer_load(&prog, &map, NULL, 0) != VMM_OK) {
+        int e = errno;
+
+        vmm_err("netdev %s: rss=on: cannot load the eBPF program: %s", nd->id, strerror(e));
+        if (e == EPERM)
+            vmm_err("netdev %s: loading it needs CAP_BPF; let 'rss-load' do it and pass "
+                    "rss-fds=$RSS_FDS (see rss-load --help)", nd->id);
+        return VMM_ERR_SYS;
+    }
+    return rss_steer_open(&nd->steer, nd->id, prog, map);
+}
+
+int netdev_set_rss(struct netdev *nd, const struct rss_config *c)
+{
+    if (c)
+        rss_steer_update(&nd->steer, c);
+    if (nd->steering == (c != NULL))
+        return VMM_OK;
+    if (tap_set_steering(nd->id, nd->ifname, nd->q[0].fd, c ? nd->steer.prog_fd : -1) != VMM_OK)
+        return VMM_ERR_SYS;
+    nd->steering = c != NULL;
+    return VMM_OK;
+}
+
 /* 网络头的第 off 个字节；网络头可能被切成几段，不能只看第一段 */
 static uint8_t iov_byte(const struct iovec *iov, int iovcnt, size_t off)
 {
@@ -562,6 +608,8 @@ void netdev_close(struct netdev *nd)
 
     if (nd->fe.close)
         nd->fe.close(nd->opaque);
+    netdev_set_rss(nd, NULL);
+    rss_steer_close(&nd->steer);
     if (nd->q[0].fd < 0)
         return;
     if (nd->vhost) {

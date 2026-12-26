@@ -131,6 +131,9 @@ def parse_args(argv):
     p.add_argument("--pty", action="store_true",
                    help="run the VMM on a pseudo terminal it controls; host "
                         "commands get its path in VMM_TTY")
+    p.add_argument("--inherit-fds", action="store_true",
+                   help="keep the files open that this program inherited, for "
+                        "VMM options that take a file descriptor number")
     p.add_argument("--login", metavar="USER",
                    help="log in as USER (empty password) whenever a getty "
                         "'login:' prompt appears, then switch the shell to "
@@ -250,7 +253,8 @@ def start_vmm(a):
     if not a.pty:
         proc = subprocess.Popen(a.vmm, stdin=subprocess.PIPE,
                                 stdout=subprocess.PIPE,
-                                stderr=subprocess.STDOUT)
+                                stderr=subprocess.STDOUT,
+                                close_fds=not a.inherit_fds)
         assert proc.stdin is not None and proc.stdout is not None
         return proc, proc.stdin.fileno(), proc.stdout.fileno(), None
     master, slave = os.openpty()
@@ -259,7 +263,7 @@ def start_vmm(a):
     fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     # setsid 之后把从端设为控制终端，VMM 就在前台进程组里
     proc = subprocess.Popen(a.vmm, stdin=slave, stdout=slave, stderr=slave,
-                            start_new_session=True,
+                            start_new_session=True, close_fds=not a.inherit_fds,
                             preexec_fn=lambda: fcntl.ioctl(0, termios.TIOCSCTTY, 0))
     os.close(slave)
     return proc, master, master, tty

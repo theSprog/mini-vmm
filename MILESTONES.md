@@ -34,7 +34,7 @@
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | virtio-net-rss · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
+| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject ✓ |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. virtio-net-rss → vduse
+1. vduse
 2. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
 3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 4. pcie-ecam → sriov-emu → virtio-admin-vq
@@ -744,11 +744,11 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 
 依赖: vhost-net · 参考: OASIS VirtIO Spec（`VIRTIO_NET_F_RSS`、`VIRTIO_NET_F_HASH_REPORT`、Microsoft RSS 的 Toeplitz 哈希定义）、`linux/if_tun.h`（`TUNSETSTEERINGEBPF`）、Linux `drivers/net/tun.c`（`tun_ebpf_select_queue`）
 
-多队列只解决“有几条路”，RSS 决定“一个包走哪条路”：按五元组算哈希、查间接表选队列，同一条流总在同一个 CPU 上处理。数据面在 vhost 里时，VMM 看不到每个包，分流只能交给 TAP：把 guest 配置的 RSS 规则编译进一个 eBPF 程序挂到 TAP 上。
+多队列只解决“有几条路”，RSS 决定“一个包走哪条路”：按五元组算哈希、查间接表选队列，同一条流总在同一个 CPU 上处理。数据面在 vhost 里时，VMM 看不到每个包，分流只能交给 TAP：用一个固定的 eBPF 程序挂到 TAP 上，guest 配置的 RSS 规则放在它读的 map 里。
 
-- [ ] 协商 `VIRTIO_NET_F_RSS`，guest 经控制队列设置的哈希 key 和间接表被转换成 TAP 的 eBPF steering 程序，同一条流的包总落在同一对队列上
-- [ ] 协商 `VIRTIO_NET_F_HASH_REPORT` 时网络头里带上哈希值和类型，guest 的 skb hash 与它一致
-- [ ] guest 用 `ethtool -X` 改间接表后分流随之改变，多流负载下各队列的中断分布和吞吐写进笔记
+- [x] 协商 `VIRTIO_NET_F_RSS`，guest 经控制队列设置的哈希 key 和间接表被转换成 TAP 的 eBPF steering 程序，同一条流的包总落在同一对队列上
+- [x] 协商 `VIRTIO_NET_F_HASH_REPORT` 时网络头里带上哈希值和类型，guest 的 skb hash 与它一致
+- [x] guest 用 `ethtool -X` 改间接表后分流随之改变，多流负载下各队列的分布怎样变化、怎样测量吞吐写进笔记
 
 ### vhost-vsock — vsock 数据面进内核
 

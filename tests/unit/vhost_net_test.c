@@ -240,6 +240,9 @@ void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsign
 }
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
 { (void)nd; (void)fe; (void)opaque; }
+int netdev_rss_open(struct netdev *nd) { (void)nd; return VMM_OK; }
+int netdev_set_rss(struct netdev *nd, const struct rss_config *cfg)
+{ (void)nd; (void)cfg; return VMM_OK; }
 
 /* ------------------------------------------------------------------ */
 /* 假的 vhost-net                                                      */

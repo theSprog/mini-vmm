@@ -20,6 +20,10 @@
  * 前端用 netdev_set_queues 决定用前几个队列，其余的从 TAP 上摘下
  * （TUNSETQUEUE IFF_DETACH_QUEUE），内核不再往那里送帧。
  *
+ * RSS：前端也可以自己规定每条流进哪个队列（netdev_set_rss）。规则由挂在 TAP 上的一段 eBPF
+ * 程序执行，这时内核不再记流表。装载程序要 CAP_BPF，没有时由 rss-fds=PROG:MAP 给出别的进程
+ * 装好的，见 net/rss_steer.h。
+ *
  * vhost=on：收发由内核的 vhost-net 直接在 TAP 队列和 guest 的 virtqueue 之间
  * 进行，前端把队列 fd 交给它（vhost/net.h）。这时后端不读 TAP、上面三个动作都
  * 不发生，也没有逐帧的计数；挂几个队列、offload、接收过滤仍由前端经本接口设在
@@ -55,6 +59,7 @@
 #include <sys/uio.h>
 
 #include "backend.h"
+#include "net/rss_steer.h"
 
 struct event_loop;
 struct vmm_device;
@@ -152,6 +157,10 @@ struct netdev {
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
 
+    int         rss_fds[2];         /* rss-fds= 给的程序和 map，没给时是 -1 */
+    struct rss_steer steer;         /* netdev_rss_open 之后可用 */
+    bool        steering;           /* 程序挂在 TAP 上 */
+
     struct netdev_queue q[];        /* nr_queues 个 */
 };
 
@@ -192,6 +201,15 @@ int  netdev_open(struct netdev *nd, struct event_loop *loop);
  * 所以不需要 I/O 线程配合。摘下或挂上失败时已打印原因，返回 VMM_ERR_SYS，
  * nr_attached 停在失败之前的位置 */
 int  netdev_set_queues(struct netdev *nd, unsigned n);
+
+/* 准备好 RSS 用的 eBPF 程序。前端要用 netdev_set_rss 时在 attach 时调用一次。失败时已打印原因
+ * 和处理建议 */
+int  netdev_rss_open(struct netdev *nd);
+
+/* 按规则 c 给每一帧挑队列，c 为 NULL 时恢复内核自己的分流。规则里的队列都要小于
+ * nr_attached：内核对程序的结果取余，超出的会进别的队列。调用者之间自己串行。已经排在队列里
+ * 的帧不受影响。失败时已打印原因，分流保持原样 */
+int  netdev_set_rss(struct netdev *nd, const struct rss_config *c);
 
 /* 从队列 qi 发送一帧，任意线程。发到摘下的队列也照常发出（tun_get_user
  * 不检查），只是内核不为它记流表。帧丢失时返回 VMM_ERR_SYS 并计入

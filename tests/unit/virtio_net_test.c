@@ -31,7 +31,9 @@
 #include "virtio/bind.h"
 #include "vhost/net.h"
 #include "vhost/vdpa.h"
+#include "net/rss.h"
 #include "harness.h"
+#include "rss_frames.h"
 
 int vmm_log_level = -1;
 static char g_last_log[512];
@@ -122,13 +124,14 @@ int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
     (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop;
     abort();
 }
-/* 收发都在本进程处理（vhost=off），下面这些不该被调用 */
+/* attach 用例只看 attach 在打开 vhost-net 之前的检查，返回一个用例不会接受的错误 */
 int  vhost_net_open(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *nd,
                     struct vmm_vm *vm, struct event_loop *loop)
 {
     (void)vn; (void)vd; (void)nd; (void)vm; (void)loop;
-    abort();
+    return VMM_ERR_SYS;
 }
+/* 收发都在本进程处理（vhost=off），下面这些不该被调用 */
 int  vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
 {
     (void)vn; (void)pairs; (void)rx_pairs;
@@ -181,6 +184,23 @@ static unsigned g_tx_q[TX_KEEP];    /* 每一帧从哪个 TAP 队列发出 */
 static unsigned g_tap_queues;       /* 最后一次 netdev_set_queues 的值 */
 static unsigned g_setq_calls;
 static bool     g_setq_fail;
+static struct rss_config g_steer;   /* 最后一次 netdev_set_rss 的规则 */
+static bool     g_steer_on;         /* 它不是 NULL */
+static bool     g_steer_fail;
+static unsigned g_steer_calls;
+static unsigned g_steer_lost;       /* 两次后端调用之间，规则选得出没挂着的队列的次数 */
+
+static void check_steer(void)
+{
+    unsigned i, last = g_steer.unclassified;
+
+    if (!g_steer_on)
+        return;
+    for (i = 0; i <= g_steer.table_mask; i++)
+        if (g_steer.table[i] > last)
+            last = g_steer.table[i];
+    g_steer_lost += last >= g_tap_queues;
+}
 
 int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
 {
@@ -231,6 +251,23 @@ int netdev_set_queues(struct netdev *nd, unsigned n)
     if (g_setq_fail)
         return VMM_ERR_SYS;
     g_tap_queues = n;
+    check_steer();
+    return VMM_OK;
+}
+
+int netdev_rss_open(struct netdev *nd) { (void)nd; return VMM_OK; }
+
+int netdev_set_rss(struct netdev *nd, const struct rss_config *cfg)
+{
+    (void)nd;
+    check_paused();
+    g_steer_calls++;
+    if (g_steer_fail && cfg)
+        return VMM_ERR_SYS;
+    g_steer_on = cfg != NULL;
+    if (cfg)
+        g_steer = *cfg;
+    check_steer();
     return VMM_OK;
 }
 
@@ -279,6 +316,7 @@ static struct vmm_vm     g_vm;
 static struct virtio_net g_n;
 static struct netdev     g_nd;
 static unsigned          g_pairs = 1;           /* 下一次 device() 的 netdev 队列数 */
+static bool              g_offer_rss, g_offer_hash;     /* 下一次 device() 的 rss=、hash= */
 static unsigned          g_ctrlq = VIRTIO_NET_CTRLQ;    /* 这次协商下控制队列的位置 */
 static uint32_t          g_buf;                 /* 下一个 buffer 的 GPA */
 static unsigned          g_desc[VIRTIO_MAX_QUEUES];     /* 每个队列下一个空闲描述符 */
@@ -319,6 +357,7 @@ static void device(void)
     memset(&g_n, 0, sizeof(g_n));
     g_nd.nr_queues = g_pairs;
     virtio_net_init(&g_n, "net", &g_nd, MAC);
+    virtio_net_offer_rss(&g_n, g_offer_rss, g_offer_hash);
     g_n.vd.transport = &t_ops;
     g_n.vd.mem.map = map;
     if (virtio_init(&g_n.vd, &g_vm, NULL) != VMM_OK)
@@ -337,11 +376,11 @@ static void negotiate(uint64_t features)
 }
 
 /* 复位、协商、启用驱动会用的队列（接收队列大小 rxq_size），DRIVER_OK。协商了
- * MQ 时是全部 2N+1 个，否则是前三个（Linux virtnet_find_vqs 的做法） */
+ * MQ 或 RSS 时是全部 2N+1 个，否则是前三个（Linux virtnet_find_vqs 的做法） */
 static void start_sized(uint64_t features, uint16_t rxq_size)
 {
     struct virtio_dev *vd = &g_n.vd;
-    bool mq = features & F(VIRTIO_NET_F_MQ);
+    bool mq = features & (F(VIRTIO_NET_F_MQ) | F(VIRTIO_NET_F_RSS));
     unsigned i, p, nq = mq ? 2 * g_pairs + 1 : 3;
 
     virtio_set_status(vd, 0);
@@ -1458,6 +1497,276 @@ static void case_mq_datapath(void)
     g_pairs = 1;
 }
 
+
+/* RSS_CONFIG 命令的数据。table 有 n 项，n 不是 2 的幂时设备必须拒绝 */
+static uint32_t rss_cmd(uint8_t *b, uint32_t types, uint16_t unclassified, const uint16_t *table,
+                        unsigned n, uint16_t max_tx, unsigned key_len)
+{
+    struct { uint32_t types; uint16_t mask, unclassified; } h = {
+        types, (uint16_t)(n - 1), unclassified };
+    uint8_t *p = b;
+
+    memcpy(p, &h, 8);
+    p += 8;
+    memcpy(p, table, 2 * n);
+    p += 2 * n;
+    memcpy(p, &max_tx, 2);
+    p += 2;
+    *p++ = (uint8_t)key_len;
+    memcpy(p, ms_key, key_len > 40 ? 40 : key_len);
+    return (uint32_t)(p + key_len - b);
+}
+
+static uint8_t rss_config(uint32_t types, uint16_t unclassified, const uint16_t *table, unsigned n,
+                          uint16_t max_tx, unsigned key_len)
+{
+    static uint8_t b[600];
+    uint32_t len = rss_cmd(b, types, unclassified, table, n, max_tx, key_len);
+
+    return ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_RSS_CONFIG, b, len);
+}
+
+static uint8_t hash_config(uint32_t types, unsigned key_len, uint32_t cut)
+{
+    /* reserved 不是 0：Linux 把队列对数写在里面 */
+    uint8_t b[60] = { [4] = 4, [12] = (uint8_t)key_len };
+
+    memcpy(b, &types, 4);
+    memcpy(b + 13, ms_key, 40);
+    return ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_HASH_CONFIG, b, 13 + key_len - cut);
+}
+
+#define F_RSS (F_ALL | F(VIRTIO_NET_F_MQ) | F(VIRTIO_NET_F_RSS))
+#define F_HR  (F_ALL | F(VIRTIO_NET_F_HASH_REPORT))
+#define ALL_TYPES 0x3Fu
+
+static void rss_device(unsigned pairs, bool rss, bool hash)
+{
+    g_pairs = pairs;
+    g_offer_rss = rss;
+    g_offer_hash = hash;
+    device();
+}
+
+static void rss_done(void)
+{
+    g_pairs = 1;
+    g_offer_rss = g_offer_hash = false;
+}
+
+static void case_rss_offer(void)
+{
+    struct virtio_dev *vd = &g_n.vd;
+    const uint8_t *cfg;
+    uint32_t types;
+
+    T_CASE("RSS: the config space gives key size, table length and hash types, RSS needs CTRL_VQ");
+    rss_device(4, true, false);
+    cfg = vd->config;
+    CHECK_U64(vd->config_len, 24, "config ends after supported_hash_types");
+    CHECK_U64(cfg[17], 40, "rss_max_key_size");
+    CHECK_U64(cfg[18] | cfg[19] << 8, 128, "rss_max_indirection_table_length");
+    memcpy(&types, cfg + 20, 4);
+    CHECK_U64(types, ALL_TYPES, "supported_hash_types");
+    CHECK_U64(virtio_get_device_features(vd, 1) >> (VIRTIO_NET_F_HASH_REPORT - 32) & 9, 8,
+              "RSS offered, HASH_REPORT not");
+    negotiate(F(VIRTIO_NET_F_RSS));
+    CHECK(!(vd->status & VIRTIO_CONFIG_S_FEATURES_OK), "RSS without CTRL_VQ refused");
+    virtio_set_status(vd, 0);
+    rss_device(1, false, true);
+    cfg = vd->config;
+    CHECK_U64(vd->config_len, 24, "config with hash=on only");
+    CHECK_U64(cfg[18] | cfg[19] << 8, 0, "no table without RSS");
+    CHECK_U64(virtio_get_device_features(vd, 1) >> (VIRTIO_NET_F_HASH_REPORT - 32) & 9, 1,
+              "HASH_REPORT offered, RSS not");
+    rss_done();
+}
+
+static void case_rss_config(void)
+{
+    static const uint16_t table[8] = { 0, 1, 2, 1, 0, 1, 2, 1 }, low[4] = { 1, 0, 1, 0 };
+    struct rss_config want = { 0 };
+
+    T_CASE("RSS_CONFIG: the TAP gets types, table and key, the queues cover the highest entry");
+    rss_device(4, true, false);
+    start(F_RSS & ~F(VIRTIO_NET_F_MQ));
+    CHECK_U64(CTRLQ, 8, "RSS alone puts the control queue at 2N");
+    CHECK(!g_steer_on, "no rules before a command");
+    g_steer_lost = 0;
+    CHECK_U64(rss_config(0x12, 0, table, 8, 4, 40), VIRTIO_NET_OK, "accepted");
+    CHECK(g_steer_on, "rules set");
+    CHECK_U64(g_steer.hash_types, 0x12, "types");
+    CHECK_U64(g_steer.table_mask, 7, "mask");
+    CHECK_U64(g_steer.unclassified, 0, "unclassified");
+    CHECK(!memcmp(g_steer.table, table, sizeof(table)), "table");
+    rss_set_key(&want, ms_key, 40);
+    CHECK(!memcmp(g_steer.toeplitz, want.toeplitz, sizeof(want.toeplitz)), "key");
+    CHECK_U64(g_tap_queues, 3, "TAP queues: the table uses 0 to 2");
+    CHECK_U64(g_n.pairs, 3, "pairs");
+    CHECK_U64(rss_config(0x3F, 3, low, 4, 1, 40), VIRTIO_NET_OK, "frames without a hash go to 3");
+    CHECK_U64(g_tap_queues, 4, "the queue for them counts too");
+    CHECK_U64(rss_config(0x3F, 0, low, 4, 4, 10), VIRTIO_NET_OK, "a short key");
+    memset(&want, 0, sizeof(want));
+    rss_set_key(&want, ms_key, 10);
+    CHECK(!memcmp(g_steer.toeplitz, want.toeplitz, sizeof(want.toeplitz)), "padded with zeros");
+    CHECK_U64(g_tap_queues, 2, "fewer queues");
+    CHECK_U64(rss_config(0, 0, table, 1, 4, 0), VIRTIO_NET_OK, "one entry, no types, no key");
+    CHECK_U64(g_tap_queues, 1, "one queue");
+    CHECK_U64(g_steer_lost, 0, "times the rules named a detached queue");
+}
+
+static void case_rss_refused(void)
+{
+    static const uint16_t table[256] = { 0, 1, 0, 1 }, far[4] = { 0, 1, 4, 1 };
+    unsigned calls, i;
+    uint8_t b[600];
+    uint32_t len;
+
+    T_CASE("RSS_CONFIG: every malformed command gets ERR and changes nothing");
+    rss_device(4, true, false);
+    start(F_RSS);
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 40), VIRTIO_NET_OK, "a good one first");
+    calls = g_steer_calls;
+    CHECK_U64(rss_config(0x40, 0, table, 4, 4, 40), VIRTIO_NET_ERR, "a type not offered");
+    CHECK_U64(rss_config(0x3F, 0, table, 3, 4, 40), VIRTIO_NET_ERR, "3 entries");
+    CHECK_U64(rss_config(0x3F, 0, table, 256, 4, 40), VIRTIO_NET_ERR, "256 entries");
+    CHECK_U64(rss_config(0x3F, 0, far, 4, 4, 40), VIRTIO_NET_ERR, "an entry beyond the pairs");
+    CHECK_U64(rss_config(0x3F, 4, table, 4, 4, 40), VIRTIO_NET_ERR, "unclassified beyond them");
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 0, 40), VIRTIO_NET_ERR, "no transmit queue");
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 5, 40), VIRTIO_NET_ERR, "5 transmit queues of 4");
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 41), VIRTIO_NET_ERR, "a key of 41 bytes");
+    len = rss_cmd(b, 0x3F, 0, table, 4, 4, 40);
+    for (i = 1; i < len; i++)
+        if (ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_RSS_CONFIG, b, i) != VIRTIO_NET_ERR)
+            break;
+    CHECK_U64(i, len, "every shorter length is refused");
+    CHECK_U64(g_steer_calls, calls, "the TAP was never asked");
+    CHECK_U64(g_tap_queues, 2, "queues unchanged");
+    /* Linux 发的命令带着结构体末尾的对齐填充 */
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_MQ, VIRTIO_NET_CTRL_MQ_RSS_CONFIG, b, len + 1), VIRTIO_NET_OK,
+              "a byte of padding after the key");
+
+    T_CASE("RSS_CONFIG: when the TAP refuses, the rules before stay in force");
+    g_steer_lost = 0;
+    g_setq_fail = true;
+    CHECK_U64(rss_config(0x3F, 3, table, 4, 4, 40), VIRTIO_NET_ERR, "more queues refused");
+    /* 减少队列时规则先换，队列后摘，所以失败时规则已经换过了 */
+    CHECK_U64(rss_config(0x12, 0, table, 1, 4, 40), VIRTIO_NET_ERR, "fewer queues refused");
+    CHECK_U64(g_steer.hash_types, 0x3F, "the old rules are back in the TAP");
+    g_setq_fail = false;
+    g_steer_fail = true;
+    CHECK_U64(rss_config(0x3F, 3, table, 4, 4, 40), VIRTIO_NET_ERR, "rules refused");
+    g_steer_fail = false;
+    CHECK(g_n.rss_on && g_n.pairs == 2 && g_n.rss.unclassified == 0, "device state unchanged");
+    CHECK(g_steer_on && g_tap_queues == 2 && g_steer.unclassified == 0, "TAP state unchanged");
+    CHECK_U64(g_steer_lost, 0, "times the rules named a detached queue");
+}
+
+static void case_rss_last_command(void)
+{
+    static const uint16_t table[4] = { 0, 3, 0, 3 };
+
+    T_CASE("the last MQ command decides how frames are steered, reset goes back to one queue");
+    rss_device(4, true, true);
+    start(F_RSS | F(VIRTIO_NET_F_HASH_REPORT));
+    g_steer_lost = 0;
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 40), VIRTIO_NET_OK, "RSS");
+    CHECK_U64(pairs_set(2), VIRTIO_NET_OK, "then VQ_PAIRS_SET");
+    CHECK(!g_steer_on && !g_n.rss_on, "automatic steering");
+    CHECK_U64(g_tap_queues, 2, "over 2 queues");
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 40), VIRTIO_NET_OK, "RSS again");
+    CHECK(g_steer_on && g_tap_queues == 4, "rules again");
+    CHECK_U64(hash_config(0x3F, 40, 0), VIRTIO_NET_OK, "then HASH_CONFIG");
+    CHECK(!g_steer_on && !g_n.rss_on, "automatic steering");
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 40), VIRTIO_NET_OK, "RSS again");
+    virtio_set_status(&g_n.vd, 0);
+    CHECK(!g_steer_on && !g_n.rss_on, "reset: no rules");
+    CHECK_U64(g_tap_queues, 1, "reset: one queue");
+    CHECK_U64(g_n.rss.hash_types, 0, "reset: no hash types");
+    CHECK_U64(g_steer_lost, 0, "times the rules named a detached queue");
+
+    T_CASE("RSS_CONFIG and HASH_CONFIG each need their own feature");
+    start(F_MQ);
+    CHECK_U64(rss_config(0x3F, 0, table, 4, 4, 40), VIRTIO_NET_ERR, "RSS_CONFIG");
+    CHECK_U64(hash_config(0x3F, 40, 0), VIRTIO_NET_ERR, "HASH_CONFIG");
+    start(F_RSS & ~F(VIRTIO_NET_F_MQ));
+    CHECK_U64(pairs_set(2), VIRTIO_NET_ERR, "VQ_PAIRS_SET without MQ");
+    CHECK(!g_steer_on && g_tap_queues == 1, "nothing changed");
+    rss_done();
+}
+
+/* 收一个 rss_frames.h 的帧，返回 guest 看到的 20 字节网络头，*same 说明数据完整 */
+static struct virtio_net_rx_hdr rx_hashed(const struct frame *f, bool *same)
+{
+    struct chain c = rx_post("i1600");
+    struct virtio_net_rx_hdr h;
+    static uint8_t got[1600];
+
+    memcpy(g_frame, f->b, f->len);
+    CHECK_U64(rx(NULL, f->len), NETDEV_RX_DONE, "received");
+    rx_end();
+    get_in(&c, got, sizeof(got));
+    memcpy(&h, got, sizeof(h));
+    *same = !memcmp(got + sizeof(h), f->b, f->len) &&
+            used_len(RXQ, used(RXQ)[1] - 1u) == sizeof(h) + f->len;
+    return h;
+}
+
+static void case_hash_report(void)
+{
+    static const uint8_t addrs[8] = { 66, 9, 149, 187, 161, 142, 100, 80 };
+    static const uint8_t ports[4] = { 0x0A, 0xEA, 0x06, 0xE6 };     /* 2794, 1766 */
+    struct frame tcp = ipv4(0, 6, addrs, ports, 0, 0), arp = ether(0x0806, 0);
+    struct virtio_net_rx_hdr h;
+    struct chain t;
+    uint8_t zero[20] = { 0 };
+    bool same;
+
+    arp.len = 60;
+    T_CASE("HASH_REPORT: the header is 20 bytes and carries the hash and its type");
+    rss_device(1, false, true);
+    start(F_HR);
+    h = rx_hashed(&tcp, &same);
+    CHECK(same, "frame after the 20 byte header");
+    CHECK_U64(h.hash_report, VIRTIO_NET_HASH_REPORT_NONE, "no hash before HASH_CONFIG");
+    CHECK_U64(h.hash_value, 0, "value");
+    CHECK_U64(hash_config(ALL_TYPES, 40, 0), VIRTIO_NET_OK, "HASH_CONFIG");
+    h = rx_hashed(&tcp, &same);
+    CHECK(same, "frame after the 20 byte header");
+    CHECK_U64(h.hash_report, VIRTIO_NET_HASH_REPORT_TCPv4, "type");
+    CHECK_U64(h.hash_value, 0x51ccc178, "the value of the published test vector");
+    CHECK_U64(h.h.num_buffers, 1, "num_buffers");
+    CHECK_U64(hash_config(VIRTIO_NET_RSS_HASH_TYPE_IPv4, 40, 0), VIRTIO_NET_OK, "addresses only");
+    h = rx_hashed(&tcp, &same);
+    CHECK_U64(h.hash_report, VIRTIO_NET_HASH_REPORT_IPv4, "type");
+    CHECK_U64(h.hash_value, 0x323e8fc2, "the value of the published test vector");
+    h = rx_hashed(&arp, &same);
+    CHECK_U64(h.hash_report, VIRTIO_NET_HASH_REPORT_NONE, "ARP has no hash");
+    CHECK_U64(h.hash_value, 0, "value");
+
+    T_CASE("HASH_CONFIG: a wrong length, a long key or an unknown type gets ERR");
+    CHECK_U64(hash_config(ALL_TYPES, 40, 1), VIRTIO_NET_ERR, "key cut short");
+    CHECK_U64(hash_config(ALL_TYPES, 41, 0), VIRTIO_NET_ERR, "key of 41 bytes");
+    CHECK_U64(hash_config(0x40, 40, 0), VIRTIO_NET_ERR, "type not offered");
+    h = rx_hashed(&tcp, &same);
+    CHECK_U64(h.hash_report, VIRTIO_NET_HASH_REPORT_IPv4, "the configuration before stays");
+
+    T_CASE("HASH_REPORT: the transmit header is 20 bytes too, a shorter one breaks the queue");
+    frame(OTHER, 60);
+    t = chain(TXQ, "o20 o60");
+    put(&t, 0, zero, 20);
+    put(&t, 20, g_frame, 60);
+    post(TXQ, &t);
+    kick(TXQ);
+    CHECK_U64(g_tx_len[0], HDR + 60, "header for the TAP and the frame");
+    CHECK(!memcmp(g_tx[0] + HDR, g_frame, 60), "frame");
+    t = chain(TXQ, "o19");
+    post(TXQ, &t);
+    kick(TXQ);
+    CHECK(vd_status() & VIRTIO_CONFIG_S_NEEDS_RESET, "19 bytes");
+    rss_done();
+}
+
 static void case_device_opts(void)
 {
     static const char *const bad[] = { "mac=52:54:00:12:34:56", "netdev=n0,mac=01:00:5e:00:00:01",
@@ -1529,6 +1838,32 @@ static void case_device_opts(void)
         CHECK(strstr(g_last_log, "split virtqueues"), "log: %s", g_last_log);
         free(dev);
     }
+
+    T_CASE("rss=on needs queues=, hash=on needs vhost=off, vdpa= takes neither");
+    {
+        static struct netdev one = { .nr_queues = 1 }, vh = { .nr_queues = 2, .vhost = true };
+        struct vmm_attach_ctx ctx = { .vm = &g_vm };
+        struct vmm_device d = { .net = &one };
+
+        CHECK_U64(opts_parse(&o, "--device", "netdev=n0,rss=on", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "create");
+        opts_free(&o);
+        d.dev = dev;
+        CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "one queue");
+        CHECK(strstr(g_last_log, "more than one queue"), "log: %s", g_last_log);
+        free(dev);
+        CHECK_U64(opts_parse(&o, "--device", "netdev=n0,hash=on", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_OK, "create");
+        opts_free(&o);
+        d.dev = dev;
+        d.net = &vh;
+        CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "vhost=on");
+        CHECK(strstr(g_last_log, "does not fill in the hash"), "log: %s", g_last_log);
+        free(dev);
+        CHECK_U64(opts_parse(&o, "--device", "vdpa=d,rss=on", NULL), VMM_OK, "parse");
+        CHECK_U64(virtio_net_pci_device_type.create(&o, &dev), VMM_ERR_INVAL, "vdpa=");
+        opts_free(&o);
+    }
 }
 
 int main(int argc, char **argv)
@@ -1559,6 +1894,11 @@ int main(int argc, char **argv)
     case_mq_ctrl();
     case_mq_datapath();
     case_mq_threads();
+    case_rss_offer();
+    case_rss_config();
+    case_rss_refused();
+    case_rss_last_command();
+    case_hash_report();
     case_device_opts();
     return T_SUMMARY();
 }
