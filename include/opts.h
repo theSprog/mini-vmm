@@ -13,14 +13,15 @@
  * 和 QEMU 不同、更严格的三处，都是为了让写错的参数在启动前报错，而不是
  * 静默生效成另一个意思：
  *   - 同一个键出现两次是错误。QEMU 取最后一个，长命令行里改了一处却
- *     忘了删另一处时，看不出生效的是哪个。
+ *     忘了删另一处时，看不出生效的是哪个。本来就要给好几个值的键例外，由
+ *     使用方在合法的键里标出来。
  *   - 第一个元素之外不带 '=' 的元素是错误。QEMU 把 "foo" 当 foo=on、
  *     "nofoo" 当 foo=off，这种短格式在 QEMU 里已经废弃（会打印警告），
  *     而且拼错的键名会被当成另一个布尔开关。
  *   - 空元素、空键是错误。
  *
- * 解析只管语法。哪些键合法由使用方在知道类型之后用 opts_check_keys 检查，
- * 因为合法键集合取决于隐含键的值（e1000 和 pci-test 的属性不同）。
+ * 解析只管语法。哪些键合法、有没有重复，由使用方在知道类型之后用 opts_check_keys
+ * 检查，因为合法键集合取决于隐含键的值（e1000 和 pci-test 的属性不同）。
  */
 #ifndef OPTS_H
 #define OPTS_H
@@ -28,7 +29,7 @@
 #include <stdbool.h>
 
 /* 一个参数值里最多的键值对数，留足了余量：设备的属性一般只有几个 */
-#define OPTS_MAX_PAIRS  16
+#define OPTS_MAX_PAIRS  32
 
 struct opts_pair {
     const char *key;
@@ -50,6 +51,9 @@ int  opts_parse(struct opts *o, const char *what, const char *arg,
 
 /* 取值，键不存在返回 NULL */
 const char *opts_get(const struct opts *o, const char *key);
+
+/* 可以重复的键的第 i 个值，从 0 数起，没有那么多时返回 NULL */
+const char *opts_get_nth(const struct opts *o, const char *key, int i);
 
 /* 键不存在时报 "missing property"，返回 NULL */
 const char *opts_require(const struct opts *o, const char *key);
@@ -85,7 +89,8 @@ int  opts_get_bus(const struct opts *o, char **id);
  * 是字母、数字或 "-._"，这样从 QEMU 搬过来的命令行里的 id 都能直接用 */
 bool opts_id_wellformed(const char *id);
 
-/* 每个键都必须在 allowed（NULL 结尾）里，否则报错并列出合法的键 */
+/* 每个键都必须在 allowed（NULL 结尾）里，否则报错并列出合法的键。同一个键只能出现一次，除非在
+ * allowed 里写成 "name..." */
 int  opts_check_keys(const struct opts *o, const char *const allowed[]);
 
 void opts_free(struct opts *o);

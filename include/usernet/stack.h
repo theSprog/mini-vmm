@@ -158,7 +158,7 @@ struct arp_entry {
 
 /* DHCP 分出去的地址从这里开始连续排。guest 通常只要一个，多出来的给换了客户端标识的它，和桥接
  * 在它后面的容器用 */
-#define DHCP_POOL_START IPV4(10, 0, 2, 15)
+#define DHCP_POOL_START USERNET_FIRST_GUEST
 #define DHCP_POOL_SIZE  16
 
 /* 一个地址分给了谁。到期或者释放之后记录还在，同一个客户端回来时给它同一个地址 */
@@ -173,7 +173,10 @@ struct dhcp_lease {
 #define FLOW_TABLE_SIZE 256
 
 /* guest 的一个端点（地址加 UDP 端口，或者地址加 ping 的标识）和 host 的一个 socket。它发往任何
- * 地方的包都用同一个 socket，外面看到的就是同一个端点，这是 RFC 4787 REQ-1 要求的 */
+ * 地方的包都用同一个 socket，外面看到的就是同一个端点，这是 RFC 4787 REQ-1 要求的。
+ *
+ * 由外面开始的流（inbound）不一样：socket 是转发的端口上的，所有的对方共用，所以每个对方一条流，记着
+ * guest 的回答该发给谁 */
 struct usernet_flow {
     struct usernet_socket *socket;      /* NULL 表示空项 */
     uint64_t               used_ms;     /* 上次有包经过 */
@@ -183,6 +186,13 @@ struct usernet_flow {
     /* 不为 0 表示这条流在向 10.0.2.3 查询 DNS，这是替它回答的服务器。和同一个端点发往别处的包
      * 分开，否则这个服务器的回答到了，分不清 guest 当初问的是 10.0.2.3 还是它 */
     uint32_t               resolver;
+
+    bool                   inbound;     /* 下面几项有效 */
+    uint32_t               outside;     /* 对方真正的地址 */
+    uint16_t               outside_port;
+    uint32_t               local;       /* 它发往 host 的哪个地址 */
+    uint32_t               peer;        /* guest 看到的对方 */
+    uint16_t               peer_port;
 };
 
 /* 同时有多少条 TCP 连接，包括 TIME-WAIT 里的。满了之后的处理见 tcp.c */
@@ -207,6 +217,7 @@ struct usernet {
     struct usernet_conn      *conns[TCP_TABLE_SIZE];    /* 见 tcp.h。NULL 表示空项 */
     size_t                    next_conn;                /* usernet_flush 从这一项开始 */
     const struct tcp_cc_ops  *cc;                       /* 新连接用的拥塞控制算法 */
+    bool                      host_loopback;            /* 10.0.2.2 能不能通到 host 的 127.0.0.1 */
     bool                      link_full;                /* 最近的一帧对方收不下 */
 };
 
@@ -231,8 +242,11 @@ void un_arp_input(struct usernet *un, struct rx_pkt p);
 /* 把一个 IP 包送给同一网络里的 dst。不知道它的 MAC 时发出 ARP 请求，包先留着，等到回答再送，但是只
  * 留得住最新的一个 */
 bool un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst);
-/* 现在知不知道 dst 的 MAC。不知道时发出请求 */
+/* 现在知不知道 dst 的 MAC。不知道时发出请求，一秒最多一次，调用者要隔一阵再来问 */
 bool un_arp_ready(struct usernet *un, uint32_t dst);
+#define ARP_REQUEST_EVERY_MS  1000      /* RFC 1122 2.3.2.1 */
+/* 已经问了几秒都没有回答，dst 多半不在 */
+bool un_arp_failed(struct usernet *un, uint32_t dst);
 
 /* 上层看到的 IP 包，已经重组好。src 是一台主机，或者（只在 dst 是广播时）是 0，表示发送者还没有
  * 地址。dst 是这台主机的地址、广播，或者外面的一台主机 */
@@ -292,20 +306,32 @@ void un_udp_from_host(struct usernet *un, const struct usernet_flow *f, uint32_t
                       const struct usernet_dgram *d);
 
 /* guest 发往 dst 的内容，host 应该发给谁：10.0.2.2 是 host 自己，10.0.2.3 是 host 正在用的 DNS
- * 服务器（没有时返回 0），别的不变 */
+ * 服务器，别的不变。没有 DNS 服务器、或者不许访问 host 自己时返回 0 */
 uint32_t un_host_address(struct usernet *un, uint32_t dst);
+/* 外面的 addr 联系 guest 时，guest 该看到谁 */
+static inline uint32_t un_outside_address(uint32_t addr)
+{
+    return un_is_outside(addr) ? addr : UN_GATEWAY;
+}
+/* 换一个端口。几个对方在 guest 看来是同一个地址（都是网关）、端口又碰巧相同时，靠它分开 */
+static inline uint16_t un_next_port(uint16_t port)
+{
+    return port < 1024 || port == UINT16_MAX ? 1024 : port + 1;
+}
 
 /* 把 guest 的包 ip 里的内容交给它的流。id 是 guest 一端的端口或 ping 的标识，port 是另一端的 */
 void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id, uint16_t port,
                     const struct rx_pkt *data);
 uint64_t un_flow_deadline(const struct usernet *un);
 void un_flow_expire(struct usernet *un);
+void un_flow_report(const struct usernet *un, FILE *f);
 void un_flow_destroy(struct usernet *un);
 
 /* TCP，见 tcp.h */
 void un_tcp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip);
 uint64_t un_tcp_deadline(const struct usernet *un);
 void un_tcp_expire(struct usernet *un);
+void un_tcp_report(const struct usernet *un, FILE *f);
 void un_tcp_destroy(struct usernet *un);
 
 #define DHCP_SERVER_PORT 67

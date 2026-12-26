@@ -13,7 +13,10 @@
  * 对应一条流，每条流占用 host 的一个 socket，外面的主机看到的是 host 自己在通信。TCP 连接在协议栈
  * 里终结：guest 和它之间是一条连接，host 的一个流 socket 和外面的主机之间是另一条，中间只传字节，
  * 所以丢包、窗口这些事两段各管各的。两个地址有特别的含义：发给网关而它自己不处理的，送到 host 的
- * 127.0.0.1；发给 10.0.2.3 的 DNS 查询，送到 host 正在用的 DNS 服务器。
+ * 127.0.0.1（可以关掉）；发给 10.0.2.3 的 DNS 查询，送到 host 正在用的 DNS 服务器。
+ *
+ * 反过来，外面的主机看不到 guest，只能由调用者在 host 上开一个端口，把来的东西转进来。guest 看到的
+ * 是对方在直接联系它；对方的地址在这个网络里说不通时（例如 host 自己的 127.0.0.1），看到的是网关。
  *
  * 协议栈是纯粹的计算：输入一帧或者外面来的内容，经回调输出，不碰 fd、不看时钟、不开线程。
  * 时间和 socket 都由调用者提供（struct usernet_ops），所以单元测试和 fuzz 直接喂字节就行，超时
@@ -28,6 +31,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <sys/types.h>
 #include <sys/uio.h>
 #include <linux/if_ether.h>
@@ -94,13 +98,15 @@
     X(EVENT, TCP_RTO,             "tcp.rto")    /* 等确认超时 */                        \
     X(EVENT, TCP_PROBE,           "tcp.probe")  /* 窗口关着，主动去问 */                \
     X(EVENT, TCP_OPENED,          "tcp.opened") /* guest 要连接外面 */                  \
+    X(EVENT, TCP_ACCEPTED,        "tcp.accepted") /* 外面要连接 guest */                \
     X(EVENT, TCP_CONNECT_FAILED,  "tcp.connect_failed") /* host 连不上 */               \
     X(EVENT, TCP_CONNECTED,       "tcp.connected") /* 和 guest 握手完成 */              \
     X(EVENT, TCP_RST_RX,          "tcp.rst_rx") /* guest 断开了连接 */                  \
     X(EVENT, TCP_ABORTED,         "tcp.aborted") /* 没有走完四次挥手就结束，原因都算 */ \
     X(EVENT, TCP_EXPIRED,         "tcp.expired") /* 太久没有动静 */                     \
-    X(EVENT, TCP_CLOSED,          "tcp.closed") /* 释放了，opened 减它是还在的 */       \
+    X(EVENT, TCP_CLOSED,          "tcp.closed") /* 释放了，前两种之和减它是还在的 */   \
     X(EVENT, FLOW_OPENED,         "flow.opened")                                        \
+    X(EVENT, FLOW_ACCEPTED,       "flow.accepted") /* 由外面开始的 */                   \
     X(EVENT, FLOW_EXPIRED,        "flow.expired") /* 太久没有包经过 */                  \
     X(EVENT, FLOW_EVICTED,        "flow.evicted") /* 流太多，最久没用的让位 */          \
     X(EVENT, FLOW_TX,             "flow.tx")    /* 交给 host 发出去的数据报 */          \
@@ -126,6 +132,11 @@ enum usernet_counter {
     USERNET_NR_COUNTERS
 };
 
+/* DHCP 分出去的第一个地址，只有一个 guest 时就是它的 */
+#define USERNET_FIRST_GUEST  0x0a00020fu        /* 10.0.2.15 */
+/* addr 能不能是这个网络里一台主机的地址 */
+bool usernet_is_guest(uint32_t addr);
+
 struct usernet;
 struct usernet_flow;            /* 协议栈的一条流 */
 struct usernet_socket;          /* 替一条流和外面通信的 socket，由调用者定义 */
@@ -139,6 +150,7 @@ struct usernet_dgram {
     uint16_t    port;
     uint8_t     ttl;            /* 只在发送时有意义，至少是 1 */
     bool        dont_fragment;  /* 同上 */
+    uint32_t    local;          /* 用 host 的哪个地址收到的，回答也要从它发。0 表示随 host 选 */
     const void *data;
     size_t      len;
 };
@@ -204,6 +216,8 @@ struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, 
 bool usernet_set_congestion(struct usernet *un, const char *name);
 /* 关闭还开着的 socket */
 void usernet_destroy(struct usernet *un);
+/* guest 能不能经 10.0.2.2 访问 host 的 127.0.0.1，一开始能。只影响之后的连接和数据报 */
+void usernet_set_host_loopback(struct usernet *un, bool allowed);
 
 /* 告诉协议栈现在的时间，单位毫秒，只能不变或增加，从哪里算起都行。调用下面任何一个 usernet_
  * 函数输入一批东西之前调用一次 */
@@ -234,8 +248,26 @@ void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
  * 害处 */
 void usernet_conn_ready(struct usernet *un, struct usernet_conn *c);
 
+/* 外面的主机从 from:from_port 连上了 host 的一个端口，s 是这条连接，替它去连 guest:port。guest 不
+ * 接受的话，s 会被断开。没有地方放时返回 NULL，s 仍然归调用者 */
+struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
+                                         uint32_t from, uint16_t from_port, uint32_t guest,
+                                         uint16_t port);
+
+/* 外面发往 host 的一个 UDP 端口的数据报，转给 guest:port。s 是调用者在那个端口上开的 socket，所有的
+ * 对方共用它，guest 的回答也从它发出去 */
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+                           uint16_t port, const struct usernet_dgram *d);
+/* 从 s 发出的一个回答引来了差错 */
+void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
+                           const struct usernet_error *e);
+/* s 要关闭了，协议栈不再用它 */
+void usernet_forward_closed(struct usernet *un, struct usernet_socket *s);
+
 uint64_t    usernet_counter(const struct usernet *un, enum usernet_counter c);
 const char *usernet_counter_name(enum usernet_counter c);
+/* 列出现在的连接和流，每行一条 */
+void        usernet_report(const struct usernet *un, FILE *f);
 /* 这个计数是不是一种丢弃的原因 */
 bool        usernet_counter_is_drop(enum usernet_counter c);
 

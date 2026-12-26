@@ -20,13 +20,11 @@ set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
 source "$(dirname "${BASH_SOURCE[0]}")/../internet.sh"
 
-IMG="${ARCH_IMAGE:-$ROOT/arch-image}"
 HASH_PORT=7000
 LATE_PORT=7001
 BYTES_PORT=7002
 RESET_PORT=7003
 LOCAL_PORT=7004
-HTTP_PORT=8080
 SMALL=100000
 BIG=$((20 << 20))
 # 一端不读时另一端要被堵住：两台内核的缓冲各自最多几 MiB，这么多肯定装不下
@@ -82,20 +80,6 @@ in_netns_busybox() {
     boot_guest
 }
 
-DISTRO_LOCAL="printf '[options]\\nArchitecture = auto\\nSigLevel = Required DatabaseOptional\\n[mvmm]\\nServer = http://far.test:$HTTP_PORT/repo\\n' > /tmp/local.conf"
-
-distro_guest() {
-    local disk="$1" append
-    shift
-    append="root=UUID=$(blkid -p -o value -s UUID "$disk") rw"
-    python3 "$GUEST_SHELL" --timeout 200 --login root \
-        --cmd "/usr/lib/systemd/systemd-networkd-wait-online --any -4 --timeout=60; echo ONLINE-RC-\$?" \
-        "$@" --stop "exec systemctl poweroff" -- \
-        "$VMM" --mode linux --smp 2 --mem 1G --device ahci,drive=d0 --drive "id=d0,file=$disk" \
-        --netdev user,id=n0 --device e1000,netdev=n0 --initrd "$IMG/initramfs-linux.img" \
-        --append "$append" "$IMG/vmlinuz-linux"
-}
-
 in_netns_distro() {
     build_internet && start_dns $FAR $FAR || {
         echo "NETNS-SETUP-FAILED"
@@ -103,20 +87,12 @@ in_netns_distro() {
     }
     mkdir "$WORK/www" && ln -s "$IMG/repo" "$WORK/www/repo"
     head -c $BIG /dev/urandom > "$WORK/www/file"
-    # 先占好端口再启动，guest 开机要好几秒，但是那不是保证
-    ip netns exec far python3 -c "
-import functools, http.server, os
-h = functools.partial(http.server.SimpleHTTPRequestHandler, directory='$WORK/www')
-s = http.server.ThreadingHTTPServer(('$FAR', $HTTP_PORT), h)
-os.fork() and os._exit(0)
-s.serve_forever()" 2> /dev/null
-    export -f distro_guest
-    export VMM GUEST_SHELL IMG
-    ip netns exec vmm bash -c 'distro_guest "$@"' - "$WORK/disk.img" \
+    start_http "$WORK/www"
+    ip netns exec vmm bash -c 'distro_guest "$@"' - "$WORK/disk.img" "" \
         --cmd "curl -sS --parallel --parallel-max 8 $(for i in 1 2 3 4 5 6 7 8; do printf 'http://far.test:%s/file -o /tmp/f%s ' $HTTP_PORT $i; done); echo CURL-RC-\$?" \
         --cmd "sha256sum /tmp/f?" \
         --cmd "curl -sS http://far.test:9/; echo REFUSED-RC-\$?" \
-        --cmd "$DISTRO_LOCAL; pacman --config /tmp/local.conf -Syu --noconfirm tree; echo PACMAN-RC-\$?; tree --version"
+        --cmd "$LOCAL_REPO; pacman --config /tmp/local.conf -Syu --noconfirm tree; echo PACMAN-RC-\$?; tree --version"
 }
 
 # ------------------------------------------------------------------
@@ -243,11 +219,8 @@ cp --sparse=always "$IMG/disk.img" "$WORK/online.img"
 # guest 要走和 host 一样的路，否则比的是两条不同的网络。host 的回环地址在 guest 里是网关
 local proxy="${https_proxy:-${HTTPS_PROXY:-}}"
 proxy="$(printf '%s\n' "$proxy" | sed -E "s#//(127\.0\.0\.1|localhost):#//$GATEWAY:#")"
-# run_case 用 timeout 启动命令，它只认识程序，不认识 shell 函数
-export -f distro_guest
-export VMM GUEST_SHELL IMG
 CASE_TIMEOUT=240 run_case "Arch Linux 从镜像自带的软件源装 git，克隆一个仓库" \
-    bash -c 'distro_guest "$@"' - "$WORK/online.img" \
+    bash -c 'distro_guest "$@"' - "$WORK/online.img" "" \
     --cmd "export http_proxy='$proxy' https_proxy='$proxy'; pacman -Syu --noconfirm --noprogressbar git; echo PACMAN-RC-\$?" \
     --cmd "GIT_TERMINAL_PROMPT=0 git clone https://github.com/gitster/git-manpages.git /tmp/clone; echo CLONE-RC-\$?; git -C /tmp/clone fsck; echo FSCK-RC-\$?"
 expect_has "PACMAN-RC-0"
@@ -261,9 +234,7 @@ auto_tests() {
 guest_ready || return
 internet_ready usernet-tcp || return
 local distro="" missing
-for missing in disk.img vmlinuz-linux initramfs-linux.img repo/mvmm.db; do
-    [ -f "$IMG/$missing" ] && missing="" || break
-done
+missing="$(distro_missing)"
 if [ -z "$missing" ]; then
     mkdir "$WORK/distro"
     cp --sparse=always "$IMG/disk.img" "$WORK/distro/disk.img"

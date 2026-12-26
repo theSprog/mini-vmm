@@ -46,7 +46,6 @@ int opts_parse(struct opts *o, const char *what, const char *arg,
 {
     const char *p = arg;
     char *out;
-    int i;
 
     memset(o, 0, sizeof(*o));
     o->what = what;
@@ -103,11 +102,6 @@ int opts_parse(struct opts *o, const char *what, const char *arg,
             p = copy_value(p + len + 1, &out);
         }
 
-        for (i = 0; i < o->n; i++)
-            if (!strcmp(o->pairs[i].key, kv->key)) {
-                opts_fail(o, "property '%s' given twice", kv->key);
-                goto fail;
-            }
         o->n++;
 
         if (*p == ',')
@@ -123,10 +117,15 @@ fail:
 
 const char *opts_get(const struct opts *o, const char *key)
 {
+    return opts_get_nth(o, key, 0);
+}
+
+const char *opts_get_nth(const struct opts *o, const char *key, int n)
+{
     int i;
 
     for (i = 0; i < o->n; i++)
-        if (!strcmp(o->pairs[i].key, key))
+        if (!strcmp(o->pairs[i].key, key) && n-- == 0)
             return o->pairs[i].val;
     return NULL;
 }
@@ -290,18 +289,33 @@ bool opts_id_wellformed(const char *id)
     return true;
 }
 
+/* allowed 里的一项是不是 key。*repeats 表示它可以重复 */
+static bool key_matches(const char *allowed, const char *key, bool *repeats)
+{
+    size_t n = strlen(allowed);
+
+    *repeats = n > 3 && !strcmp(allowed + n - 3, "...");
+    if (*repeats)
+        n -= 3;
+    return strlen(key) == n && !strncmp(allowed, key, n);
+}
+
 int opts_check_keys(const struct opts *o, const char *const allowed[])
 {
+    bool repeats = false;
     char list[512];
     size_t n = 0;
     int i, j;
 
     for (i = 0; i < o->n; i++) {
         for (j = 0; allowed[j]; j++)
-            if (!strcmp(o->pairs[i].key, allowed[j]))
+            if (key_matches(allowed[j], o->pairs[i].key, &repeats))
                 break;
-        if (allowed[j])
+        if (allowed[j]) {
+            if (!repeats && opts_get_nth(o, o->pairs[i].key, 1))
+                return opts_fail(o, "property '%s' given twice", o->pairs[i].key);
             continue;
+        }
 
         list[0] = '\0';
         for (j = 0; allowed[j] && n < sizeof(list); j++)

@@ -115,11 +115,10 @@ static void case_errors(void)
     expect_err("e1000,noflag", "driver", "write noflag=<value>");
     expect_err("e1000,=1", "driver", "empty property name");
     expect_err("e1000,a=1,,,b", "driver", "'b' has no value");
-    expect_err("e1000,mac=1,mac=2", "driver", "property 'mac' given twice");
-    expect_err("e1000,driver=x", "driver", "property 'driver' given twice");
     expect_err("e1000", NULL, "'e1000' has no value");
-    expect_err("e1000,a=1,b=2,c=3,d=4,e=5,f=6,g=7,h=8,i=9,j=10,k=11,l=12,"
-               "m=13,n=14,o=15,p=16", "driver", "more than 16 properties");
+    expect_err("e1000,a=1,a=2,a=3,a=4,a=5,a=6,a=7,a=8,a=9,a=10,a=11,a=12,a=13,a=14,a=15,a=16,"
+               "a=17,a=18,a=19,a=20,a=21,a=22,a=23,a=24,a=25,a=26,a=27,a=28,a=29,a=30,a=31,a=32",
+               "driver", "more than 32 properties");
 }
 
 static void case_escape_first(void)
@@ -151,6 +150,33 @@ static void case_check_keys(void)
     CHECK(!strcmp(g_last_log, "--device e1000,netdve=n0: unknown property "
                   "'netdve' (valid: driver, netdev, mac)"),
           "unknown key message: \"%s\"", g_last_log);
+    opts_free(&o);
+}
+
+static void case_repeated(void)
+{
+    static const char *const allowed[] = { "driver", "mac", "port...", NULL };
+    static const char *const bad[][2] = {
+        { "e1000,mac=1,mac=2", "property 'mac' given twice" },
+        { "e1000,port=1,driver=x", "property 'driver' given twice" },
+        { "e1000,port...=1", "unknown property 'port...'" },
+        { "e1000,por=1", "unknown property 'por'" },
+    };
+    struct opts o;
+    size_t i;
+
+    T_CASE("opts_check_keys: a key may be given twice only if it is marked for it");
+    for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        CHECK_U64(opts_parse(&o, "--device", bad[i][0], "driver"), VMM_OK, "parse %s", bad[i][0]);
+        g_last_log[0] = '\0';
+        CHECK_U64(opts_check_keys(&o, allowed), VMM_ERR_INVAL, "%s", bad[i][0]);
+        CHECK(strstr(g_last_log, bad[i][1]), "%s: %s", bad[i][0], g_last_log);
+        opts_free(&o);
+    }
+    CHECK_U64(opts_parse(&o, "--device", "e1000,port=1,mac=2,port=3", "driver"), VMM_OK, "parse");
+    CHECK_U64(opts_check_keys(&o, allowed), VMM_OK, "port twice");
+    CHECK(!strcmp(opts_get_nth(&o, "port", 0), "1") && !strcmp(opts_get_nth(&o, "port", 1), "3") &&
+          !opts_get_nth(&o, "port", 2), "values in order");
     opts_free(&o);
 }
 
@@ -386,6 +412,7 @@ int main(int argc, char **argv)
     case_escape_first();
     case_errors();
     case_check_keys();
+    case_repeated();
     case_bool();
     case_uint();
     case_size();

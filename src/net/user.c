@@ -14,13 +14,14 @@
  * 协议栈一次写的帧比 socket 装得下的多时，TCP 要等它腾出地方再接着发，这时才关注 EPOLLOUT。
  *
  * 协议栈和外面的主机之间是 host 的 socket（net/user_sockets.h），也登记在同一个事件循环里。它要
- * 等的时刻由一个 timerfd 报告。
+ * 等的时刻由一个 timerfd 报告，别的线程要它做的事（net/user.h）由一个 eventfd 报告。
  */
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <sys/epoll.h>
+#include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 #include <linux/virtio_net.h>
@@ -30,10 +31,12 @@
 #include "io/event_loop.h"
 #include "net/netdev_impl.h"
 #include "net/resolver.h"
+#include "net/user.h"
 #include "net/user_sockets.h"
 #include "usernet/usernet.h"
 
 struct netdev_user {
+    struct netdev_user *next;   /* g_users */
     const char     *id;
     struct usernet *stack;
     int             fd;         /* 协议栈这一端 */
@@ -42,6 +45,9 @@ struct netdev_user {
     int             timer_fd;
     uint64_t        armed_ms;   /* timer_fd 会在这时报告，UINT64_MAX 表示没有设 */
     struct user_sockets sockets;
+    int             job_fd;     /* eventfd，jobs 里有新的 */
+    pthread_mutex_t job_lock;
+    struct user_job *jobs;      /* 先来的在前面 */
     FILE           *trace;      /* tcp-trace=，没给时是 NULL */
     size_t          hdr_len;    /* 每帧前面 virtio 网络头的长度，没有时是 0 */
     /* 比最长的帧多一个字节：读满了就说明帧太长，协议栈会按长度丢掉它。网络头的长度是 4 的
@@ -49,9 +55,13 @@ struct netdev_user {
     _Alignas(4) uint8_t buf[USERNET_FRAME_ALIGN + NETDEV_VNET_HDR_LEN + USERNET_FRAME_MAX + 1];
 };
 
+/* 打开着的。只在启动之前、停止之后和主循环的线程上访问 */
+static struct netdev_user *g_users;
+
 _Static_assert(NETDEV_VNET_HDR_LEN % 4 == 0, "frame alignment with a virtio net header");
 
-static const char *const user_props[] = { NETDEV_COMMON_PROPS, "congestion", "tcp-trace", NULL };
+static const char *const user_props[] = { NETDEV_COMMON_PROPS, "congestion", "tcp-trace",
+                                          "host-loopback", "hostfwd...", NULL };
 
 /* 取一个字符串属性，没给时是空串 */
 static int copy_prop(const struct netdev *nd, const struct opts *o, const char *key, char *dst,
@@ -69,8 +79,30 @@ static int copy_prop(const struct netdev *nd, const struct opts *o, const char *
     return VMM_OK;
 }
 
+static int parse_forwards(struct netdev *nd, const struct opts *o)
+{
+    char what[512];
+    const char *v;
+    int i;
+
+    snprintf(what, sizeof(what), "--netdev %s", nd->arg);
+    for (i = 0; (v = opts_get_nth(o, "hostfwd", i)); i++) {
+        if (i == NETDEV_MAX_FORWARDS) {
+            vmm_err("--netdev %s: more than %d hostfwd", nd->arg, NETDEV_MAX_FORWARDS);
+            return VMM_ERR_INVAL;
+        }
+        if (user_forward_parse(what, v, &nd->user_opts.forwards[i]) != VMM_OK)
+            return VMM_ERR_INVAL;
+    }
+    nd->user_opts.nr_forwards = i;
+    return VMM_OK;
+}
+
 static int user_parse(struct netdev *nd, const struct opts *o)
 {
+    if (opts_get_bool(o, "host-loopback", true, &nd->user_opts.host_loopback) != VMM_OK ||
+        parse_forwards(nd, o) != VMM_OK)
+        return VMM_ERR_INVAL;
     if (copy_prop(nd, o, "congestion", nd->user_opts.congestion,
                   sizeof(nd->user_opts.congestion)) != VMM_OK)
         return VMM_ERR_INVAL;
@@ -210,6 +242,86 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
     user_flush(u);
 }
 
+/* ------------------------------------------------------------------ */
+/* 别的线程要做的事                                                    */
+/* ------------------------------------------------------------------ */
+
+static void run_jobs(struct netdev_user *u)
+{
+    struct user_job *j, *next;
+
+    pthread_mutex_lock(&u->job_lock);
+    j = u->jobs;
+    u->jobs = NULL;
+    pthread_mutex_unlock(&u->job_lock);
+    for (; j; j = next) {
+        next = j->next;
+        j->run(j, u);
+    }
+}
+
+static void user_on_job(void *opaque, int fd, uint32_t events)
+{
+    struct netdev_user *u = opaque;
+    uint64_t v;
+
+    (void)events;
+    if (read(fd, &v, sizeof(v)) < 0 && errno != EAGAIN)
+        vmm_warn("netdev %s: read(job eventfd): %s", u->id, strerror(errno));
+    usernet_set_time(u->stack, user_now_ms());
+    run_jobs(u);
+    user_flush(u);
+}
+
+struct netdev_user *netdev_user_find(const char *id)
+{
+    struct netdev_user *u;
+
+    if (!id)
+        return g_users && !g_users->next ? g_users : NULL;
+    for (u = g_users; u && strcmp(u->id, id); u = u->next)
+        ;
+    return u;
+}
+
+void netdev_user_submit(struct netdev_user *u, struct user_job *j)
+{
+    struct user_job **tail;
+    uint64_t one = 1;
+
+    j->next = NULL;
+    pthread_mutex_lock(&u->job_lock);
+    for (tail = &u->jobs; *tail; tail = &(*tail)->next)
+        ;
+    *tail = j;
+    pthread_mutex_unlock(&u->job_lock);
+    /* 每次只加 1，不会写不进去 */
+    if (write(u->job_fd, &one, sizeof(one)) != sizeof(one))
+        vmm_err("netdev %s: write(job eventfd): %s", u->id, strerror(errno));
+}
+
+void netdev_user_finish_jobs(void)
+{
+    struct netdev_user *u;
+
+    for (u = g_users; u; u = u->next)
+        run_jobs(u);
+}
+
+int netdev_user_forward_add(struct netdev_user *u, const struct user_forward_rule *r)
+{
+    return user_forward_open(&u->sockets, r);
+}
+
+int netdev_user_forward_remove(struct netdev_user *u, const struct user_forward_rule *r)
+{
+    return user_forward_remove(&u->sockets, r);
+}
+
+/* ------------------------------------------------------------------ */
+/* 打开与关闭                                                          */
+/* ------------------------------------------------------------------ */
+
 /* 没有登记过的 fd 是 -1 */
 static void user_free(struct netdev_user *u)
 {
@@ -217,6 +329,10 @@ static void user_free(struct netdev_user *u)
         close(u->fd);
     if (u->timer_fd >= 0)
         close(u->timer_fd);
+    if (u->job_fd >= 0)
+        close(u->job_fd);
+    pthread_mutex_destroy(&u->job_lock);
+    user_forward_close_all(&u->sockets);
     usernet_destroy(u->stack);
     if (u->trace && fclose(u->trace) != 0)
         vmm_err("netdev %s: the TCP trace is incomplete: %s", u->id, strerror(errno));
@@ -252,8 +368,9 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
     };
     u->armed_ms = UINT64_MAX;
     u->timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
-    if (u->timer_fd < 0) {
-        vmm_err("netdev %s: timerfd_create: %s", u->id, strerror(errno));
+    u->job_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
+    if (u->timer_fd < 0 || u->job_fd < 0) {
+        vmm_err("netdev %s: timerfd or eventfd: %s", u->id, strerror(errno));
         return VMM_ERR_SYS;
     }
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
@@ -263,6 +380,8 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
     u->fd = sv[1];
     r = evl_add(loop, u->timer_fd, EPOLLIN, user_on_timer, u);
     if (r == VMM_OK)
+        r = evl_add(loop, u->job_fd, EPOLLIN, user_on_job, u);
+    if (r == VMM_OK)
         r = evl_add(loop, u->fd, EPOLLIN, user_on_frames, u);
     if (r != VMM_OK) {
         close(sv[0]);
@@ -270,6 +389,15 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
     }
     *nic_fd = sv[0];
     return VMM_OK;
+}
+
+static int open_forwards(struct netdev_user *u, const struct netdev *nd)
+{
+    int i, r = VMM_OK;
+
+    for (i = 0; i < nd->user_opts.nr_forwards && r == VMM_OK; i++)
+        r = user_forward_open(&u->sockets, &nd->user_opts.forwards[i]);
+    return r;
 }
 
 static int user_open(struct netdev *nd, int *fds)
@@ -281,7 +409,8 @@ static int user_open(struct netdev *nd, int *fds)
         return VMM_ERR_NOMEM;
     u->id = nd->id;
     u->hdr_len = nd->fe.vnet_hdr ? NETDEV_VNET_HDR_LEN : 0;
-    u->fd = u->timer_fd = -1;
+    u->fd = u->timer_fd = u->job_fd = -1;
+    pthread_mutex_init(&u->job_lock, NULL);
     u->stack = usernet_create(u->id, &user_stack_ops, u);
     r = u->stack ? user_configure(u, nd->user_opts.congestion, nd->user_opts.trace_path)
                  : VMM_ERR_NOMEM;
@@ -291,38 +420,62 @@ static int user_open(struct netdev *nd, int *fds)
         user_free(u);
         return r;
     }
+    r = open_forwards(u, nd);
+    if (r != VMM_OK) {
+        close(fds[0]);
+        user_free(u);
+        return r;
+    }
+    usernet_set_host_loopback(u->stack, nd->user_opts.host_loopback);
     nd->user_stack = u;
-    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2 (127.0.0.1 of the host), "
-             "DHCP from 10.0.2.15", nd->id);
+    u->next = g_users;
+    g_users = u;
+    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2%s, DHCP from 10.0.2.15",
+             nd->id, nd->user_opts.host_loopback ? " (127.0.0.1 of the host)" : "");
     return VMM_OK;
 }
 
 /* 只列出不为 0 的计数：丢了帧又没有别的迹象时，从这里看出是哪一层、因为什么 */
-static void report_counters(const struct netdev_user *u)
+struct counters_text {
+    char s[2048];
+};
+
+static struct counters_text counters_text(const struct netdev_user *u)
 {
-    char line[2048];
+    struct counters_text t = { "" };
     size_t len = 0;
     int c;
 
-    line[0] = '\0';
-    for (c = 0; c < USERNET_NR_COUNTERS && len < sizeof(line); c++) {
+    for (c = 0; c < USERNET_NR_COUNTERS && len < sizeof(t.s); c++) {
         uint64_t v = usernet_counter(u->stack, c);
 
         if (v)
-            len += (size_t)snprintf(line + len, sizeof(line) - len, " %s %llu",
+            len += (size_t)snprintf(t.s + len, sizeof(t.s) - len, " %s %llu",
                                     usernet_counter_name(c), (unsigned long long)v);
     }
-    vmm_info("netdev %s: user network:%s", u->id, line[0] ? line : " no frames");
+    return t;
+}
+
+void netdev_user_report(struct netdev_user *u, FILE *f)
+{
+    user_forward_report(&u->sockets, f);
+    usernet_report(u->stack, f);
+    fprintf(f, "counters:%s\n", counters_text(u).s);
 }
 
 static void user_close(struct netdev *nd)
 {
-    struct netdev_user *u = nd->user_stack;
+    struct netdev_user *u = nd->user_stack, **p;
+    struct counters_text t;
 
     if (!u)
         return;
     nd->user_stack = NULL;
-    report_counters(u);
+    for (p = &g_users; *p != u; p = &(*p)->next)
+        ;
+    *p = u->next;
+    t = counters_text(u);
+    vmm_info("netdev %s: user network:%s", u->id, t.s[0] ? t.s : " no frames");
     /* 事件循环已经停止，可能也已经释放了 */
     u->sockets.loop = NULL;
     user_free(u);
@@ -332,7 +485,9 @@ const struct netdev_ops netdev_user_ops = {
     .type  = "user",
     .help  = "a gateway inside this process at 10.0.2.2 with DHCP and DNS, TCP, UDP and ping "
              "reach other hosts, no privileges needed; properties: id, "
-             "congestion (cubic or reno), tcp-trace (CSV file)",
+             "hostfwd=(tcp|udp):[HOSTADDR]:HOSTPORT-[GUESTADDR]:GUESTPORT (repeatable, HOSTADDR "
+             "defaults to 127.0.0.1), host-loopback (default on: 10.0.2.2 reaches 127.0.0.1 of "
+             "the host), congestion (cubic or reno), tcp-trace (CSV file)",
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,

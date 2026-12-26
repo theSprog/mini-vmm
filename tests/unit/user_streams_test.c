@@ -84,6 +84,38 @@ void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
     (void)un; (void)c;
 }
 
+/* 转发用不到，但是和要测的代码在一起 */
+bool usernet_is_guest(uint32_t addr)
+{
+    (void)addr;
+    return true;
+}
+
+struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
+                                         uint32_t from, uint16_t from_port, uint32_t guest,
+                                         uint16_t port)
+{
+    (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
+    return NULL;
+}
+
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+                           uint16_t port, const struct usernet_dgram *d)
+{
+    (void)un; (void)s; (void)guest; (void)port; (void)d;
+}
+
+void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
+                           const struct usernet_error *e)
+{
+    (void)un; (void)s; (void)e;
+}
+
+void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
+{
+    (void)un; (void)s;
+}
+
 /* 像协议栈那样：能写的写，能读的读，直到 EAGAIN */
 static void on_flush(void *opaque)
 {

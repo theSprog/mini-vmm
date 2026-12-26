@@ -17,7 +17,10 @@
 
 #include "vmm.h"
 #include "io/event_loop.h"
+#include "net/user_forward.h"
 #include "net/user_sockets.h"
+
+#define STREAM_EVENTS  (EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET)
 
 struct usernet_stream {
     struct user_sockets *us;
@@ -70,8 +73,7 @@ struct usernet_stream *user_stream_connect(struct user_sockets *us, uint32_t add
     /* 先 connect 再登记：没有开始连接的 socket 会马上报 EPOLLHUP */
     if (connect(s->fd, (const struct sockaddr *)&to, sizeof(to)) < 0 && errno != EINPROGRESS)
         goto fail;
-    if (evl_add(us->loop, s->fd, EPOLLIN | EPOLLOUT | EPOLLRDHUP | EPOLLET, on_stream, s) !=
-        VMM_OK) {
+    if (evl_add(us->loop, s->fd, STREAM_EVENTS, on_stream, s) != VMM_OK) {
         errno = ENOMEM;
         goto fail;
     }
@@ -83,6 +85,29 @@ fail:
         close(s->fd);
     free(s);
     return NULL;
+}
+
+void user_stream_accepted(struct user_sockets *us, int fd, const struct sockaddr_in *from,
+                          uint32_t guest, uint16_t port)
+{
+    struct usernet_stream *s = malloc(sizeof(*s));
+    int on = 1;
+
+    if (!s) {
+        close(fd);
+        return;
+    }
+    *s = (struct usernet_stream){ .us = us, .fd = fd, .connected = true };
+    if (setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof(on)) == 0 &&
+        evl_add(us->loop, fd, STREAM_EVENTS, on_stream, s) == VMM_OK) {
+        s->conn = usernet_conn_accept(us->stack, s, ntohl(from->sin_addr.s_addr),
+                                      ntohs(from->sin_port), guest, port);
+        if (!s->conn)
+            user_stream_hangup(s, true);
+        return;
+    }
+    close(fd);
+    free(s);
 }
 
 /* EINTR 不会出现：socket 是非阻塞的 */
@@ -120,5 +145,6 @@ void user_stream_hangup(struct usernet_stream *s, bool reset)
     if (s->us->loop)
         evl_del(s->us->loop, s->fd);
     close(s->fd);
+    user_forward_resume(s->us);
     free(s);
 }

@@ -11,7 +11,9 @@
 #
 # 用法：
 #   tools/build_arch_image.sh [-o DIR] [-s SIZE] [-d YYYY/MM/DD | -m SERVER]
+#   tools/build_arch_image.sh -r [-o DIR]
 #
+#   -r  只重做 repo/，镜像不动，软件源还是造镜像时用的那个
 #   -d  从 Arch Linux Archive 这一天的快照安装（默认 2026/11/01）
 #   -m  改用普通镜像源，SERVER 写成 pacman mirrorlist 的 Server 格式，例如
 #       'https://mirrors.ustc.edu.cn/archlinux/$repo/os/$arch'（加单引号，
@@ -49,20 +51,22 @@ ROOT_UUID=6d696e69-766d-4d2d-8172-636800000001
 # linux-headers 和 linux 来自同一个软件源快照，版本必然一致，模块的
 # vermagic 才对得上。
 PACKAGES=(base linux linux-headers gcc make fio iperf3)
-# 测试仓库里的包：镜像里没装、依赖只有 glibc 的小包，e2e 让 guest 经
-# e1000 从 host 侧的本地仓库下载安装它。
-REPO_PACKAGES=(tree)
+# 测试仓库里的包，连同它们依赖、而镜像里没有的。e2e 让 guest 从 host 侧的本地仓库下载安装：tree
+# 很小，用来看包管理器能不能用；openssh 让 host 连进 guest。
+REPO_PACKAGES=(tree openssh)
+REPO_ONLY=0
 
 usage() {
     sed -n '2,/^$/{s/^# \{0,1\}//;p}' "${BASH_SOURCE[0]}"
 }
 
-while getopts ':o:s:d:m:h' opt; do
+while getopts ':o:s:d:m:rh' opt; do
     case $opt in
     o) OUT="$(realpath -m "$OPTARG")" ;;
     s) SIZE="$OPTARG" ;;
     d) SNAPSHOT="$OPTARG"; SNAPSHOT_SET=1 ;;
     m) SERVER="$OPTARG" ;;
+    r) REPO_ONLY=1 ;;
     h) usage; exit 0 ;;
     *) echo "unknown option -$OPTARG, see -h" >&2; exit 1 ;;
     esac
@@ -96,6 +100,37 @@ CONF="$OUT/pacman.conf"
 in_ns() {
     unshare --map-auto --map-root-user --setuid 0 --setgid 0 "$@"
 }
+
+# 包和签名从构建用的同一个源下载；repo-add 把签名写进数据库，guest 按镜像里
+# archlinux-keyring 的公钥校验，和从真实镜像源安装走同样的校验。镜像里已经装了哪些包由它自己的
+# 数据库告诉 pacman，只下载缺的。
+build_repo() {
+    local db="$OUT/repo-db" new="$OUT/repo.new" url name urls
+    rm -rf "$new" "$db"
+    mkdir -p "$new" "$db"
+    in_ns cp -r "$FS/var/lib/pacman/local" "$db/"
+    in_ns pacman --config "$CONF" --dbpath "$db" -Sy > /dev/null
+    mapfile -t urls < <(in_ns pacman --config "$CONF" --dbpath "$db" -Sp "${REPO_PACKAGES[@]}")
+    in_ns rm -rf "$db"
+    for url in "${urls[@]}"; do
+        name="${url##*/}"
+        case "$url" in
+        file://*) cp "${url#file://}" "${url#file://}.sig" "$new/" ;;     # 已经在 cache/ 里
+        *) curl -fsSL -o "$new/$name" "$url"
+           curl -fsSL -o "$new/$name.sig" "$url.sig" ;;
+        esac
+    done
+    repo-add -q "$new/mvmm.db.tar.gz" "$new/"*.pkg.tar.zst
+    rm -rf "$OUT/repo"
+    mv "$new" "$OUT/repo"
+    echo "repo:    $OUT/repo ($(ls "$OUT/repo" | grep -c '\.pkg\.tar\.zst$') packages)"
+}
+
+if (( REPO_ONLY )); then
+    [[ -d $FS && -f $CONF ]] || { echo "$OUT has no image yet, run without -r first" >&2; exit 1; }
+    build_repo
+    exit
+fi
 
 mkdir -p "$OUT/cache"
 if [[ -e $FS ]]; then
@@ -177,21 +212,6 @@ pacman -Q --config "$CONF" --root "$FS" --dbpath "$FS/var/lib/pacman" > "$OUT/pa
 cp "$FS/boot/vmlinuz-linux" "$FS/boot/initramfs-linux.img" "$OUT/"
 chmod 644 "$OUT/vmlinuz-linux" "$OUT/initramfs-linux.img"
 
-# ---- 测试仓库 ----
-# 包和签名从构建用的同一个源下载；repo-add 把签名写进数据库，guest 按镜像里
-# archlinux-keyring 的公钥校验，和从真实镜像源安装走同样的校验。
-rm -rf "$OUT/repo" "$OUT/repo-db"
-mkdir -p "$OUT/repo" "$OUT/repo-db"
-in_ns pacman --config "$CONF" --dbpath "$OUT/repo-db" -Sy >/dev/null
-mapfile -t urls < <(in_ns pacman --config "$CONF" --dbpath "$OUT/repo-db" -Sp "${REPO_PACKAGES[@]}" --assume-installed glibc)
-rm -rf "$OUT/repo-db"
-for url in "${urls[@]}"; do
-    name="${url##*/}"
-    curl -fsSL -o "$OUT/repo/$name" "$url"
-    curl -fsSL -o "$OUT/repo/$name.sig" "$url.sig"
-done
-repo-add -q "$OUT/repo/mvmm.db.tar.gz" "$OUT/repo/"*.pkg.tar.zst
-
 # ---- 磁盘镜像 ----
 # mkfs.ext4 -d 按 stat 看到的属主写 inode，必须在同一个 namespace 里跑，
 # 否则 guest 里所有文件都会属于 host 上的那些 uid。
@@ -201,5 +221,5 @@ echo
 echo "image:   $OUT/disk.img ($SIZE, root UUID $ROOT_UUID)"
 echo "kernel:  $OUT/vmlinuz-linux"
 echo "initrd:  $OUT/initramfs-linux.img"
-echo "repo:    $OUT/repo ($(ls "$OUT/repo" | grep -c '\.pkg\.tar\.zst$') packages)"
+build_repo
 echo "packages: $(wc -l < "$OUT/packages.txt") installed, list in $OUT/packages.txt"

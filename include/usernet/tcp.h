@@ -86,13 +86,12 @@ static inline void ring_drop(struct tcp_ring *r, uint32_t n)
 /* 连接                                                                */
 /* ------------------------------------------------------------------ */
 
-/* 名字和含义同 RFC 9293 3.3.2。两处和那里不同：
- *   - LISTEN 是已经收到 SYN、正在等 host 连上外面的主机。连上之前不回 SYN,ACK，否则 guest 会以为
- *     外面答应了；
- *   - 没有 SYN-SENT，因为连接总是由 guest 发起 */
+/* 名字和含义同 RFC 9293 3.3.2，只有 LISTEN 不同：它是已经收到 guest 的 SYN、正在等 host 连上外面的
+ * 主机。连上之前不回 SYN,ACK，否则 guest 会以为外面答应了。外面来连 guest 的，从 SYN-SENT 开始 */
 enum tcp_state {
     TCPS_CLOSED,                /* guest 那一段已经结束，可能还在把剩下的数据写给 host */
     TCPS_LISTEN,
+    TCPS_SYN_SENT,
     TCPS_SYN_RECEIVED,
     TCPS_ESTABLISHED,
     TCPS_FIN_WAIT_1,
@@ -121,6 +120,7 @@ enum tcp_phase {
  *   - stream 不是 NULL 时，这个连接不会被释放，host 一侧的事件总能找到它 */
 struct usernet_conn {
     enum tcp_state state;
+    bool inbound;               /* 由外面开始的 */
 
     /* 两端的地址，都是 guest 看到的 */
     uint32_t guest, peer;
@@ -146,7 +146,7 @@ struct usernet_conn {
     bool              rxt_now;      /* 重传第一段，不管 cwnd */
 
     /* 往返时间和重传定时器，RFC 6298 */
-    bool     syn_lost;              /* SYN,ACK 重传过 */
+    bool     syn_lost;              /* SYN 或者 SYN,ACK 重传过 */
     bool     rtt_valid;             /* srtt 和 rttvar 有效 */
     double   srtt, rttvar;          /* 毫秒 */
     unsigned backoff;               /* 连续超时了几次，每次 RTO 加倍 */
@@ -172,7 +172,7 @@ struct usernet_conn {
     bool     fin_early;             /* 收到过 FIN，在 fin_seq，之前的不一定到齐了 */
     uint32_t fin_seq;
 
-    /* 握手时商定的选项 */
+    /* 握手时商定的选项。SYN-SENT 时是这里提出来的，和 rcv_shift 一样，guest 没有答应的再去掉 */
     bool     sack_ok;
     bool     ts_ok;                 /* 时间戳，RFC 7323。每个段多占 TCP_TS_LEN 个字节 */
     uint32_t ts_recent, last_ack_sent;
@@ -192,6 +192,8 @@ struct usernet_conn {
     uint64_t used_ms;           /* 上次有动静，或者进入 TIME-WAIT 的时间 */
     /* 有数据要发，但是窗口太小，路上又没有别的段会引来新的消息：到这时主动问一下。0 表示没有在等 */
     uint64_t probe_at_ms;
+    /* 有段要发，但是不知道 guest 的 MAC：到这时再问一次。0 表示没有在等 */
+    uint64_t mac_at_ms;
 };
 
 /* 没有选项时一个段最多装多少数据，也是在 MSS 选项里告诉 guest 的值（RFC 9293 3.7.1） */
@@ -206,6 +208,12 @@ enum {
 #define TCP_TS_LEN      12
 /* 选项最多 40 个字节，没有时间戳时最多放得下这么多段 SACK */
 #define TCP_MAX_SACKS   4
+
+/* 握手还没有完成 */
+static inline bool tcp_opening(const struct usernet_conn *c)
+{
+    return c->state == TCPS_LISTEN || c->state == TCPS_SYN_SENT || c->state == TCPS_SYN_RECEIVED;
+}
 
 /* 收到的一个段，已经检查过。len 只算数据，不算 SYN 和 FIN */
 struct tcp_seg {
@@ -229,6 +237,9 @@ void tcp_set_state(struct usernet *un, struct usernet_conn *c, enum tcp_state s)
 
 /* tcp.c */
 
+/* seg 是 guest 的 SYN 或者 SYN,ACK，记下里面的序号和选项 */
+void tcp_take_syn(struct usernet_conn *c, const struct tcp_seg *seg);
+
 /* 处理一个 SYN：建立一项，让 host 去连外面的主机。old 是同一对地址端口上刚结束的连接，或者 NULL */
 void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, uint16_t dport,
               const struct tcp_seg *seg, struct usernet_conn *old);
@@ -237,7 +248,7 @@ void tcp_abort(struct usernet *un, struct usernet_conn *c, bool tell_guest);
 
 /* tcp_recovery.c */
 
-/* seg 完成了握手，开始发送数据 */
+/* seg 完成了握手，开始发送数据。snd_mss 和选项已经定了 */
 void tcp_recovery_start(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg);
 /* 发出了 [seq, end)，会引来确认。fresh 表示是第一次发 */
 void tcp_sent(struct usernet *un, struct usernet_conn *c, uint32_t end, bool fresh);
@@ -260,7 +271,7 @@ bool tcp_give_up(struct usernet *un, struct usernet_conn *c);
 
 /* tcp_output.c */
 
-/* 发出现在能发的：SYN,ACK、窗口允许的数据、FIN、欠着的 ACK。返回 false 表示还有剩下的，因为网线
+/* 发出现在能发的：SYN、SYN,ACK、窗口允许的数据、FIN、欠着的 ACK。返回 false 表示还有剩下的，因为网线
  * 满了，或者还不知道 guest 的 MAC；段没有交出去就当没有发过，所以这里不会丢 */
 bool tcp_output(struct usernet *un, struct usernet_conn *c);
 /* 立刻回一个 ACK，带着 SACK。返回它交出去了没有 */

@@ -137,7 +137,7 @@ MUTANTS = [
     netdev("header-not-added", "a front end with vnet_hdr expects the header",
            USER, "        { (void *)&no_offload, u->hdr_len },\n", "        { (void *)&no_offload, 0 },\n"),
     netdev("counters-not-reported", "the reason of a drop is visible at the end",
-           USER, "    report_counters(u);\n", ""),
+           USER, "t.s[0] ? t.s : \" no frames\"", "\" no frames\""),
     netdev("open-failure-leaks-back-end", "nothing stays open when the capture cannot start",
            NETDEV, "    if (nd->pcap_path[0] && pcap_open(&nd->pcap, nd->id, nd->pcap_path) != VMM_OK)\n        return VMM_ERR_SYS;\n    r = nd->ops->open(nd, fds);\n",
            "    r = nd->ops->open(nd, fds);\n    if (nd->pcap_path[0] && pcap_open(&nd->pcap, nd->id, nd->pcap_path) != VMM_OK)\n        return VMM_ERR_SYS;\n"),

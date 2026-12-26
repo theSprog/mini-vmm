@@ -20,6 +20,7 @@
 #include "memory.h"
 #include "machine.h"
 #include "net/netdev.h"
+#include "net/user.h"
 #include "block/blockdev.h"
 #include "chardev/chardev.h"
 #include "devices/hotplug.h"
@@ -94,6 +95,8 @@ static int monitor_setup(struct monitor *mon, struct machine *m,
         r = vmm_device_monitor_register(mon);
     if (r == VMM_OK && m->pci.vm)
         r = virtio_faults_monitor_register(mon, m->vm);
+    if (r == VMM_OK && m->pci.vm)
+        r = user_monitor_register(mon);
     if (r == VMM_OK)
         r = monitor_listen(mon, path, loop);
     return r;
@@ -206,6 +209,7 @@ out:
      * 正常路径上 I/O 线程已经停了 */
     stop_io_threads(&cfg, &loop);
     virtio_balloon_stop();
+    netdev_user_finish_jobs();
     if (mon_inited)
         monitor_close(&mon);
     /* 先于 vm_destroy：gdbstub 线程可能还在用 vCPU fd 和 guest 内存 */

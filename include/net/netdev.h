@@ -63,6 +63,7 @@
 #include "net/link_sim.h"
 #include "net/pcap.h"
 #include "net/rss_steer.h"
+#include "net/user_forward.h"
 
 struct event_loop;
 struct link_relay;
@@ -88,6 +89,9 @@ struct netdev_user;
 /* queues= 的上限。每个队列占两个 fd 和一块 NETDEV_RX_BUF 的接收缓冲，上限
  * 挡住写错的大数；前端能用几个队列由前端自己检查 */
 #define NETDEV_MAX_QUEUES 16
+
+/* 命令行里 hostfwd= 最多几个，运行中再加的不受它限制 */
+#define NETDEV_MAX_FORWARDS 16
 
 enum netdev_rx_result {
     NETDEV_RX_DONE    = 0,  /* 帧交给了 guest */
@@ -178,6 +182,9 @@ struct netdev {
     struct {                        /* 类型是 user 时 */
         char    congestion[16];     /* congestion=，没给时是空串 */
         char    trace_path[PATH_MAX];   /* tcp-trace=，没给时是空串 */
+        bool    host_loopback;      /* host-loopback= */
+        int     nr_forwards;        /* hostfwd= 可以给好几个 */
+        struct user_forward_rule forwards[NETDEV_MAX_FORWARDS];
     } user_opts;
     struct netdev_user *user_stack; /* 类型是 user、并且打开着时 */
 

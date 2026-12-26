@@ -259,6 +259,25 @@ static void case_parse(void)
     expect_parse_fail("user,id=n0,congestion=", "congestion must have 1 to 15 characters");
     expect_parse_fail("user,id=n0,congestion=abcdefghijklmnop", "must have 1 to 15 characters");
     expect_parse_fail("user,id=n0,tcp-trace=", "tcp-trace must have");
+
+    T_CASE("--netdev user takes several forwarded ports");
+    nd = NULL;
+    CHECK_U64(netdev_parse("user,id=n0,hostfwd=tcp::2222-:22,hostfwd=udp:0.0.0.0:53-:5353", &nd),
+              VMM_OK, "user");
+    CHECK(nd && nd->user_opts.nr_forwards == 2 && nd->user_opts.forwards[0].port == 2222 &&
+          nd->user_opts.forwards[1].guest_port == 5353, "forwards");
+    CHECK(nd && nd->user_opts.host_loopback, "the host itself can be reached by default");
+    free(nd);
+    CHECK_U64(netdev_parse("user,id=n0,host-loopback=off", &nd), VMM_OK, "user");
+    CHECK(nd && !nd->user_opts.host_loopback, "off");
+    free(nd);
+    expect_parse_fail("user,id=n0,host-loopback=maybe", "host-loopback");
+    expect_parse_fail("user,id=n0,hostfwd=tcp::22", "is not (tcp|udp):");
+    expect_parse_fail("user,id=n0,hostfwd=tcp::1-:1,hostfwd=tcp::2-:1,hostfwd=tcp::3-:1,"
+                      "hostfwd=tcp::4-:1,hostfwd=tcp::5-:1,hostfwd=tcp::6-:1,hostfwd=tcp::7-:1,"
+                      "hostfwd=tcp::8-:1,hostfwd=tcp::9-:1,hostfwd=tcp::10-:1,hostfwd=tcp::11-:1,"
+                      "hostfwd=tcp::12-:1,hostfwd=tcp::13-:1,hostfwd=tcp::14-:1,hostfwd=tcp::15-:1,"
+                      "hostfwd=tcp::16-:1,hostfwd=tcp::17-:1", "more than 16 hostfwd");
 }
 
 /* ------------------------------------------------------------------ */

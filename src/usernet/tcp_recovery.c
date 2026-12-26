@@ -16,7 +16,7 @@
  */
 #include "usernet/tcp.h"
 
-/* 还没有量过往返时间的时候（RFC 6298 2.1），和 SYN,ACK 重传过、开始传数据的时候（5.7） */
+/* 还没有量过往返时间的时候（RFC 6298 2.1），和 SYN 重传过、开始传数据的时候（5.7） */
 #define RTO_INITIAL_MS      1000
 #define RTO_SYN_LOST_MS     3000
 /* RFC 6298 2.4 建议至少 1 秒，理由是当年的时钟很粗，也怕误判。这里取 Linux 用的 200 毫秒：最末尾的
@@ -49,7 +49,7 @@ static void sample(struct usernet *un, const struct usernet_conn *c, const char 
 
 uint64_t tcp_rto(const struct usernet_conn *c)
 {
-    double rto = c->syn_lost && c->state != TCPS_SYN_RECEIVED ? RTO_SYN_LOST_MS : RTO_INITIAL_MS;
+    double rto = c->syn_lost && !tcp_opening(c) ? RTO_SYN_LOST_MS : RTO_INITIAL_MS;
     unsigned i;
 
     /* 时钟的精度是 1 毫秒，往返时间一点不变的时候也留出这么多 */
@@ -302,14 +302,18 @@ void tcp_acked(struct usernet *un, struct usernet_conn *c, const struct tcp_seg 
 
 void tcp_recovery_start(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
 {
+    /* SYN 发出去的时候还不知道有没有时间戳，没有的话重传过就不能量 */
+    if (c->syn_lost && !c->ts_ok)
+        c->rtt_timing = false;
     measure_rtt(un, c, seg);
+    c->silent_since_ms = 0;
     c->high_rxt = c->limited_seq = c->snd_una;
     c->rto_at_ms = 0;
     c->backoff = 0;
     c->sent_ms = un->now_ms;
     c->rxt_now = false;
     tcp_cc_init(&c->cc, un->cc, c->snd_mss);
-    /* SYN,ACK 都丢了，不能一下子放出几个段（RFC 5681 3.1） */
+    /* SYN 都丢了，不能一下子放出几个段（RFC 5681 3.1） */
     if (c->syn_lost)
         c->cc.cwnd = c->snd_mss;
 }
@@ -334,7 +338,7 @@ void tcp_timeout(struct usernet *un, struct usernet_conn *c)
     un->counters[USERNET_TCP_RTO]++;
     if (tcp_give_up(un, c))
         return;
-    if (c->state == TCPS_SYN_RECEIVED) {
+    if (tcp_opening(c)) {
         c->syn_lost = true;
     } else {
         tcp_cc_timeout(&c->cc, c->phase == TCPP_LOSS && c->timeout_una == c->snd_una);

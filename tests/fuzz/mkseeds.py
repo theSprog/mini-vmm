@@ -194,13 +194,15 @@ def un_host(sock, data, kind=0, code=0, addr=(192, 0, 2, 7), port=9, reporter=(1
 
 TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
 UN_CONNECTED, UN_FAILED, UN_READABLE, UN_WRITABLE, UN_EOF, UN_BROKEN = range(0x80, 0x86)
+(UN_ACCEPT, UN_FORWARD, UN_FORWARD_ERROR, UN_FORWARD_CLOSED, UN_LOOPBACK,
+ UN_REPORT) = range(0x86, 0x8c)
 
 
-def un_tcp(kind, seq=0, ack=0, data=0, options=b"", wnd=0xffff, sport=40000,
+def un_tcp(kind, seq=0, ack=0, data=0, options=b"", wnd=0xffff, sport=40000, dport=80,
            dst=(192, 0, 2, 7), relative=True, flags=UN_FIX):
     """guest 的一个段。relative 时序号从连接现在的位置算起，内容由 harness 填。"""
     options = options.ljust(-(-len(options) // 4) * 4, b"\x01")
-    tcp = struct.pack(">HHIIBBHHH", sport, 80, seq & 0xffffffff, ack & 0xffffffff,
+    tcp = struct.pack(">HHIIBBHHH", sport, dport, seq & 0xffffffff, ack & 0xffffffff,
                       (20 + len(options)) // 4 << 4, kind, wnd, 0, 0) + options + bytes(data)
     ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0,
                      10, 0, 2, 15, *dst)
@@ -211,6 +213,13 @@ def un_tcp(kind, seq=0, ack=0, data=0, options=b"", wnd=0xffff, sport=40000,
 def un_stream(event, n=0, index=0, flags=0):
     """host 的第 index 个流 socket 的变化，n 是字节数或者哪一种错误。"""
     return un_record(UN_HOST | flags, bytes([index, event]) + struct.pack(">H", n))
+
+
+def un_outside(event, data=b"", index=0, host=15, addr=(127, 0, 0, 1), port=50000, gport=22,
+               flags=0):
+    """和转发的第 index 个端口有关的一件事。"""
+    return un_record(UN_HOST | flags, bytes([index, event, host, *addr]) +
+                     struct.pack(">HHH", port, gport, 0) + data)
 
 
 def un_connect(seq=1000, options=b"\x02\x04\x05\xb4\x01\x03\x03\x07", room=0xffff, **kw):
@@ -422,6 +431,38 @@ def main():
         un_tcp(TH_SYN, sport=40002, flags=UN_FIX | UN_SEND_FAIL) +
         un_tcp(TH_SYN, sport=40003, relative=False) + un_stream(UN_FAILED, 0x100) +
         un_tcp(TH_SYN, sport=40004, dst=(10, 0, 2, 2)) + un_stream(UN_FAILED, 0))
+    # 外面连进来。guest 的段从 22 端口发往网关的 50000
+    here = dict(sport=22, dport=50000, dst=(10, 0, 2, 2))
+    mss_scale = b"\x02\x04\x05\xb4\x01\x03\x03\x07"
+    seeds[os.path.join(un_dir, "tcp_accept")] = (
+        un_arp(1) + un_outside(UN_ACCEPT) + un_tcp(TH_SYN | TH_ACK, seq=77, options=mss_scale, **here) +
+        un_stream(UN_WRITABLE, 0xffff) + un_tcp(TH_ACK, data=700, **here) +
+        un_stream(UN_READABLE, 5000) + un_tcp(TH_ACK, **here) + un_outside(UN_REPORT) +
+        un_tcp(fin, **here) + un_stream(UN_EOF) + un_tcp(TH_ACK, **here))
+    seeds[os.path.join(un_dir, "tcp_accept_both_open")] = (
+        un_arp(1) + un_outside(UN_ACCEPT) + un_tcp(TH_SYN, seq=77, options=mss_scale, **here) +
+        un_tcp(TH_SYN | TH_ACK, seq=-1, options=mss_scale, **here) + un_stream(UN_READABLE, 5000) +
+        un_stream(UN_WRITABLE, 0xffff) + un_tcp(TH_ACK, data=9, **here))
+    seeds[os.path.join(un_dir, "tcp_accept_refused")] = (
+        un_outside(UN_ACCEPT) + un_outside(UN_REPORT, flags=UN_LATER) + un_arp(1) +
+        un_tcp(TH_ACK, seq=5, ack=9, **here) + un_outside(UN_REPORT, flags=UN_LATER) +
+        un_tcp(TH_RST | TH_ACK, **here) + un_outside(UN_ACCEPT, host=99) +
+        b"".join(un_outside(UN_REPORT, flags=UN_LATER) for _ in range(6)))
+    seeds[os.path.join(un_dir, "tcp_accept_same_port")] = un_arp(1) + b"".join(
+        un_outside(UN_ACCEPT, addr=(127, 0, 0, i)) for i in range(1, 4)) + b"".join(
+        un_tcp(TH_SYN | TH_ACK, seq=i, sport=22, dport=50000 + i, dst=(10, 0, 2, 2)) +
+        un_stream(UN_READABLE, 3000, index=i) for i in range(3))
+    seeds[os.path.join(un_dir, "udp_forward")] = (
+        un_arp(1) + un_outside(UN_FORWARD, b"question", port=68, gport=68) +
+        un_udp(68, b"answer") +
+        un_outside(UN_FORWARD, b"question", index=1, port=9, gport=68, addr=(198, 51, 100, 1)) +
+        un_udp(9, b"answer", dst=(198, 51, 100, 1)) + un_outside(UN_REPORT) +
+        un_outside(UN_FORWARD_ERROR, b"answer", port=68, gport=68) +
+        un_outside(UN_FORWARD_CLOSED, index=1) + un_udp(9, b"answer", dst=(198, 51, 100, 1)))
+    seeds[os.path.join(un_dir, "no_loopback")] = (
+        un_arp(1) + un_udp(9, b"question") + un_outside(UN_LOOPBACK, host=0) +
+        un_udp(9, b"question") + un_tcp(TH_SYN, dst=(10, 0, 2, 2)) +
+        un_outside(UN_LOOPBACK, host=1) + un_udp(9, b"question"))
     seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异

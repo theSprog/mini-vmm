@@ -101,8 +101,11 @@ static const struct tcphdr *tcp_parse(struct usernet *un, struct rx_pkt p,
     return t;
 }
 
+/* SYN 里的窗口不移位（RFC 7323 2.2） */
 static uint32_t seg_window(const struct usernet_conn *c, const struct tcp_seg *seg)
 {
+    if (seg->syn)
+        return seg->wnd;
     return (uint32_t)seg->wnd << c->snd_shift;
 }
 
@@ -142,6 +145,48 @@ static bool replaces(const struct usernet_conn *c, const struct tcp_seg *seg)
     /* TIME-WAIT 防的是旧连接里迟到的段被新连接收下。新的序号比旧的都大，就不会混淆（RFC 9293
      * 3.6.1 MAY-2） */
     return c->state == TCPS_TIME_WAIT && seq_lt(c->rcv_nxt, seg->seq);
+}
+
+/* 握手完成，seg 是 guest 对 SYN 的确认 */
+static void establish(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
+{
+    c->snd_una = seg->ack;
+    c->snd_wl1 = seg->seq;
+    c->snd_wnd = c->snd_wnd_max = seg_window(c, seg);
+    un->counters[USERNET_TCP_CONNECTED]++;
+    tcp_recovery_start(un, c, seg);
+    tcp_set_state(un, c, TCPS_ESTABLISHED);
+}
+
+/* SYN-SENT 时来的段，步骤和 3.10.7.3 一一对应 */
+static void syn_answered(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg)
+{
+    /* guest 还留着同一对地址端口上的旧连接时，会确认一个旧的序号。RST 让它忘掉那一条，之后重传的 SYN
+     * 就能成功（RFC 9293 3.5.1 图 9） */
+    if (seg->has_ack && !(seq_lt(c->iss, seg->ack) && seq_le(seg->ack, c->snd_nxt))) {
+        un_drop(un, TCP_UNACCEPTABLE, "ack %u of a SYN", seg->ack);
+        if (!seg->rst)
+            tcp_send_rst(un, c->peer, c->peer_port, c->guest, c->guest_port, seg->ack, NULL);
+        return;
+    }
+    if (seg->rst && seg->has_ack) {     /* 端口上没有人 */
+        un->counters[USERNET_TCP_RST_RX]++;
+        tcp_abort(un, c, false);
+        return;
+    }
+    if (seg->rst || !seg->syn) {
+        un_drop(un, TCP_UNACCEPTABLE, "neither SYN nor ACK in SYN-SENT");
+        return;
+    }
+    /* SYN 里带着的数据和 FIN 不收：没有确认，guest 会再发 */
+    tcp_take_syn(c, seg);
+    if (seg->has_ack) {
+        establish(un, c, seg);
+        c->ack_now = true;
+    } else {                            /* 两边同时打开 */
+        tcp_set_state(un, c, TCPS_SYN_RECEIVED);
+        c->rxt_now = true;
+    }
 }
 
 /* ------------------------------------------------------------------ */
@@ -260,11 +305,8 @@ static void process_ack(struct usernet *un, struct usernet_conn *c, const struct
     bool fin_acked = false;
 
     if (c->state == TCPS_SYN_RECEIVED) {
-        c->snd_una = seg->ack;
-        c->snd_wl1 = seg->seq;
-        un->counters[USERNET_TCP_CONNECTED]++;
-        tcp_recovery_start(un, c, seg);
-        tcp_set_state(un, c, TCPS_ESTABLISHED);
+        establish(un, c, seg);
+        return;
     } else if (seq_le(c->snd_una, seg->ack)) {
         fin_acked = acked && take_ack(c, seg);
         tcp_acked(un, c, seg, acked, seg_window(c, seg) == c->snd_wnd);
@@ -324,10 +366,20 @@ static void process_fin(struct usernet *un, struct usernet_conn *c)
 
 static void segment_arrives(struct usernet *un, struct usernet_conn *c, struct tcp_seg seg)
 {
-    /* guest 没有收到 SYN,ACK */
-    if (c->state == TCPS_SYN_RECEIVED && seg.syn && seg.seq == c->irs) {
-        c->rxt_now = true;
+    if (c->state == TCPS_SYN_SENT) {
+        syn_answered(un, c, &seg);
         return;
+    }
+    if (c->state == TCPS_SYN_RECEIVED && seg.syn && seg.seq == c->irs) {
+        /* guest 没有收到 SYN,ACK */
+        if (!seg.has_ack) {
+            c->rxt_now = true;
+            return;
+        }
+        /* 两边同时打开，这是它的 SYN,ACK。去掉已经收过的 SYN，剩下的就是一个 ACK */
+        seg.syn = false;
+        seg.seq++;
+        seg.wnd = (uint16_t)(seg.wnd >> c->snd_shift);
     }
     if (!check_timestamp(un, c, &seg))
         return;

@@ -227,6 +227,9 @@ void evl_stop(struct event_loop *l)
         return;
     }
     pthread_join(l->thread, NULL);
+    /* 清掉，否则再启动时会马上又停下 */
+    if (read(l->stop_fd, &one, sizeof(one)) != sizeof(one))
+        vmm_warn("read(stop eventfd) failed: %s", strerror(errno));
     __atomic_store_n(&l->started, false, __ATOMIC_RELEASE);
 }
 

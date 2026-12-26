@@ -9,6 +9,11 @@
 const uint8_t un_gateway_mac[ETH_ALEN] = { 0x52, 0x55, 10, 0, 2, 2 };
 const uint8_t un_broadcast_mac[ETH_ALEN] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 
+bool usernet_is_guest(uint32_t addr)
+{
+    return un_is_peer(addr);
+}
+
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
     struct usernet *un = calloc(1, sizeof(*un));
@@ -19,6 +24,7 @@ struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, 
     un->ops = ops;
     un->opaque = opaque;
     un->cc = &tcp_cc_cubic;
+    un->host_loopback = true;
     return un;
 }
 
@@ -29,6 +35,11 @@ bool usernet_set_congestion(struct usernet *un, const char *name)
     if (cc)
         un->cc = cc;
     return cc != NULL;
+}
+
+void usernet_set_host_loopback(struct usernet *un, bool allowed)
+{
+    un->host_loopback = allowed;
 }
 
 void usernet_destroy(struct usernet *un)
@@ -69,6 +80,12 @@ void usernet_expire(struct usernet *un)
 void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
 {
     un_eth_input(un, (struct rx_pkt){ .data = frame, .len = len });
+}
+
+void usernet_report(const struct usernet *un, FILE *f)
+{
+    un_tcp_report(un, f);
+    un_flow_report(un, f);
 }
 
 uint64_t usernet_counter(const struct usernet *un, enum usernet_counter c)

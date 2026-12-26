@@ -21,6 +21,7 @@
 #include "vmm.h"
 #include "io/event_loop.h"
 #include "net/netdev.h"
+#include "net/user.h"
 #include "net/user_sockets.h"
 #include "usernet/usernet.h"
 #include "harness.h"
@@ -55,6 +56,8 @@ static void *g_opaque;
 static _Atomic unsigned g_backlog;
 static _Atomic unsigned g_refused;
 static sem_t g_sent_all;
+static bool g_host_loopback;
+static unsigned g_flushes;
 
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
@@ -116,6 +119,7 @@ void usernet_flush(struct usernet *un)
     static const uint8_t frame[1000];
 
     (void)un;
+    g_flushes++;
     while (atomic_load(&g_backlog)) {
         if (!g_ops->output(g_opaque, frame, sizeof(frame))) {
             atomic_fetch_add(&g_refused, 1);
@@ -144,6 +148,49 @@ void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct
 void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct usernet_error *e)
 {
     (void)un; (void)f; (void)e;
+}
+
+bool usernet_is_guest(uint32_t addr)
+{
+    (void)addr;
+    return true;
+}
+
+struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
+                                         uint32_t from, uint16_t from_port, uint32_t guest,
+                                         uint16_t port)
+{
+    (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
+    return NULL;
+}
+
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+                           uint16_t port, const struct usernet_dgram *d)
+{
+    (void)un; (void)s; (void)guest; (void)port; (void)d;
+}
+
+void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
+                           const struct usernet_error *e)
+{
+    (void)un; (void)s; (void)e;
+}
+
+void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
+{
+    (void)un; (void)s;
+}
+
+void usernet_set_host_loopback(struct usernet *un, bool allowed)
+{
+    (void)un;
+    g_host_loopback = allowed;
+}
+
+void usernet_report(const struct usernet *un, FILE *f)
+{
+    (void)un;
+    fputs("connections and flows\n", f);
 }
 
 uint64_t usernet_counter(const struct usernet *un, enum usernet_counter c)
@@ -233,6 +280,112 @@ static void case_trace(void)
     evl_destroy(&loop);
 }
 
+/* ------------------------------------------------------------------ */
+/* 别的线程交来的事                                                    */
+/* ------------------------------------------------------------------ */
+
+struct test_job {
+    struct user_job job;
+    struct netdev_user *u;
+    pthread_t thread;
+    unsigned  order;
+};
+
+static unsigned g_jobs_done;
+static sem_t g_job_done;
+
+static void run_job(struct user_job *job, struct netdev_user *u)
+{
+    struct test_job *t = (struct test_job *)job;
+
+    t->u = u;
+    t->thread = pthread_self();
+    t->order = ++g_jobs_done;
+    sem_post(&g_job_done);
+}
+
+static struct netdev *open_user(const char *arg, struct event_loop *loop)
+{
+    static const struct netdev_frontend fe = { .receive = ignore_frame };
+    struct netdev *nd = NULL;
+
+    if (netdev_parse(arg, &nd) != VMM_OK)
+        exit(2);
+    netdev_set_frontend(nd, &fe, NULL);
+    if (netdev_open(nd, loop) == VMM_OK)
+        return nd;
+    free(nd);
+    return NULL;
+}
+
+static void case_jobs(void)
+{
+    struct test_job jobs[3] = { { .job.run = run_job }, { .job.run = run_job },
+                                { .job.run = run_job } };
+    static struct event_loop loop;
+    struct netdev *a, *b;
+    char text[256] = "";
+    FILE *f = fmemopen(text, sizeof(text), "w");
+    struct netdev_user *u;
+    unsigned flushes;
+
+    if (!f)
+        exit(2);
+    T_CASE("jobs: a user network is found by its id, or because it is the only one");
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    CHECK_PTR(netdev_user_find(NULL), NULL, "none");
+    a = open_user("user,id=n0", &loop);
+    u = netdev_user_find(NULL);
+    CHECK(u && u == netdev_user_find("n0") && !netdev_user_find("n1"), "one");
+    b = open_user("user,id=n1", &loop);
+    CHECK_PTR(netdev_user_find(NULL), NULL, "two, which one?");
+    CHECK(netdev_user_find("n0") == u && netdev_user_find("n1") && netdev_user_find("n1") != u,
+          "two with names");
+    netdev_close(b);
+    free(b);
+    CHECK_PTR(netdev_user_find(NULL), u, "one again");
+
+    T_CASE("jobs: run on the thread of the stack, in order, then the stack gets its turn");
+    netdev_user_submit(u, &jobs[0].job);
+    netdev_user_submit(u, &jobs[1].job);
+    flushes = g_flushes;
+    CHECK_U64(g_jobs_done, 0, "ran on the thread that asked");
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
+    wait_for(&g_job_done, "first job");
+    wait_for(&g_job_done, "second job");
+    evl_stop(&loop);
+    CHECK(jobs[0].u == u && !pthread_equal(jobs[0].thread, pthread_self()), "thread");
+    CHECK(jobs[0].order == 1 && jobs[1].order == 2, "order %u %u", jobs[0].order, jobs[1].order);
+    CHECK_U64(g_flushes, flushes + 1, "flushes");
+
+    T_CASE("jobs: one that comes when the thread has stopped is still done");
+    netdev_user_submit(u, &jobs[2].job);
+    netdev_user_finish_jobs();
+    CHECK_U64(jobs[2].order, 3, "order");
+
+    T_CASE("report: connections, flows and counters");
+    netdev_user_report(u, f);
+    fclose(f);
+    CHECK(!strcmp(text, "connections and flows\ncounters:\n"), "%s", text);
+    netdev_close(a);
+    free(a);
+
+    T_CASE("host loopback: passed on to the stack");
+    a = open_user("user,id=n0", &loop);
+    CHECK(g_host_loopback, "on by default");
+    netdev_close(a);
+    free(a);
+    a = open_user("user,id=n0,host-loopback=off", &loop);
+    CHECK(!g_host_loopback, "off");
+    netdev_close(a);
+    free(a);
+
+    T_CASE("hostfwd: a port that cannot be opened is an error at the start");
+    CHECK_PTR(open_user("user,id=n0,hostfwd=tcp:192.0.2.1:1-:1", &loop), NULL, "opened");
+    CHECK_PTR(netdev_user_find("n0"), NULL, "left behind");
+    evl_destroy(&loop);
+}
+
 int main(int argc, char **argv)
 {
     static const struct netdev_frontend fe = { .receive = ignore_frame };
@@ -245,6 +398,7 @@ int main(int argc, char **argv)
     sem_init(&g_asked, 0, 0);
     sem_init(&g_expire, 0, 0);
     sem_init(&g_sent_all, 0, 0);
+    sem_init(&g_job_done, 0, 0);
 
     T_CASE("timer: the stack is called when the moment it waits for has come");
     CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "parse");
@@ -281,5 +435,6 @@ int main(int argc, char **argv)
     evl_destroy(&loop);
     free(nd);
     case_trace();
+    case_jobs();
     return T_SUMMARY();
 }

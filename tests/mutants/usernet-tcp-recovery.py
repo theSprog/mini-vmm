@@ -155,9 +155,9 @@ MUTANTS = [
     rec("timestamp-of-early-segment", "RFC 7323 4.3: the one of the last segment in order",
         INPUT, "    if (seq_le(seg.seq, c->last_ack_sent))\n        c->ts_recent", "    c->ts_recent"),
     rec("timestamps-unasked", "RFC 7323 3.2: only when the SYN had the option",
-        TCP, ".ts_ok = seg->has_ts,", ".ts_ok = true,"),
+        TCP, "c->ts_ok = seg->has_ts;", "c->ts_ok = true;"),
     rec("sack-unasked", "RFC 2018 2: only when the SYN permitted it",
-        TCP, ".sack_ok = seg->sack_ok,", ".sack_ok = true,"),
+        TCP, "c->sack_ok = seg->sack_ok;", "c->sack_ok = true;"),
 
     # ---- 先到的段 ----
     rec("early-in-the-wrong-place", "an early segment belongs behind the gap",

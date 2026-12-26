@@ -24,6 +24,7 @@ const char *tcp_state_name(enum tcp_state s)
 {
     static const char *const names[] = {
         [TCPS_CLOSED] = "CLOSED",         [TCPS_LISTEN] = "LISTEN",
+        [TCPS_SYN_SENT] = "SYN-SENT",
         [TCPS_SYN_RECEIVED] = "SYN-RECEIVED", [TCPS_ESTABLISHED] = "ESTABLISHED",
         [TCPS_FIN_WAIT_1] = "FIN-WAIT-1", [TCPS_FIN_WAIT_2] = "FIN-WAIT-2",
         [TCPS_CLOSE_WAIT] = "CLOSE-WAIT", [TCPS_CLOSING] = "CLOSING",
@@ -35,8 +36,8 @@ const char *tcp_state_name(enum tcp_state s)
 
 void tcp_set_state(struct usernet *un, struct usernet_conn *c, enum tcp_state s)
 {
-    vmm_dbg("usernet %s: " IPV4_FMT ":%u -> " IPV4_FMT ":%u: %s -> %s", un->name,
-            IPV4_ARG(c->guest), c->guest_port, IPV4_ARG(c->peer), c->peer_port,
+    vmm_dbg("usernet %s: " IPV4_FMT ":%u %s " IPV4_FMT ":%u: %s -> %s", un->name,
+            IPV4_ARG(c->guest), c->guest_port, c->inbound ? "<-" : "->", IPV4_ARG(c->peer), c->peer_port,
             tcp_state_name(c->state), tcp_state_name(s));
     c->state = s;
     c->used_ms = un->now_ms;
@@ -64,7 +65,7 @@ static void free_buffers(struct usernet_conn *c)
 void tcp_abort(struct usernet *un, struct usernet_conn *c, bool tell_guest)
 {
     un->counters[USERNET_TCP_ABORTED]++;
-    c->rto_at_ms = c->probe_at_ms = 0;
+    c->rto_at_ms = c->probe_at_ms = c->mac_at_ms = 0;
     hang_up(un, c, true);
     tcp_set_state(un, c, TCPS_CLOSED);
     c->rst_now = tell_guest;
@@ -153,6 +154,21 @@ static uint32_t choose_iss(const struct usernet *un, const struct usernet_conn *
     return old && seq_lt(iss, old->snd_nxt + ISS_GAP) ? old->snd_nxt + ISS_GAP : iss;
 }
 
+void tcp_take_syn(struct usernet_conn *c, const struct tcp_seg *seg)
+{
+    /* MSS 不算选项（RFC 9293 3.7.1），每个段都有的时间戳要自己减掉 */
+    c->snd_mss = (uint16_t)((seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS) -
+                            (seg->has_ts ? TCP_TS_LEN : 0));
+    c->snd_shift = seg->wscale;
+    c->irs = seg->seq;
+    c->rcv_nxt = seg->seq + 1;
+    c->rcv_wnd = TCP_BUF_SIZE;
+    c->rcv_shift = seg->has_wscale ? TCP_WND_SHIFT : 0;
+    c->sack_ok = seg->sack_ok;
+    c->ts_ok = seg->has_ts;
+    c->ts_recent = seg->ts_val;
+}
+
 void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, uint16_t dport,
               const struct tcp_seg *seg, struct usernet_conn *old)
 {
@@ -183,30 +199,26 @@ void tcp_open(struct usernet *un, const struct ipv4_info *ip, uint16_t sport, ui
     *c = (struct usernet_conn){
         .state = TCPS_LISTEN,
         .guest = ip->src, .guest_port = sport, .peer = ip->dst, .peer_port = dport,
-        .iss = iss,
-        /* MSS 不算选项（RFC 9293 3.7.1），每个段都有的时间戳要自己减掉 */
-        .snd_mss = (uint16_t)((seg->mss < TCP_MAX_MSS ? seg->mss : TCP_MAX_MSS) -
-                              (seg->has_ts ? TCP_TS_LEN : 0)),
-        .snd_shift = seg->wscale,
-        .irs = seg->seq, .rcv_nxt = seg->seq + 1, .rcv_wnd = TCP_BUF_SIZE,
-        .rcv_shift = seg->has_wscale ? TCP_WND_SHIFT : 0,
-        .sack_ok = seg->sack_ok, .ts_ok = seg->has_ts, .ts_recent = seg->ts_val,
-        .used_ms = un->now_ms,
+        .iss = iss, .used_ms = un->now_ms,
     };
+    tcp_take_syn(c, seg);
     un->counters[USERNET_TCP_OPENED]++;
     c->stream = un->ops->connect(un->opaque, addr, dport, c, &err);
     if (!c->stream)
         connect_failed(un, c, err);
 }
 
+static bool alloc_buffers(struct usernet_conn *c)
+{
+    c->tx.mem = malloc(TCP_BUF_SIZE);
+    c->rx.mem = malloc(TCP_BUF_SIZE);
+    return c->tx.mem && c->rx.mem;
+}
+
 void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
 {
-    if (!err) {
-        c->tx.mem = malloc(TCP_BUF_SIZE);
-        c->rx.mem = malloc(TCP_BUF_SIZE);
-        if (!c->tx.mem || !c->rx.mem)
-            err = -ENOMEM;
-    }
+    if (!err && !alloc_buffers(c))
+        err = -ENOMEM;
     if (err) {
         connect_failed(un, c, err);
         return;
@@ -214,6 +226,53 @@ void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
     c->snd_una = c->snd_nxt = c->iss;
     c->readable = c->writable = c->dirty = true;
     tcp_set_state(un, c, TCPS_SYN_RECEIVED);
+}
+
+static bool tuple_used(const struct usernet *un, const struct usernet_conn *key)
+{
+    size_t i;
+
+    for (i = 0; i < TCP_TABLE_SIZE; i++) {
+        const struct usernet_conn *c = un->conns[i];
+
+        if (c && c->guest == key->guest && c->guest_port == key->guest_port &&
+            c->peer == key->peer && c->peer_port == key->peer_port)
+            return true;
+    }
+    return false;
+}
+
+struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
+                                         uint32_t from, uint16_t from_port, uint32_t guest,
+                                         uint16_t port)
+{
+    struct usernet_conn **slot = find_slot(un), *c = slot ? calloc(1, sizeof(*c)) : NULL;
+
+    if (!c || !alloc_buffers(c)) {
+        un_drop(un, TCP_TABLE_FULL, "to " IPV4_FMT " port %u of the guest", IPV4_ARG(guest), port);
+        if (c)
+            free_buffers(c);
+        free(c);
+        return NULL;
+    }
+    c->state = TCPS_SYN_SENT;
+    c->inbound = true;
+    c->guest = guest;
+    c->guest_port = port;
+    c->peer = un_outside_address(from);
+    c->peer_port = from_port;
+    while (tuple_used(un, c))
+        c->peer_port = un_next_port(c->peer_port);
+    c->iss = c->snd_una = c->snd_nxt = choose_iss(un, NULL);
+    c->rcv_wnd = TCP_BUF_SIZE;
+    c->rcv_shift = TCP_WND_SHIFT;
+    c->sack_ok = c->ts_ok = true;
+    c->stream = s;
+    c->readable = c->writable = c->dirty = true;
+    c->used_ms = un->now_ms;
+    *slot = c;
+    un->counters[USERNET_TCP_ACCEPTED]++;
+    return c;
 }
 
 /* ------------------------------------------------------------------ */
@@ -272,7 +331,7 @@ static bool read_from_host(struct usernet *un, struct usernet_conn *c)
 static bool flush_conn(struct usernet *un, struct usernet_conn *c)
 {
     /* 握手完成之前不读，guest 可能已经不想要这条连接了 */
-    if (c->stream && c->state != TCPS_LISTEN && c->state != TCPS_SYN_RECEIVED) {
+    if (c->stream && !tcp_opening(c)) {
         c->used_ms = c->state == TCPS_TIME_WAIT ? c->used_ms : un->now_ms;
         if (!write_to_host(un, c) || !read_from_host(un, c))
             tcp_abort(un, c, c->state != TCPS_CLOSED && c->state != TCPS_TIME_WAIT);
@@ -306,7 +365,7 @@ static uint64_t idle_deadline(const struct usernet_conn *c)
 {
     if (c->state == TCPS_TIME_WAIT && !c->stream)
         return c->used_ms + TIME_WAIT_MS;
-    if (c->state == TCPS_LISTEN || c->state == TCPS_SYN_RECEIVED)
+    if (tcp_opening(c))
         return c->used_ms + CONNECTING_MS;
     return c->used_ms + IDLE_MS;
 }
@@ -326,8 +385,15 @@ uint64_t un_tcp_deadline(const struct usernet *un)
         /* 还有事没做完，说明网线满了，等的是 usernet_flush，不是时间 */
         if (c && c->probe_at_ms && !c->dirty && c->probe_at_ms < d)
             d = c->probe_at_ms;
+        if (c && c->mac_at_ms && c->mac_at_ms < d)
+            d = c->mac_at_ms;
     }
     return d;
+}
+
+static bool is_due(const struct usernet *un, uint64_t at_ms)
+{
+    return at_ms && at_ms <= un->now_ms;
 }
 
 void un_tcp_expire(struct usernet *un)
@@ -336,12 +402,16 @@ void un_tcp_expire(struct usernet *un)
 
     for (i = 0; i < TCP_TABLE_SIZE; i++) {
         struct usernet_conn *c = un->conns[i];
+        bool ask_mac;
 
         if (!c)
             continue;
-        if (c->rto_at_ms && c->rto_at_ms <= un->now_ms)
+        if (is_due(un, c->rto_at_ms))
             tcp_timeout(un, c);
-        if (c->probe_at_ms && c->probe_at_ms <= un->now_ms && !tcp_give_up(un, c))
+        ask_mac = is_due(un, c->mac_at_ms);
+        if (ask_mac)                    /* 还要不要再等，由接下来的 usernet_flush 决定 */
+            c->mac_at_ms = 0;
+        if ((ask_mac || is_due(un, c->probe_at_ms)) && !tcp_give_up(un, c))
             c->dirty = true;
         if (idle_deadline(c) > un->now_ms)
             continue;
@@ -350,7 +420,8 @@ void un_tcp_expire(struct usernet *un)
             tcp_set_state(un, c, TCPS_CLOSED);
         } else {
             un->counters[USERNET_TCP_EXPIRED]++;
-            tcp_abort(un, c, c->state != TCPS_LISTEN && c->state != TCPS_CLOSED);
+            tcp_abort(un, c, c->state != TCPS_LISTEN && c->state != TCPS_SYN_SENT &&
+                             c->state != TCPS_CLOSED);
         }
     }
 }
@@ -367,5 +438,21 @@ void un_tcp_destroy(struct usernet *un)
         free_buffers(un->conns[i]);
         free(un->conns[i]);
         un->conns[i] = NULL;
+    }
+}
+
+void un_tcp_report(const struct usernet *un, FILE *f)
+{
+    size_t i;
+
+    for (i = 0; i < TCP_TABLE_SIZE; i++) {
+        const struct usernet_conn *c = un->conns[i];
+
+        if (!c)
+            continue;
+        fprintf(f, "tcp " IPV4_FMT ":%u %s " IPV4_FMT ":%u %s snd-wnd %u rcv-wnd %u cwnd %u "
+                "unacked %u to-guest %u to-host %u\n", IPV4_ARG(c->guest), c->guest_port,
+                c->inbound ? "<-" : "->", IPV4_ARG(c->peer), c->peer_port, tcp_state_name(c->state),
+                c->snd_wnd, c->rcv_wnd, c->cc.cwnd, c->snd_nxt - c->snd_una, c->tx.len, c->rx.len);
     }
 }

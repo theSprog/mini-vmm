@@ -1,8 +1,8 @@
 /* src/usernet/arp.c — 从 IPv4 地址找到 MAC 地址（RFC 826）
  *
  * 两个方向都要：guest 问这台主机的 MAC，这里回答；这里要给 guest 发 IP 包时，查表或者去问。guest
- * 发第一个 IP 包之前一定先问过网关的地址，从那个请求里就学到了它的，所以主动去问很少见：
- * guest 手工写死了网关的 MAC，或者表项过期。
+ * 发第一个 IP 包之前一定先问过网关的地址，从那个请求里就学到了它的。要主动去问的是：外面先来联系
+ * 它，它手工写死了网关的 MAC，或者表项过期。
  *
  * 表里没有定时器：过期与否在用到的时候按时间判断。
  */
@@ -18,8 +18,6 @@
 /* 重新问的时候，旧的地址继续用，直到问了这么久还没有回答，因为它多半没有变。立刻停用的话，一个包
  * 分成的几片里只有最后一片会等到回答，前面的都丢了，整个包就白发了 */
 #define ARP_GIVE_UP_MS        5000
-/* 对同一个地址两次请求之间至少隔这么久（RFC 1122 2.3.2.1） */
-#define ARP_REQUEST_EVERY_MS  1000
 
 /* 以太网上的 IPv4 用的 ARP 包。地址在 struct arphdr 之后紧挨着排，没有对齐，所以按字节放 */
 struct arp_ipv4 {
@@ -204,7 +202,8 @@ static void arp_refresh(struct usernet *un, struct arp_entry *e)
         return;
     if (e->requested && un->now_ms - e->requested_ms < ARP_REQUEST_EVERY_MS)
         return;
-    if (!e->requested)
+    /* 上次没有问到，而且已经很久没有人再问，这是重新开始 */
+    if (!e->requested || (!e->resolved && un->now_ms - e->requested_ms >= ARP_GIVE_UP_MS))
         e->asked_ms = un->now_ms;
     e->requested = true;
     e->requested_ms = un->now_ms;
@@ -231,4 +230,11 @@ bool un_arp_ready(struct usernet *un, uint32_t dst)
     if (!e->resolved)
         arp_refresh(un, e);
     return e->resolved;
+}
+
+bool un_arp_failed(struct usernet *un, uint32_t dst)
+{
+    const struct arp_entry *e = arp_lookup(un, dst);
+
+    return !e->resolved && e->requested && un->now_ms - e->asked_ms >= ARP_GIVE_UP_MS;
 }

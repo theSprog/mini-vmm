@@ -19,6 +19,7 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <stdarg.h>
@@ -124,6 +125,12 @@ static void case_stop_wakes_idle_loop(void)
     evl_stop(&l);
     CHECK(!l.started, "loop still marked started after evl_stop");
     /* 第二次 stop 是空操作，不能再 join 一个已经 join 过的线程 */
+    evl_stop(&l);
+
+    T_CASE("a loop that was stopped can be started again");
+    CHECK_U64(evl_start(&l, "io"), VMM_OK, "evl_start");
+    CHECK(poll(&(struct pollfd){ .fd = l.stop_fd, .events = POLLIN }, 1, 0) == 0,
+          "it is told to stop at once");
     evl_stop(&l);
     evl_destroy(&l);
 }

@@ -77,7 +77,7 @@ int  evl_mod(struct event_loop *l, int fd, uint32_t events);
 
 /* name 是线程名，用 ps -L 和 /proc 能看到。内核只存 15 个字符，更长的截断 */
 int  evl_start(struct event_loop *l, const char *name);
-/* 唤醒并 join I/O 线程；返回后不会再有回调在运行。未启动时直接返回 */
+/* 唤醒并 join I/O 线程；返回后不会再有回调在运行，可以再次 evl_start。未启动时直接返回 */
 void evl_stop(struct event_loop *l);
 void evl_destroy(struct event_loop *l);
 

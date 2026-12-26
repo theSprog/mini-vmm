@@ -85,11 +85,51 @@ start_dns() {
         --pid-file= --bind-interfaces --listen-address="$1" --except-interface=lo --local=/far.test/ --address="/far.test/$2"
 }
 
-# guest 的输出里从 $1 所在的行到下一条命令，成为当前用例的输出。$1 出现在命令的开头：太长的命令会被
-# 终端折成几行。命令的那一行以提示符开头，或者跟在 host 命令的结果后面
+# 从 $1 所在的那条命令（guest 或 host 的）到下一条命令，成为当前用例的输出。$1 出现在命令的开头：太长
+# 的命令会被终端折成几行。guest 命令的那一行以提示符开头，或者跟在 host 命令的结果后面
 section() {
     CUR_OUT="$(printf '%s\n' "$BOOT_OUT" | tr -d '\r' | awk -v s="$1" '
-        /^\[guest / || after_host { on = index($0, s) > 0 }
+        /^\[guest / || /^\[host\] \$ / || after_host { on = index($0, s) > 0 }
         { after_host = /^\[host\] rc=/ }
         on')"
 }
+
+# ------------------------------------------------------------------ 发行版 guest
+IMG="${ARCH_IMAGE:-$ROOT/arch-image}"
+HTTP_PORT=8080
+# guest 里执行：让 pacman 只用 far 上的仓库，签名照样校验
+LOCAL_REPO="printf '[options]\\nArchitecture = auto\\nSigLevel = Required DatabaseOptional\\n[mvmm]\\nServer = http://far.test:$HTTP_PORT/repo\\n' > /tmp/local.conf"
+
+# 打印缺了镜像里的哪个文件，不缺时什么也不打印
+distro_missing() {
+    local f
+    for f in disk.img vmlinuz-linux initramfs-linux.img repo/mvmm.db; do
+        [ -f "$IMG/$f" ] || { echo "$f"; return; }
+    done
+}
+
+# 在 far 上用 HTTP 提供目录 $1。先占好端口再转入后台，返回就说明能用了
+start_http() {
+    ip netns exec far python3 -c "
+import functools, http.server, os
+h = functools.partial(http.server.SimpleHTTPRequestHandler, directory='$1')
+s = http.server.ThreadingHTTPServer(('$FAR', $HTTP_PORT), h)
+os.fork() and os._exit(0)
+s.serve_forever()" 2> /dev/null
+}
+
+# 启动 Arch：distro_guest 盘 网络后端的其余属性（空，或者以逗号开头） guest_shell.py 的步骤...
+distro_guest() {
+    local disk="$1" props="$2" append
+    shift 2
+    append="root=UUID=$(blkid -p -o value -s UUID "$disk") rw"
+    python3 "$GUEST_SHELL" --timeout 200 --login root \
+        --cmd "/usr/lib/systemd/systemd-networkd-wait-online --any -4 --timeout=60; echo ONLINE-RC-\$?" \
+        "$@" --stop "exec systemctl poweroff" -- \
+        "$VMM" --mode linux --smp 2 --mem 1G --device ahci,drive=d0 --drive "id=d0,file=$disk" \
+        --netdev "user,id=n0$props" --device e1000,netdev=n0 --initrd "$IMG/initramfs-linux.img" \
+        --append "$append" "$IMG/vmlinuz-linux"
+}
+# ip netns exec 和 timeout 只能启动程序，用 bash -c 'distro_guest "$@"' 调用上面的函数
+export -f distro_guest
+export VMM GUEST_SHELL IMG

@@ -97,7 +97,7 @@ static void put_sacks(const struct usernet_conn *c, struct tx_pkt *p)
     p->data[p->len - 8 * n - 1] = (uint8_t)(2 + 8 * n);
 }
 
-/* SYN,ACK 里的选项，除了 MSS 都只能在 guest 的 SYN 里也有时才写（RFC 7323 2.2、3.2，RFC 2018） */
+/* 回答 guest 的 SYN,ACK 里，除了 MSS 都只能在它的 SYN 里也有时才写（RFC 7323 2.2、3.2，RFC 2018） */
 static void put_syn_options(const struct usernet *un, const struct usernet_conn *c,
                             struct tx_pkt *p)
 {
@@ -120,6 +120,16 @@ static void put_syn_options(const struct usernet *un, const struct usernet_conn 
 /* 一条连接的段                                                        */
 /* ------------------------------------------------------------------ */
 
+/* 等 ARP 回答的包只留得住一个，后面的会把前面的顶掉。这里一次可能发很多个，所以先问清楚。没有回答的话，
+ * 除了时间没有别的会来提醒再问一次 */
+static bool know_mac(struct usernet *un, struct usernet_conn *c)
+{
+    bool ready = un_arp_ready(un, c->guest);
+
+    c->mac_at_ms = ready ? 0 : un->now_ms + ARP_REQUEST_EVERY_MS;
+    return ready;
+}
+
 /* 从序号 seq 起带上 tx 里 len 个字节的数据。交出去了才返回 true */
 static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned flags, uint32_t seq,
                          uint32_t len)
@@ -129,8 +139,7 @@ static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned fl
     struct tx_pkt p;
     size_t opt_len;
 
-    /* 等 ARP 回答的包只留得住一个，后面的会把前面的顶掉。这里一次可能发很多个，所以先问清楚 */
-    if (!un_arp_ready(un, c->guest))
+    if (!know_mac(un, c))
         return false;
     tx_init(&p);
     if (c->ts_ok)
@@ -158,18 +167,24 @@ bool tcp_send_ack(struct usernet *un, struct usernet_conn *c)
     return send_segment(un, c, 0, c->snd_nxt, 0);
 }
 
-static bool send_syn_ack(struct usernet *un, struct usernet_conn *c)
+/* SYN-SENT 时是 SYN，SYN-RECEIVED 时是 SYN,ACK */
+static bool send_syn(struct usernet *un, struct usernet_conn *c)
 {
+    unsigned flags = c->state == TCPS_SYN_SENT ? SYN : SYN | ACK;
     struct endpoints e = { c->peer, c->guest, c->peer_port, c->guest_port };
     bool fresh = c->snd_nxt == c->iss;
     struct tx_pkt p;
 
-    if (!un_arp_ready(un, c->guest))
+    if (!know_mac(un, c)) {
+        /* 和一台连不上的主机一样，马上让外面知道，不等到超时 */
+        if (un_arp_failed(un, c->guest))
+            tcp_abort(un, c, false);
         return false;
+    }
     tx_init(&p);
     put_syn_options(un, c, &p);
     /* SYN 里的窗口不移位，放不下时就是 65535 */
-    if (!transmit(un, &p, &e, c->iss, c->rcv_nxt, SYN | ACK, c->rcv_wnd, p.len))
+    if (!transmit(un, &p, &e, c->iss, c->rcv_nxt, flags, c->rcv_wnd, p.len))
         return false;
     c->snd_nxt = c->iss + 1;
     c->last_ack_sent = c->rcv_nxt;
@@ -327,15 +342,14 @@ static bool probe_window(struct usernet *un, struct usernet_conn *c)
 bool tcp_output(struct usernet *un, struct usernet_conn *c)
 {
     if (c->rst_now) {
-        if (!send_segment(un, c, RST, c->snd_nxt, 0))
-            return false;
-        c->rst_now = false;
-        return true;
+        /* 连 MAC 都不知道的话，不值得为它等着 */
+        c->rst_now = un_arp_ready(un, c->guest) && !send_segment(un, c, RST, c->snd_nxt, 0);
+        return !c->rst_now;
     }
     if (c->state == TCPS_CLOSED || c->state == TCPS_LISTEN)
         return true;
-    if (c->state == TCPS_SYN_RECEIVED)
-        return (c->snd_nxt != c->iss && !c->rxt_now) || send_syn_ack(un, c);
+    if (tcp_opening(c))
+        return (c->snd_nxt != c->iss && !c->rxt_now) || send_syn(un, c);
     if (c->state == TCPS_ESTABLISHED || c->state == TCPS_FIN_WAIT_1 || c->state == TCPS_FIN_WAIT_2)
         update_window(c);
     if (c->state != TCPS_TIME_WAIT && (!send_data(un, c) || !probe_window(un, c)))

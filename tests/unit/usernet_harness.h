@@ -177,15 +177,11 @@ static unsigned g_nr_streams;       /* 现在开着的 */
 static struct usernet_stream *g_stream;     /* 最近打开的 */
 static int g_connect_error;         /* 不为 0 时立刻失败 */
 
-static inline struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
-                                                  struct usernet_conn *c, int *err)
+/* 打开一个，成为 g_stream */
+static inline struct usernet_stream *take_stream(uint32_t addr, uint16_t port)
 {
     size_t i;
 
-    CHECK_PTR(opaque, g_out, "opaque");
-    *err = g_connect_error;
-    if (g_connect_error)
-        return NULL;
     for (i = 0; i < MAX_STREAMS - 1 && g_streams[i].open; i++)
         ;
     g_stream = &g_streams[i];
@@ -194,9 +190,19 @@ static inline struct usernet_stream *fake_connect(void *opaque, uint32_t addr, u
     g_stream->open = true;
     g_stream->addr = addr;
     g_stream->port = port;
-    g_stream->conn = c;
     g_stream->room = sizeof(g_stream->out);
     g_nr_streams++;
+    return g_stream;
+}
+
+static inline struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
+                                                  struct usernet_conn *c, int *err)
+{
+    CHECK_PTR(opaque, g_out, "opaque");
+    *err = g_connect_error;
+    if (g_connect_error)
+        return NULL;
+    take_stream(addr, port)->conn = c;
     return g_stream;
 }
 

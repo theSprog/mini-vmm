@@ -32,7 +32,7 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-hostfwd 起，按文档顺序）
+1. 用户态网络协议栈（从 usernet-ipv6 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -892,10 +892,10 @@ VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才
 
 依赖: usernet-tcp · 参考: RFC 9293（主动打开）、RFC 4787、RFC 5382
 
-- [ ] `hostfwd=tcp:127.0.0.1:2222-:22` 把 host 的端口转给 guest，host 能 `ssh` 进 guest；UDP 也能转发
-- [ ] guest 没有监听时，外面的连接被关闭而不是一直挂着；guest 重启之后转发继续可用
-- [ ] monitor 命令能在运行中增删转发，并列出当前的流、状态、窗口和计数
-- [ ] 默认只监听回环地址，guest 能否访问 host 的回环服务由选项决定，理由写进文档
+- [x] `hostfwd=tcp:127.0.0.1:2222-:22` 把 host 的端口转给 guest，host 能 `ssh` 进 guest；UDP 也能转发
+- [x] guest 没有监听时，外面的连接被关闭而不是一直挂着；guest 重启之后转发继续可用
+- [x] monitor 命令能在运行中增删转发，并列出当前的流、状态、窗口和计数
+- [x] 默认只监听回环地址，guest 能否访问 host 的回环服务由选项决定，理由写进文档
 
 ### usernet-ipv6 — 同一套协议栈的第二种网络层
 

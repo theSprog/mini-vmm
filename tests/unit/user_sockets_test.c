@@ -93,6 +93,48 @@ void usernet_flow_error(struct usernet *un, struct usernet_flow *flow,
     record(flow, e, true);
 }
 
+/* 转发和 TCP 用不到，但是和要测的代码在一起 */
+bool usernet_is_guest(uint32_t addr)
+{
+    (void)addr;
+    return true;
+}
+
+struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
+                                         uint32_t from, uint16_t from_port, uint32_t guest,
+                                         uint16_t port)
+{
+    (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
+    return NULL;
+}
+
+void usernet_forward_input(struct usernet *un, struct usernet_socket *s, uint32_t guest,
+                           uint16_t port, const struct usernet_dgram *d)
+{
+    (void)un; (void)s; (void)guest; (void)port; (void)d;
+}
+
+void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
+                           const struct usernet_error *e)
+{
+    (void)un; (void)s; (void)e;
+}
+
+void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
+{
+    (void)un; (void)s;
+}
+
+void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
+{
+    (void)un; (void)c; (void)err;
+}
+
+void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
+{
+    (void)un; (void)c;
+}
+
 /* 上限只兜事件永远不来的情况 */
 static void wait_events(unsigned n)
 {
