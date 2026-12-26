@@ -16,22 +16,25 @@ LDFLAGS := -pthread
 
 BUILD   := build
 
-# 有自己的 main 的文件，其余的文件是大家共用的
-VMM_MAIN   := src/main.c
-VUBLK_MAIN := src/vhost/user_blk_main.c
-RSS_LOAD_MAIN := src/net/rss_load_main.c
+# 除了 VMM 还有几个独立的小程序，和它用同一份代码。HELPERS 是程序名，MAIN_程序名 是它的 main 所
+# 在的文件；其余的文件是大家共用的
+VMM_MAIN := src/main.c
+HELPERS  := vhost-user-blk rss-load vduse-blk
+MAIN_vhost-user-blk := src/vhost/user_blk_main.c
+MAIN_rss-load       := src/net/rss_load_main.c
+MAIN_vduse-blk      := src/vduse/blk_main.c
 
 ALL_SRCS := $(shell find src -name '*.c' | LC_ALL=C sort)
 # 目录的修改时间在增删文件时才变。链接和打包把它们列为前提，删掉一个源文件之后产物里才不会
 # 还留着它：剩下的对象文件都没有变，只看它们的话 make 认为不用重做
 SRC_DIRS := $(shell find src -type d)
-LIB_SRCS := $(filter-out $(VMM_MAIN) $(VUBLK_MAIN) $(RSS_LOAD_MAIN),$(ALL_SRCS))
+LIB_SRCS := $(filter-out $(VMM_MAIN) $(foreach h,$(HELPERS),$(MAIN_$(h))),$(ALL_SRCS))
 SRCS     := $(VMM_MAIN) $(LIB_SRCS)
 
 OBJS := $(patsubst src/%.c,$(BUILD)/%.o,$(SRCS))
 DEPS := $(patsubst src/%.c,$(BUILD)/%.d,$(ALL_SRCS))
 
-PROGRAMS := $(BUILD)/vmm $(BUILD)/vhost-user-blk $(BUILD)/rss-load
+PROGRAMS := $(BUILD)/vmm $(addprefix $(BUILD)/,$(HELPERS))
 
 PAYLOADS := $(BUILD)/payload16.bin $(BUILD)/payload64.bin $(BUILD)/serial64.bin \
             $(BUILD)/virtio_bad_driver.elf $(BUILD)/virtio_fuzz.elf
@@ -43,14 +46,10 @@ all: $(PROGRAMS) $(PAYLOADS)
 $(BUILD)/vmm: $(OBJS) $(SRC_DIRS)
 	$(CC) $(LDFLAGS) -o $@ $(OBJS)
 
-# build/vhost-user-blk：独立的磁盘后端进程，virtio 和块后端的代码与 VMM 是同一份。从静态库链接，
-# 只带上它用到的文件
-$(BUILD)/vhost-user-blk: $(patsubst src/%.c,$(BUILD)/%.o,$(VUBLK_MAIN)) $(BUILD)/libvmm.a
-	$(CC) $(LDFLAGS) -o $@ $^
-
-# build/rss-load：替没有 CAP_BPF 的 VMM 装载 RSS 用的 eBPF 程序
-$(BUILD)/rss-load: $(patsubst src/%.c,$(BUILD)/%.o,$(RSS_LOAD_MAIN)) $(BUILD)/libvmm.a
-	$(CC) $(LDFLAGS) -o $@ $^
+# 独立的小程序从静态库链接，只带上它用到的文件
+$(foreach h,$(HELPERS),$(eval $(BUILD)/$(h): $(patsubst src/%.c,$(BUILD)/%.o,$(MAIN_$(h)))))
+$(addprefix $(BUILD)/,$(HELPERS)): $(BUILD)/libvmm.a
+	$(CC) $(LDFLAGS) -o $@ $(filter %.o,$^) $<
 
 # 库是 thin archive：只记对象文件的路径，不复制内容。先删旧的再建，改名或删掉的源文件才不会
 # 留在里面

@@ -191,6 +191,11 @@ void vq_split_rings(const struct vq *q, void *hva[3]);
  * 队列时用它告诉对方处理到了哪里 */
 uint16_t vq_split_next_avail(const struct vq *q);
 
+/* 让刚启用的 split 队列接着前一个设备进程停下的地方继续：从 used ring 里记的位置取下一个
+ * buffer，也从那里写下一个完成。前一个进程取走而没有还的 buffer 会再做一遍。要求它按取的
+ * 次序归还，并且重做没有害处；否则位置之前可能有没做的、之后可能有做过的 */
+void vq_split_resume(struct vq *q);
+
 /* 装上（sink 非 NULL）或去掉完成的去向。vq_enable 和 vq_reset 都会去掉它 */
 void vq_set_sink(struct vq *q, const struct vq_sink *sink, void *opaque);
 

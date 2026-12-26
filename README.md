@@ -37,6 +37,7 @@
 - 多个 I/O 线程：`--iothread id=io0` 多开一个线程，写几次开几个，设备加 `iothreads=io0:io1` 就把队列依次分给它们，不写时留在主线程上。virtio-blk 按队列分、virtio-net 按收发队列对分，不同线程上的队列同时处理；virtio-scsi、virtio-pmem、9P 和内置的 virtio-fs 的队列共用状态，只能写一个线程。几个设备可以共用一个线程。队列由内核或别的进程处理时（`vhost=on`、`vhost-user=`、`vdpa=`）不能写
 - 不经过网络的 socket：`--device virtio-vsock-pci,guest-cid=3,uds-path=/tmp/v.sock`（或 `virtio-vsock-mmio`），guest 的程序用 `AF_VSOCK`。guest 连 CID 2 的端口 P 时，VMM 去连 host 上的 unix socket `/tmp/v.sock_P`；host 的程序连 `/tmp/v.sock`，先发一行 `CONNECT P`，收到 `OK <端口>` 之后就是数据。monitor 的 `info vsock` 列出连接。把 `uds-path=` 换成 `vhost=on` 时收发队列由 host 内核的 vhost-vsock 处理，host 的程序直接用 `AF_VSOCK` 连 (guest CID, 端口)，guest 一侧不变；需要能读写 `/dev/vhost-vsock`，CID 在整台 host 上不能重复，不能和 `packed=on` 一起用
 - vhost-user：`--device virtio-blk-pci,vhost-user=SOCKET[,num-queues=N]`（或 `virtio-blk-mmio`）把磁盘交给另一个进程，它映射同一块 guest 内存并自己处理队列，要求 `--mem-backend memfd`，后端要先启动；`qemu-storage-daemon` 可以直接当后端，本仓库也带一个：`build/vhost-user-blk --socket-path=SOCKET --blk-file=disk.img [--num-queues=N] [--read-only]`，它同样能给 QEMU 的 `vhost-user-blk-pci` 用。后端崩溃时 VMM 报错、设备要求复位，VM 继续运行，不自动重连
+- VDUSE：`build/vduse-blk --name=disk0 --blk-file=disk.img [--num-queues=N] [--read-only]` 是一个独立的进程，把镜像做成 host 内核 vDPA 总线上的 virtio 磁盘。`vdpa dev add name disk0 mgmtdev vduse` 之后，绑定 virtio-vdpa，host 自己多出一块 `/dev/vdX`；绑定 vhost-vdpa，出现 `/dev/vhost-vdpa-N`，交给 `--device virtio-blk-pci,vdpa=`。它可以随时重启：设备留在总线上，新进程用同一个 `--name` 接管，没做完的请求接着做。要求内核有 `CONFIG_VDPA_USER`；普通用户使用前运行一次 `sudo tools/setup_privileges.sh`，之后由 `sudo minivmm-vduse attach|detach` 接到总线上
 - 自己定义的 virtio 设备 virtio-kv：`--device virtio-kv-pci,id=a`（或 `virtio-kv-mmio`）是一张 host 和 guest 共用的键值表，任何一方改动之后另一方立刻得知，规范是 `include/virtio/kv_abi.h`。host 用 monitor 的 `kv a list|get|set|del|capacity` 读写，`info kv` 显示用量；guest 要装 `tools/guest/kv/` 里的驱动，`tools/guest/kv/build.sh guest-kernel build/kv` 编译它和命令行工具 `kvctl`。`capacity=`、`max-value=` 改上限，`wait=off`、`cas=off` 去掉对应的 feature
 - RSS：多队列的 virtio-net 加 `rss=on`，guest 就能用 `ethtool -X` 决定哪些流进哪个接收队列，规则由挂在 TAP 上的 eBPF 程序执行，所以 `vhost=on` 时同样有效；`hash=on` 把每一帧的哈希值放进网络头交给 guest，不能和 `vhost=on` 一起用。装载程序要 CAP_BPF，普通用户的 VMM 由 `build/rss-load` 代办：有这个权限的一方运行 `build/rss-load COMMAND`，COMMAND 里的 VMM 用 `--netdev tap,…,rss-fds=$RSS_FDS` 接过装好的程序（`build/rss-load --help`；`sudo tools/setup_privileges.sh` 装一个只给 CAP_BPF 的启动器，测试也用它）。改了 `tools/bpf/` 或 `include/net/rss_{classify,config,steer}.h` 之后运行 `tools/bpf/build.sh`，它需要 clang
 - IOMMU：`--device virtio-iommu-pci` 让 guest 决定全模拟的 PCI 设备（e1000、AHCI、edu）能访问哪些内存，guest 从 ACPI 的 VIOT 表找到它，没有映射的 DMA 被拒绝并报告给 guest，`info iommu` 显示每个设备在哪个域、有多少映射。`bypass=off` 使驱动接管之前的 DMA 也被拒绝。virtio 设备不经过它，因为它们没有提供 VIRTIO_F_ACCESS_PLATFORM。guest 的内核参数 `iommu.passthrough=1` 去掉翻译，`iommu.strict=1` 让撤销的映射立即失效
@@ -59,7 +60,7 @@ make build/tests/my_gpu_test && build/tests/my_gpu_test   # 它的单元测试
 ## 构建与运行
 
 ```sh
-make                                   # 产物 build/vmm、build/vhost-user-blk 和测试 payload
+make                                   # 产物 build/vmm、build/vhost-user-blk、build/vduse-blk 和测试 payload
 tools/build_initramfs.sh               # 生成 build/initramfs.cpio.gz，需要静态 busybox
 # guest 内核：Linux 上游钉住的 commit（见脚本里的 KERNEL_COMMIT），产物在 guest-kernel/
 git -C ~/linux worktree add --detach ~/linux-guest "$(sed -n 's/^readonly KERNEL_COMMIT="\(.*\)"/\1/p' tools/build_guest_kernel.sh)"

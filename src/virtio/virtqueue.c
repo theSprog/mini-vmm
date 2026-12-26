@@ -144,6 +144,15 @@ uint16_t vq_split_next_avail(const struct vq *q)
     return q->split.last_avail;
 }
 
+void vq_split_resume(struct vq *q)
+{
+    uint16_t idx = vq_ld16(&q->split.used->idx);
+
+    q->split.last_avail     = idx;
+    q->split.used_idx       = idx;
+    q->split.signalled_used = idx;
+}
+
 void vq_reset(struct vq *q)
 {
     memset(q, 0, sizeof(*q));

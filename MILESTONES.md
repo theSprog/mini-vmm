@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
@@ -45,10 +45,9 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. vduse
-2. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
-3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-4. pcie-ecam → sriov-emu → virtio-admin-vq
+1. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+3. pcie-ecam → sriov-emu → virtio-admin-vq
 
 `workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -727,9 +726,9 @@ vDPA 设备的数据面直接说 virtio 的环格式，控制面由厂商自己�
 
 VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面，内核把它注册成 vDPA 设备。同一个设备既可以被 host 内核自己用（经 virtio-vdpa 变成 host 上的 `/dev/vdX`），也可以经 vhost-vdpa 交给某个 VMM。容器存储用的就是这条路。
 
-- [ ] minivmm 的块后端可以单独以 VDUSE 设备运行，host 绑定 virtio-vdpa 后出现 `/dev/vdX`，读写落到镜像文件
-- [ ] 同一个 VDUSE 设备改绑 vhost-vdpa，被另一个 minivmm 实例当作 vhost-vdpa 后端，guest 读写正确
-- [ ] VDUSE 进程退出时内核侧设备报错而不是挂住，重启进程后能重新注册
+- [x] minivmm 的块后端可以单独以 VDUSE 设备运行，host 绑定 virtio-vdpa 后出现 `/dev/vdX`，读写落到镜像文件
+- [x] 同一个 VDUSE 设备改绑 vhost-vdpa，被另一个 minivmm 实例当作 vhost-vdpa 后端，guest 读写正确
+- [x] VDUSE 进程被杀之后设备留在总线上，请求等着而不报错，重启的进程接管设备、做完等着的请求；没有新进程时控制消息超时，内核放弃这个设备，从总线上取下后能重新建立
 
 ### vhost-net — 网络数据面进内核
 
