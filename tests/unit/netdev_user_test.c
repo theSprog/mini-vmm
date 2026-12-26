@@ -11,6 +11,7 @@
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stdatomic.h>
+#include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -45,7 +46,8 @@ static _Atomic uint64_t g_put_off_ms;
 static uint64_t g_expected;             /* 应该在什么时候调用 usernet_expire */
 static uint64_t g_expired_at;
 static unsigned g_expired;
-static sem_t g_input, g_expire;
+static bool g_got_frame;                /* 收到了帧，还没有被问过时刻 */
+static sem_t g_asked, g_expire;
 
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
@@ -66,6 +68,10 @@ void usernet_set_time(struct usernet *un, uint64_t now_ms)
 uint64_t usernet_deadline(const struct usernet *un)
 {
     (void)un;
+    if (g_got_frame) {
+        g_got_frame = false;
+        sem_post(&g_asked);
+    }
     return g_deadline;
 }
 
@@ -87,7 +93,7 @@ void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
 {
     (void)frame; (void)len;
     g_deadline = g_expected = un->now_ms + atomic_load(&g_next_in_ms);
-    sem_post(&g_input);
+    g_got_frame = true;
 }
 
 void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct usernet_dgram *d)
@@ -124,7 +130,8 @@ static void wait_for(sem_t *s, const char *what)
     CHECK(sem_timedwait(s, &t) == 0, "%s did not come", what);
 }
 
-/* 发一帧，协议栈因此想在 in_ms 毫秒之后被叫醒 */
+/* 发一帧，协议栈因此想在 in_ms 毫秒之后被叫醒。等到它被问过时刻才返回：几帧可能在一批里处理，
+ * 问在一批之后，所以再发的帧一定要重新问一次 */
 static void send_frame(struct netdev *nd, uint64_t in_ms)
 {
     uint8_t frame[60] = { 0 };
@@ -132,7 +139,7 @@ static void send_frame(struct netdev *nd, uint64_t in_ms)
 
     atomic_store(&g_next_in_ms, in_ms);
     CHECK_U64(netdev_send(nd, 0, &iov, 1), VMM_OK, "netdev_send");
-    wait_for(&g_input, "the frame");
+    wait_for(&g_asked, "the question for the next moment after a frame");
 }
 
 static enum netdev_rx_result ignore_frame(void *opaque, unsigned qi, const uint8_t *frame,
@@ -158,7 +165,7 @@ int main(int argc, char **argv)
     T_MAIN_BEGIN();
     /* 只兜挂死，正常不到一秒 */
     T_HANG_GUARD(60);
-    sem_init(&g_input, 0, 0);
+    sem_init(&g_asked, 0, 0);
     sem_init(&g_expire, 0, 0);
 
     T_CASE("timer: the stack is called when the moment it waits for has come");
