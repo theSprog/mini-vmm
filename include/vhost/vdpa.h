@@ -23,11 +23,11 @@
  *     把 DRIVER_OK 交给设备。次序是 vhost-vdpa 要求的：没有
  *     VHOST_BACKEND_F_ENABLE_AFTER_DRIVER_OK 时，DRIVER_OK 之后启用的队列
  *     设备可以不理。
- *   - 复位：驱动写 0 和整机复位都转成 SET_STATUS(0)。复位不清 IOTLB，这依赖
- *     VHOST_BACKEND_F_IOTLB_PERSIST：没有它时 vhost-vdpa 复位会让一些设备
- *     （vdpa_sim）回到恒等映射，而内核里 vhost-vdpa 自己记的映射还在，重新
- *     下发会因为重叠被拒绝，guest 内存就再也映射不回去。所以打开设备时要求
- *     这一位。
+ *   - 复位：驱动写 0 和整机复位都转成 SET_STATUS(0)。设备提供
+ *     VHOST_BACKEND_F_IOTLB_PERSIST 时一定要求它，复位就不动 IOTLB；不要求的话，
+ *     有的设备（vdpa_sim）会回到恒等映射。不提供它的设备（VDUSE）复位之后映射
+ *     还在不在没有规定，所以每次 DRIVER_OK 之前重新下发全部内存。vhost-vdpa 自
+ *     己记的映射一定还在，和它重叠的 UPDATE 会被拒绝，所以每一段先 INVALIDATE。
  *
  * 内存：设备看到的地址（IOVA）就是 GPA。打开时把每个 RAM slot 用
  * VHOST_IOTLB_UPDATE 映射成 iova=GPA、uaddr=HVA。vhost-vdpa 有两种映射方式：
@@ -61,6 +61,7 @@ struct vdpa_dev {
     int               config_fd;    /* 设备通知配置变更的 eventfd */
     struct vmm_vm    *vm;
     bool              iotlb_batch;  /* 设备支持把 IOTLB 消息包成一批 */
+    bool              iotlb_persist;    /* 映射不受复位影响 */
     struct mem_listener mem;        /* 插拔内存时更新映射 */
 };
 

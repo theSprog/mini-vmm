@@ -21,8 +21,8 @@
 /* 0..23 和 50 以上是设备类型自己的 feature（spec 第 6 章），照转 */
 #define DEVICE_TYPE_BITS ((BIT(24) - 1) | ~(BIT(50) - 1))
 
-/* 必须的后端 feature，理由见 vdpa.h 文件头 */
-#define BACKEND_REQUIRED (BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) | BIT(VHOST_BACKEND_F_IOTLB_PERSIST))
+/* 设备有就要求的后端 feature，PERSIST 的含义见 vdpa.h 文件头 */
+#define BACKEND_OPTIONAL (BIT(VHOST_BACKEND_F_IOTLB_BATCH) | BIT(VHOST_BACKEND_F_IOTLB_PERSIST))
 
 #define STATUS_NEGOTIATED (VIRTIO_CONFIG_S_ACKNOWLEDGE | VIRTIO_CONFIG_S_DRIVER |      \
                            VIRTIO_CONFIG_S_FEATURES_OK)
@@ -72,6 +72,64 @@ static void config_relay_fire(void *opaque, int fd, uint32_t events)
     else
         virtio_config_changed(&v->vd);
     lock_release(&v->vd.vm->io_lock);
+}
+
+/* ------------------------------------------------------------------ */
+/* IOTLB                                                               */
+/* ------------------------------------------------------------------ */
+
+static int iotlb_send(struct vdpa_dev *v, uint8_t type, uint64_t iova, uint64_t size,
+                      uint64_t uaddr)
+{
+    struct vhost_msg_v2 m = {
+        .type  = VHOST_IOTLB_MSG_V2,
+        .iotlb = { .iova = iova, .size = size, .uaddr = uaddr,
+                   .perm = VHOST_ACCESS_RW, .type = type },
+    };
+
+    if (write(v->fd, &m, sizeof(m)) == (ssize_t)sizeof(m))
+        return VMM_OK;
+    vmm_err("%s: IOTLB message type %u (iova 0x%llx size 0x%llx) failed: %s", v->vd.name,
+            type, (unsigned long long)iova, (unsigned long long)size, strerror(errno));
+    return VMM_ERR_SYS;
+}
+
+/* 映射 [gpa, gpa+len)，iova=GPA。block 非 0 时每块一条消息：解除映射时内核把和给出的范围有
+ * 重叠的映射整条去掉，所以将来可能分开拔出的块必须是分开的映射。失败时前面的留着 */
+static int map_range(struct vdpa_dev *v, uint64_t gpa, uint64_t len, uint64_t block, void *hva)
+{
+    uint64_t off, step = block ? block : len;
+
+    for (off = 0; off < len; off += step)
+        if (iotlb_send(v, VHOST_IOTLB_UPDATE, gpa + off, step,
+                       (uint64_t)(uintptr_t)hva + off) != VMM_OK)
+            return VMM_ERR_SYS;
+    return VMM_OK;
+}
+
+/* 设备支持批量时，两次调用之间的消息只让硬件更新一次页表 */
+static int iotlb_batch(struct vdpa_dev *v, bool begin)
+{
+    return v->iotlb_batch ? iotlb_send(v, begin ? VHOST_IOTLB_BATCH_BEGIN : VHOST_IOTLB_BATCH_END,
+                                       0, 0, 0) : VMM_OK;
+}
+
+/* 映射此刻的全部 guest 内存，again 表示 vhost-vdpa 里还记着以前的映射 */
+static int map_all(struct vdpa_dev *v, bool again)
+{
+    int r = iotlb_batch(v, true);
+    struct mem_range m;
+    uint64_t gpa;
+
+    if (r != VMM_OK)
+        return r;
+    for (gpa = 0; r == VMM_OK && mem_next_range(v->vm, gpa, &m); gpa = m.gpa + m.len) {
+        if (again)
+            r = iotlb_send(v, VHOST_IOTLB_INVALIDATE, m.gpa, m.len, 0);
+        if (r == VMM_OK)
+            r = map_range(v, m.gpa, m.len, m.block, m.hva);
+    }
+    return iotlb_batch(v, false) != VMM_OK ? VMM_ERR_SYS : r;
 }
 
 /* ------------------------------------------------------------------ */
@@ -132,6 +190,11 @@ static void vdpa_driver_ok(struct virtio_dev *vd)
     uint8_t status;
     unsigned qi;
 
+    /* 之前一定有过复位，驱动从写 0 开始 */
+    if (!v->iotlb_persist && map_all(v, true) != VMM_OK) {
+        virtio_device_error(vd, "guest memory cannot be mapped again after a reset");
+        return;
+    }
     for (qi = 0; qi < vd->nr_queues; qi++)
         if (vd->queues[qi].enabled && queue_start(v, qi) != VMM_OK) {
             virtio_device_error(vd, "the vDPA device refused a queue");
@@ -214,42 +277,6 @@ static const struct virtio_dev_ops vdpa_ops = {
 /* 打开                                                                */
 /* ------------------------------------------------------------------ */
 
-static int iotlb_send(struct vdpa_dev *v, uint8_t type, uint64_t iova, uint64_t size,
-                      uint64_t uaddr)
-{
-    struct vhost_msg_v2 m = {
-        .type  = VHOST_IOTLB_MSG_V2,
-        .iotlb = { .iova = iova, .size = size, .uaddr = uaddr,
-                   .perm = VHOST_ACCESS_RW, .type = type },
-    };
-
-    if (write(v->fd, &m, sizeof(m)) == (ssize_t)sizeof(m))
-        return VMM_OK;
-    vmm_err("%s: IOTLB message type %u (iova 0x%llx size 0x%llx) failed: %s", v->vd.name,
-            type, (unsigned long long)iova, (unsigned long long)size, strerror(errno));
-    return VMM_ERR_SYS;
-}
-
-/* 映射 [gpa, gpa+len)，iova=GPA。block 非 0 时每块一条消息：解除映射时内核把和给出的范围有
- * 重叠的映射整条去掉，所以将来可能分开拔出的块必须是分开的映射。失败时前面的留着 */
-static int map_range(struct vdpa_dev *v, uint64_t gpa, uint64_t len, uint64_t block, void *hva)
-{
-    uint64_t off, step = block ? block : len;
-
-    for (off = 0; off < len; off += step)
-        if (iotlb_send(v, VHOST_IOTLB_UPDATE, gpa + off, step,
-                       (uint64_t)(uintptr_t)hva + off) != VMM_OK)
-            return VMM_ERR_SYS;
-    return VMM_OK;
-}
-
-/* 设备支持批量时，两次调用之间的消息只让硬件更新一次页表 */
-static int iotlb_batch(struct vdpa_dev *v, bool begin)
-{
-    return v->iotlb_batch ? iotlb_send(v, begin ? VHOST_IOTLB_BATCH_BEGIN : VHOST_IOTLB_BATCH_END,
-                                       0, 0, 0) : VMM_OK;
-}
-
 static int mem_changed(void *opaque, uint64_t gpa, uint64_t len, uint64_t block, bool plugged)
 {
     struct vdpa_dev *v = opaque;
@@ -287,23 +314,16 @@ static int check_iova_range(struct vdpa_dev *v)
 
 static int map_ram(struct vdpa_dev *v)
 {
-    struct mem_range m;
-    uint64_t gpa;
     int r;
 
     /* vhost-vdpa 映射一段内存时就把页钉住 */
     if (mem_forbid_discard(v->vm, v->vd.name) != VMM_OK)
         return VMM_ERR_INVAL;
     r = check_iova_range(v);
-    if (r == VMM_OK)
-        r = iotlb_batch(v, true);
     if (r != VMM_OK)
         return r;
     mem_share_layout(v->vm, v->vd.name);
-    for (gpa = 0; r == VMM_OK && mem_next_range(v->vm, gpa, &m); gpa = m.gpa + m.len)
-        r = map_range(v, m.gpa, m.len, m.block, m.hva);
-    if (iotlb_batch(v, false) != VMM_OK && r == VMM_OK)
-        r = VMM_ERR_SYS;
+    r = map_all(v, false);
     v->mem = (struct mem_listener){ .changed = mem_changed, .opaque = v };
     mem_add_listener(v->vm, &v->mem);
     return r;
@@ -315,16 +335,16 @@ static int negotiate_backend(struct vdpa_dev *v)
 
     if (vdpa_ioctl(v, VHOST_GET_BACKEND_FEATURES, &have, "VHOST_GET_BACKEND_FEATURES"))
         return VMM_ERR_SYS;
-    if ((have & BACKEND_REQUIRED) != BACKEND_REQUIRED) {
-        vmm_err("%s: the vhost-vdpa backend features 0x%llx lack IOTLB_MSG_V2 or "
-                "IOTLB_PERSIST (needs 0x%llx)", v->vd.name, (unsigned long long)have,
-                (unsigned long long)BACKEND_REQUIRED);
+    if (!(have & BIT(VHOST_BACKEND_F_IOTLB_MSG_V2))) {
+        vmm_err("%s: the vhost-vdpa backend features 0x%llx lack IOTLB_MSG_V2", v->vd.name,
+                (unsigned long long)have);
         return VMM_ERR_INVAL;
     }
-    want = BACKEND_REQUIRED | (have & BIT(VHOST_BACKEND_F_IOTLB_BATCH));
+    want = BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) | (have & BACKEND_OPTIONAL);
     if (vdpa_ioctl(v, VHOST_SET_BACKEND_FEATURES, &want, "VHOST_SET_BACKEND_FEATURES"))
         return VMM_ERR_SYS;
-    v->iotlb_batch = want & BIT(VHOST_BACKEND_F_IOTLB_BATCH);
+    v->iotlb_batch   = want & BIT(VHOST_BACKEND_F_IOTLB_BATCH);
+    v->iotlb_persist = want & BIT(VHOST_BACKEND_F_IOTLB_PERSIST);
     return VMM_OK;
 }
 

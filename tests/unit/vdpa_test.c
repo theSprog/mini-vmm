@@ -329,7 +329,8 @@ static void dev_command(unsigned long req, void *arg)
     }
 }
 
-/* 这个 iova 的映射被内核拒绝，如同钉住的页超过了 RLIMIT_MEMLOCK。0 表示都接受 */
+/* 这个 iova 的映射被内核拒绝，如同钉住的页超过了 RLIMIT_MEMLOCK。0 表示都接受，REFUSE_ALL 表示都拒绝 */
+#define REFUSE_ALL (~0ULL)
 static uint64_t g_refuse_iova;
 
 ssize_t write(int fd, const void *buf, size_t n)
@@ -337,7 +338,8 @@ ssize_t write(int fd, const void *buf, size_t n)
     const struct vhost_msg_v2 *m = buf;
 
     if (g_refuse_iova && fd == g_dev.fd && n == sizeof(*m) &&
-        m->iotlb.type == VHOST_IOTLB_UPDATE && m->iotlb.iova == g_refuse_iova) {
+        m->iotlb.type == VHOST_IOTLB_UPDATE &&
+        (m->iotlb.iova == g_refuse_iova || g_refuse_iova == REFUSE_ALL)) {
         errno = ENOMEM;
         return -1;
     }
@@ -591,6 +593,8 @@ static void fresh(void)
         ;
     for (qi = 0; qi < NR_VQS; qi++)
         drain(g_v.vd.queues[qi].kick_fd);
+    while (iotlb_next().type)
+        ;
     g_irq_log[0] = g_msi_log[0] = g_irqfd_log[0] = g_dev.log[0] = 0;
     g_dev.refuse_features = g_dev.refuse_driver_ok = false;
     g_dev.status_or = 0;
@@ -639,8 +643,8 @@ static void case_open_refusals(void)
     CHECK_U64(init_dev(), VMM_ERR_INVAL, "device ID of another type");
 
     dev_fresh();
-    g_dev.backend &= ~BIT(VHOST_BACKEND_F_IOTLB_PERSIST);
-    CHECK_U64(init_dev(), VMM_ERR_INVAL, "no IOTLB_PERSIST");
+    g_dev.backend &= ~BIT(VHOST_BACKEND_F_IOTLB_MSG_V2);
+    CHECK_U64(init_dev(), VMM_ERR_INVAL, "no IOTLB_MSG_V2");
     CHECK_U64(g_dev.set_backend, 0, "backend features left alone");
 
     dev_fresh();
@@ -709,7 +713,20 @@ static void case_open(void)
               BIT(VHOST_BACKEND_F_IOTLB_PERSIST), "batching not asked for");
     check_update(0, RAM_SIZE, g_ram);
     CHECK_U64(iotlb_next().type, 0, "no batch markers");
+    CHECK(g_v.iotlb_persist, "mappings survive a reset");
     CHECK_U64(g_v.vd.queue_size, 128, "rounded down to a power of 2");
+}
+
+/* VDUSE 这样的设备：只有 MSG_V2 和 BATCH */
+static void case_not_persistent(void)
+{
+    T_CASE("a device whose mappings do not survive a reset is accepted");
+    dev_fresh();
+    g_dev.backend &= ~BIT(VHOST_BACKEND_F_IOTLB_PERSIST);
+    CHECK_U64(init_dev(), VMM_OK, "init");
+    CHECK_U64(g_dev.set_backend, BIT(VHOST_BACKEND_F_IOTLB_MSG_V2) |
+              BIT(VHOST_BACKEND_F_IOTLB_BATCH), "nothing asked for that is not offered");
+    CHECK(!g_v.iotlb_persist, "the driver of the device knows");
 }
 
 static void check_invalidate(uint64_t gpa, uint64_t size)
@@ -984,6 +1001,27 @@ static void case_renegotiate(void)
     /* 复位让设备丢掉了 call（vdpa_sim 清空队列回调），中断路由没变也要重新给 */
     CHECK(strstr(g_dev.log, "CALL0") && strstr(g_dev.log, "CALL1"),
           "call eventfds handed over again after reset: %s", g_dev.log);
+    CHECK_U64(iotlb_next().type, 0, "persistent mappings are left alone");
+
+    T_CASE("mappings that do not survive a reset are made again before the queues start");
+    fresh();
+    g_v.iotlb_persist = false;
+    driver_start();
+    CHECK_U64(r(STATUS, 1), S_RUNNING, "running");
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_BEGIN, "batch begins");
+    check_invalidate(0, RAM_SIZE);          /* 内核拒绝和已有映射重叠的 UPDATE */
+    check_update(0, RAM_SIZE, g_ram);
+    CHECK_U64(iotlb_next().iotlb.type, VHOST_IOTLB_BATCH_END, "batch ends");
+    CHECK_U64(iotlb_next().type, 0, "nothing more");
+
+    fresh();
+    g_refuse_iova = REFUSE_ALL;
+    driver_start();
+    g_refuse_iova = 0;
+    CHECK(r(STATUS, 1) & VIRTIO_CONFIG_S_NEEDS_RESET, "status 0x%x without memory",
+          r(STATUS, 1));
+    CHECK(!strstr(g_dev.log, "EN0"), "no queue was started: %s", g_dev.log);
+    g_v.iotlb_persist = true;
 }
 
 int main(int argc, char **argv)
@@ -995,6 +1033,7 @@ int main(int argc, char **argv)
 
     case_open_refusals();
     case_open();
+    case_not_persistent();
     case_hotplug();
     T_CASE("attach");
     world_init();
