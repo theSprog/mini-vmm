@@ -47,11 +47,25 @@ boot() {
     local net="$1" ip="$2"; shift 2
     ip netns exec vmm python3 "$GUEST_SHELL" --timeout 80 --cmd "ping -c 1 -W 5 $GATEWAY" "$@" \
         --stop 'poweroff -f' -- \
-        "$VMM" --mode linux --mem 256M --netdev "$net" --device virtio-net-pci,netdev=n0 \
+        "$VMM" --mode linux --mem 256M --monitor "$MONITOR" --netdev "$net" --device virtio-net-pci,netdev=n0 \
         --append "$ip" --initrd "$INITRD" "$VMLINUX"
 }
 
-settled="a=0; b=1; while [ \$a != \$b ]; do a=\$b; sleep 1; b=\$(cat /sys/class/net/eth0/statistics/rx_bytes); done"
+# 协议栈到现在为止问过几次窗口
+probes() {
+    python3 "$TESTS_DIR/monitor_client.py" "$MONITOR" "info usernet" | sed -n 's/.* tcp\.probe \([0-9]*\).*/\1/p' | grep . || echo 0
+}
+
+# 不能看 guest 有一阵没收到东西就当作窗口关上了：这条线会丢包，等着重传的时候也是安静的。
+# 次数的上限兜的是协议栈不问
+in_netns_wait_probe() {
+    local n
+    for ((n = 0; n < 300; n++)); do
+        [ "$(probes)" -le "$(cat "$WORK/probes")" ] || return 0
+        sleep 0.1
+    done
+}
+in_netns_count_probes() { probes > "$WORK/probes"; }
 
 in_netns_bad() {
     setup_host || return
@@ -60,7 +74,9 @@ in_netns_bad() {
         --cmd "head -c $SIZE /dev/urandom > /tmp/up; sha256sum < /tmp/up; nc $GATEWAY $HASH_PORT < /tmp/up; rm /tmp/up" \
         --cmd "echo $SIZE | nc $GATEWAY $BYTES_PORT | sha256sum" \
         --cmd "i=0; while [ \$i -lt $CONNECTIONS ]; do n=\$(($SMALL + i * 7001)); { echo \$n | nc $GATEWAY $BYTES_PORT | sha256sum | sed \"s/^/MANY-\$n /\"; } & i=\$((i + 1)); done; wait" \
-        --cmd "echo 4096 32768 65536 > /proc/sys/net/ipv4/tcp_rmem; mkfifo /tmp/go; { echo $((SIZE + 1)) | nc $GATEWAY $BYTES_PORT | { read x < /tmp/go; sha256sum; } > /tmp/sum; } & $settled" \
+        --host "'$0' --in-netns '$WORK' count_probes" \
+        --cmd "echo 4096 32768 65536 > /proc/sys/net/ipv4/tcp_rmem; mkfifo /tmp/go; { echo $((SIZE + 1)) | nc $GATEWAY $BYTES_PORT | { read x < /tmp/go; sha256sum; } > /tmp/sum; } &" \
+        --host "'$0' --in-netns '$WORK' wait_probe" \
         --cmd "echo > /tmp/go; wait; cat /tmp/sum" \
         --cmd "$(netstat_value TcpExt TCPSackRecovery netstat); $(netstat_value TcpExt TCPSACKDiscard netstat); $(netstat_value TcpExt TCPRcvCollapsed netstat); $(netstat_value Tcp InErrs snmp)"
 }
@@ -228,7 +244,7 @@ guide "看拥塞窗口怎样变化" \
 }
 
 case "${1:-}" in
---in-netns) WORK="$2"; "in_netns_$3"; exit ;;
+--in-netns) WORK="$2"; MONITOR="$WORK/mon"; "in_netns_$3"; exit ;;
 esac
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
