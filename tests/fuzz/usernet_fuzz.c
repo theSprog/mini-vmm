@@ -7,7 +7,7 @@
  *
  * oracle 是 sanitizer 加几条接口契约，不需要知道每一帧该怎么处理：
  *   1. 任何输入都不得触发 ASan/UBSan 报告，必须有限时间内返回；
- *   2. 输出的每一帧都是 guest 会接受的：长度合法，源地址是协议栈的主机或者外面的主机，每一层的
+ *   2. 输出的每一帧都是 guest 会接受的（留给它做的事做完之后）：长度合法，源地址是协议栈的主机或者外面的主机，每一层的
  *      首部自洽，校验和都对，补齐的字节是 0，只有 DHCP 的回答和 ARP 请求可以广播，只有邻居发现可以
  *      组播。检查用这里自己的解析代码，不调用被测代码；
  *   3. 一次输入最多引出三个包（ARP 的回答或请求、正在等这个地址的包、对输入的回应），一个包的几个
@@ -54,7 +54,9 @@ enum {
     F_HOST      = 32,           /* 内容来自外面，不是 guest 的帧 */
     F_NO_SOCKET = 64,           /* host 开不了 socket */
     F_SEND_FAIL = 128,          /* 发送或者开始连接失败，原因由内容的长度决定 */
-    F_RELATIVE  = 0x8000,       /* 在长度字段里 */
+    /* 下面的在长度字段里 */
+    F_RELATIVE  = 0x8000,
+    F_OFFLOAD   = 0x4000,       /* 两边都把能留的事留给对方：guest 的 TCP 和 UDP 不填校验和 */
 };
 
 /* 编译器会把各处的 trap 合并成一个，栈回溯里的行号不可信，所以自己说是哪个条件 */
@@ -745,14 +747,40 @@ static size_t check_ipv6(const uint8_t *f, uint8_t *p, size_t len)
     return total;
 }
 
-static bool check_output(void *opaque, const uint8_t *f, size_t len)
+static void put_sum(uint8_t *field, uint16_t sum)
 {
-    uint8_t copy[USERNET_FRAME_MAX], *p = copy;
+    field[0] = (uint8_t)(sum >> 8);
+    field[1] = (uint8_t)sum;
+}
+
+/* 留下的事说得对不对，然后把它做完。切成段以后内容不变，所以不必真的切 */
+static void finish_frame(uint8_t *f, size_t len, const struct usernet_offload *todo)
+{
+    size_t at = todo->csum_start;
+
+    ENSURE(at || (!todo->csum_offset && !todo->gso_size && !todo->hdr_len));
+    if (!at)
+        return;
+    ENSURE((flags & F_OFFLOAD) && at == (rd16(f + 12) == ETH_P_IP ? 34 : 54) && at + 20 <= len);
+    ENSURE(f[at - (rd16(f + 12) == ETH_P_IP ? 11 : 34)] == 6 && todo->csum_offset == 16);
+    if (todo->gso_size)
+        ENSURE(todo->hdr_len == at + (f[at + 12] >> 4) * 4u &&
+               todo->hdr_len + todo->gso_size <= USERNET_FRAME_MAX &&
+               len > (size_t)todo->hdr_len + todo->gso_size);
+    put_sum(f + at + 16, sum16(f + at, len - at));
+}
+
+static bool check_output(void *opaque, const uint8_t *frame, size_t len,
+                         const struct usernet_offload *todo)
+{
+    static uint8_t f[USERNET_LARGE_MAX];
+    uint8_t *p = f + 14;
     size_t total;
 
     (void)opaque;
-    ENSURE(len >= 60 && len <= USERNET_FRAME_MAX);
-    memcpy(copy, f + 14, len - 14);
+    ENSURE(len >= 60 && len <= (todo->gso_size ? USERNET_LARGE_MAX : USERNET_FRAME_MAX));
+    memcpy(f, frame, len);
+    finish_frame(f, len, todo);
     ENSURE(!memcmp(f + 6, gateway_mac, 6));
     if (rd16(f + 12) == ETH_P_ARP) {
         check_arp(f, p, len - 14);
@@ -768,12 +796,6 @@ static bool check_output(void *opaque, const uint8_t *f, size_t len)
 /* ------------------------------------------------------------------ */
 /* 输入                                                                */
 /* ------------------------------------------------------------------ */
-
-static void put_sum(uint8_t *field, uint16_t sum)
-{
-    field[0] = (uint8_t)(sum >> 8);
-    field[1] = (uint8_t)sum;
-}
 
 static void add32(uint8_t *field, uint32_t n)
 {
@@ -835,7 +857,7 @@ static void fix_upper(struct packet *ip)
 
     if (ip->protocol == 6 && n >= 20)
         fix_tcp(ip);
-    if (!(flags & F_FIX_UPPER))
+    if (!(flags & F_FIX_UPPER) || (flags & F_OFFLOAD && (ip->protocol == 6 || ip->protocol == 17)))
         return;
     if (ip->protocol == 17 && n >= 8) {
         /* 长度字段对不上的包到不了校验和那一步 */
@@ -1109,12 +1131,16 @@ static void host_input(const uint8_t *p, size_t len)
 
 static void guest_input(const uint8_t *data, size_t len)
 {
+    const struct usernet_offload todo = {
+        .csum_start = flags & F_OFFLOAD ? 34 : 0, .csum_offset = 16,
+        .gso_size = flags & F_OFFLOAD && len > USERNET_FRAME_MAX ? 1460 : 0,
+    };
     uint8_t *mem = malloc(USERNET_FRAME_ALIGN + len);
 
     ENSURE(mem);
     memcpy(mem + USERNET_FRAME_ALIGN, data, len);
     fix_checksums(mem + USERNET_FRAME_ALIGN, len);
-    usernet_input(un, mem + USERNET_FRAME_ALIGN, len);
+    usernet_input(un, mem + USERNET_FRAME_ALIGN, len, &todo);
     free(mem);
 }
 
@@ -1141,8 +1167,8 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     while (size >= 3) {
         flags = data[0];
         input_len = data[1] | (size_t)data[2] << 8;
-        flags |= input_len & F_RELATIVE;
-        input_len &= F_RELATIVE - 1;
+        flags |= input_len & (F_RELATIVE | F_OFFLOAD);
+        input_len &= F_OFFLOAD - 1;
         data += 3; size -= 3;
         if (input_len > size)
             input_len = size;
@@ -1151,6 +1177,7 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         else if (flags & F_MUCH)
             now += 50;
         usernet_set_time(un, now);
+        usernet_set_offload(un, flags & F_OFFLOAD ? USERNET_CSUM | USERNET_TSO4 | USERNET_TSO6 : 0);
         usernet_expire(un);
         ENSURE(usernet_deadline(un) > now);
         outputs = 0;

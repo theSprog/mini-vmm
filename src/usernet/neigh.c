@@ -81,8 +81,7 @@ static void neigh_wait(struct usernet *un, struct neigh_entry *e, const struct t
 {
     if (e->has_waiting)
         un_drop(un, NEIGH_UNRESOLVED, "a newer packet to %s waits", ADDR_TEXT(e->ip));
-    tx_init(&e->waiting);
-    memcpy(tx_append(&e->waiting, p->len), p->data, p->len);
+    tx_copy(&e->waiting, p);
     e->has_waiting = true;
 }
 

@@ -76,8 +76,8 @@ static const struct tcphdr *tcp_parse(struct usernet *un, struct rx_pkt p,
         un_drop(un, TCP_BAD_HEADER, "%zu of %zu bytes", hdr_len, whole.len);
         return NULL;
     }
-    if (un_sum(un_sum_pseudo(ip->src, ip->dst, IPPROTO_TCP, whole.len), whole.data, whole.len) !=
-        0xffff) {
+    if (!whole.unsummed && un_sum(un_sum_pseudo(ip->src, ip->dst, IPPROTO_TCP, whole.len),
+                                  whole.data, whole.len) != 0xffff) {
         un_drop(un, TCP_BAD_CHECKSUM, "0x%04x", ntohs(t->check));
         return NULL;
     }

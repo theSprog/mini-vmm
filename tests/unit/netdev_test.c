@@ -210,7 +210,7 @@ static void case_parse(void)
     nd = NULL;
     CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "user");
     CHECK(nd && nd->nr_queues == 1, "one queue");
-    CHECK(nd && !netdev_has_offload(nd), "no offloads");
+    CHECK(nd && netdev_has_offload(nd), "offloads");
     free(nd);
     expect_parse_fail("user,id=n0,queues=2", "unknown property 'queues'");
     expect_parse_fail("user,id=n0,ifname=t0", "unknown property 'ifname'");

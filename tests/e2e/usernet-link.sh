@@ -53,7 +53,6 @@ boot_user() {
         --cmd "ip link set eth0 down; ip link set eth0 address $NEW_MAC; ip link set eth0 up; $(ping_of 100)" \
         --cmd "$GUEST_ERRORS" \
         --cmd "ping -c 1 -W 1 10.0.2.255; echo BROADCAST-\$?" \
-        --cmd "echo OFFLOADS-\$(cut -c1-3,8-9,12-13 /sys/class/net/eth0/device/features 2>/dev/null)" \
         --host "grep CapEff /proc/\$VMM_PID/status; echo TUN-FDS-\$(ls -l /proc/\$VMM_PID/fd | grep -c net/tun)" \
         --host "cp '$WORK/$2.pcap' '$WORK/$2.live.pcap'" \
         --stop 'poweroff -f' -- \
@@ -228,10 +227,6 @@ wait "${pids[@]}"
 
 user_cases e1000 e1000
 user_cases virtio-net-pci virtio-net-pci
-
-check_case "virtio-net-pci：没有协商任何校验和、分段的 offload，guest 发来的帧都是完整的"
-expect_line "OFFLOADS-0000000"
-end_case
 
 if command -v tcpdump > /dev/null; then
     # 复制文件时 guest 还在运行，VMM 还没有关闭它

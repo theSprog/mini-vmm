@@ -134,7 +134,7 @@ MUTANTS = [
 
     # ---- UDP、流和 DNS ----
     ip6("udp-checksum-optional", "RFC 8200 8.1: UDP over IPv6 needs a checksum",
-        UDP, "    if ((udp->check || !addr_is_v4(ip->src)) &&\n", "    if (udp->check &&\n"),
+        UDP, "    if (!whole.unsummed && (udp->check || !addr_is_v4(ip->src)) &&\n", "    if (!whole.unsummed && udp->check &&\n"),
     ip6("gateway-is-v4-loopback", "each kind has its own loopback address",
         FLOW, "addr_is_v4(dst) ? addr_v4(INADDR_LOOPBACK) : in6addr_loopback", "addr_v4(INADDR_LOOPBACK)"),
     ip6("dns-reply-from-v4", "the answer comes from the address that was asked",

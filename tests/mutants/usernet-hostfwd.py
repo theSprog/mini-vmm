@@ -247,5 +247,5 @@ MUTANTS = [
         "host-loopback=off：guest 碰不到只在回环地址上的服务，host 网卡地址上的服务和端口转发照常"),
     e2e("guest-syn-options-lost", "the SYN offers what the stack can do",
         TCP, "    c->sack_ok = c->ts_ok = true;\n", "",
-        "tcpdump 读得懂协议栈主动发出的 SYN 和之后的每一段，校验和都对"),
+        "tcpdump 读得懂协议栈主动发出的 SYN 和之后的每一段"),
 ]

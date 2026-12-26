@@ -35,7 +35,7 @@ static void frame_of_a_batch(void)
     uint8_t mem[256 + USERNET_FRAME_ALIGN];
 
     memcpy(mem + USERNET_FRAME_ALIGN, g_f, g_len);
-    usernet_input(g_un, mem + USERNET_FRAME_ALIGN, g_len);
+    usernet_input(g_un, mem + USERNET_FRAME_ALIGN, g_len, &g_nothing_to_do);
 }
 
 /* 选项里带 n 段 SACK，每段两个数，从起点算起 */
@@ -729,10 +729,8 @@ static void case_names(void)
           "unknown");
 }
 
-int main(int argc, char **argv)
+static void all_cases(void)
 {
-    T_MAIN_BEGIN();
-    T_HANG_GUARD(60);
     case_timer();
     case_give_up();
     case_handshake();
@@ -744,6 +742,16 @@ int main(int argc, char **argv)
     case_probe();
     case_timestamps();
     case_names();
+}
+
+int main(int argc, char **argv)
+{
+    T_MAIN_BEGIN();
+    T_HANG_GUARD(60);
+    all_cases();
+    /* 校验和与分段留给 guest 做，线上的段应该一个字节也不差 */
+    g_offload = USERNET_CSUM | USERNET_TSO4 | USERNET_TSO6;
+    all_cases();
     usernet_destroy(g_un);
     return T_SUMMARY();
 }

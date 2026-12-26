@@ -75,7 +75,7 @@ static inline void make(unsigned flags, uint32_t seq, uint32_t ack, uint16_t wnd
 
     fill_segment(flags, seq, ack, wnd, data, len);
     if (g_dst6) {
-        uint8_t segment[USERNET_FRAME_MAX];
+        uint8_t segment[USERNET_LARGE_MAX];
 
         memcpy(segment, g_f + TCP_HDR, tcp_len);
         make6(GUEST6, g_dst6, P_TCP, 64, segment, tcp_len, P_TCP, 0);

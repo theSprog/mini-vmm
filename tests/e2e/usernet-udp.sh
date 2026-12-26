@@ -169,15 +169,19 @@ command -v tcpdump > /dev/null || {
     return
 }
 check_case "tcpdump 读得懂每一帧，协议栈算的校验和都对"
-CUR_OUT="$(tcpdump -nn -vv -r "$WORK/n0.pcap" "src net 10.0.2.0/28 and not src $GUEST_IP or src net not 10.0.2.0/24" 2>&1)"
+local from_stack="(src net 10.0.2.0/28 and not src $GUEST_IP or src net not 10.0.2.0/24)"
+CUR_OUT="$(tcpdump -nn -vv -r "$WORK/n0.pcap" "$from_stack" 2>&1)"
 CUR_RC=$?
 expect_rc 0
 expect_re "$FAR\.$ECHO_PORT > $GUEST_IP\.[0-9]+: \[udp sum ok\]"
 expect_re "ICMP $FAR udp port 9 unreachable"
-expect_not "bad udp cksum"
 expect_not "bad cksum"
 expect_not "wrong icmp cksum"
 expect_not "truncated"
+# ICMP 错误里引用的是 guest 的原包，guest 把它的 UDP 校验和留给了网卡，不能算在协议栈头上
+CUR_OUT="$(tcpdump -nn -vv -r "$WORK/n0.pcap" "udp and $from_stack" 2>&1)"
+expect_has "udp sum ok"
+expect_not "bad udp cksum"
 end_case
 }
 

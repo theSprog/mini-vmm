@@ -10,12 +10,28 @@ struct endpoints {
     uint16_t sport, dport;
 };
 
+/* 填好 t 的校验和，或者留给 guest 去做。p 从 t 开始 */
+static void finish_segment(const struct usernet *un, struct tx_pkt *p, struct tcphdr *t,
+                           const struct endpoints *e)
+{
+    uint16_t sum = un_sum_pseudo(e->src, e->dst, IPPROTO_TCP, p->len);
+
+    /* 要切成几段的，每一段的校验和都不同，只能由切的人算 */
+    if (!p->gso_size && !(un->offload & USERNET_CSUM)) {
+        t->check = (uint16_t)~un_sum(sum, t, p->len);
+        return;
+    }
+    t->check = sum;
+    p->unsummed = (const uint8_t *)t;
+    p->csum_offset = offsetof(struct tcphdr, check);
+    p->gso_hdr_len = (uint16_t)(t->doff * 4u);
+}
+
 /* 在 p 里的选项和数据前面加上首部，发出去。opt_len 是选项的长度，4 的倍数 */
 static bool transmit(struct usernet *un, struct tx_pkt *p, const struct endpoints *e, uint32_t seq,
                      uint32_t ack, unsigned flags, uint32_t wnd, size_t opt_len)
 {
     struct tcphdr *t = tx_push(p, sizeof(*t));
-    uint16_t sum;
 
     *t = (struct tcphdr){
         .source = htons(e->sport),
@@ -30,8 +46,7 @@ static bool transmit(struct usernet *un, struct tx_pkt *p, const struct endpoint
         .ack = !!(flags & ACK),
         .window = htons(wnd > UINT16_MAX ? UINT16_MAX : (uint16_t)wnd),
     };
-    sum = un_sum_pseudo(e->src, e->dst, IPPROTO_TCP, p->len);
-    t->check = (uint16_t)~un_sum(sum, t, p->len);
+    finish_segment(un, p, t, e);
     if (!un_ip_output(un, p, e->src, e->dst, IPPROTO_TCP))
         return false;
     un->counters[USERNET_TCP_TX]++;
@@ -130,7 +145,7 @@ static bool know_mac(struct usernet *un, struct usernet_conn *c)
     return ready;
 }
 
-/* 从序号 seq 起带上 tx 里 len 个字节的数据。交出去了才返回 true */
+/* 从序号 seq 起带上 tx 里 len 个字节的数据，比一个段长的由 guest 去切。交出去了才返回 true */
 static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned flags, uint32_t seq,
                          uint32_t len)
 {
@@ -147,6 +162,8 @@ static bool send_segment(struct usernet *un, struct usernet_conn *c, unsigned fl
     /* SACK 要占的地方不定，只放在不带数据的段里，段的长度就不用跟着变 */
     if (!len)
         put_sacks(c, &p);
+    if (len > c->snd_mss)
+        p.gso_size = c->snd_mss;
     opt_len = p.len;
     if (len) {
         ring_iov(&c->tx, seq - c->snd_una, len, iov);
@@ -206,24 +223,39 @@ static void update_window(struct usernet_conn *c)
     }
 }
 
-/* 现在能发的新数据有多少，0 表示不发。room 是 cwnd 里剩下的。窗口只放得下一小段时要不要发，规则来自
- * RFC 9293 3.8.6.2.1，编号和那里一样。没有实现 Nagle 算法（方括号里的条件）：它为了攒成大段而等前一个
- * 段的确认，而数据是外面的程序发来的，那边的 TCP 已经替它做过这个决定，再等一次只会增加延迟 */
+/* 一次最多交给 guest 多少数据：它肯自己分段的话，一个 IP 包放得下多少就是多少 */
+static uint32_t max_len(const struct usernet *un, const struct usernet_conn *c)
+{
+    const unsigned tso = addr_is_v4(c->guest) ? USERNET_TSO4 : USERNET_TSO6;
+    const uint32_t headers = un_ip_header_len(c->guest) + sizeof(struct tcphdr) +
+                             (c->ts_ok ? TCP_TS_LEN : 0);
+
+    if (!(un->offload & tso))
+        return c->snd_mss;
+    return UINT16_MAX - headers;
+}
+
+/* 现在能发的新数据有多少，0 表示不发。除了末尾剩下的，总是整数个段。room 是 cwnd 里剩下的。窗口只放得
+ * 下一小段时要不要发，规则来自 RFC 9293 3.8.6.2.1，编号和那里一样。没有实现 Nagle 算法（方括号里的条
+ * 件）：它为了攒成大段而等前一个段的确认，而数据是外面的程序发来的，那边的 TCP 已经替它做过这个决定，
+ * 再等一次只会增加延迟 */
 static uint32_t next_len(const struct usernet *un, struct usernet_conn *c, uint32_t room)
 {
-    uint32_t in_flight = c->snd_nxt - c->snd_una;
+    uint32_t in_flight = c->snd_nxt - c->snd_una, max = max_len(un, c);
     uint32_t usable = c->snd_wnd > in_flight ? c->snd_wnd - in_flight : 0;
     uint32_t unsent = c->tx.len - in_flight;
     uint32_t n = unsent < usable ? unsent : usable;
 
-    if (n > c->snd_mss)                         /* (1) 能装满一个段 */
-        n = c->snd_mss;
-    else if (n < c->snd_mss && n != unsent &&   /* (2) 手头的不能都发完 */
-             n < c->snd_wnd_max / 2 &&          /* (3) guest 的缓冲并不是本来就小 */
-             !(c->probe_at_ms && c->probe_at_ms <= un->now_ms))     /* (4) 还可以再等等 */
-        return 0;
+    if (n > max)
+        n = max;
     if (n > room) {
         c->limited_seq = c->snd_nxt;
+        n = room - room % c->snd_mss;
+    } else if (n > c->snd_mss && n != unsent) {
+        n -= n % c->snd_mss;                    /* (1) 能装满一个段 */
+    } else if (n < c->snd_mss && n != unsent && /* (2) 手头的不能都发完 */
+               n < c->snd_wnd_max / 2 &&        /* (3) guest 的缓冲并不是本来就小 */
+               !(c->probe_at_ms && c->probe_at_ms <= un->now_ms)) {     /* (4) 还可以再等等 */
         return 0;
     }
     return n;
@@ -252,17 +284,14 @@ static bool send_range(struct usernet *un, struct usernet_conn *c, uint32_t star
 /* 返回 false 表示网线满了 */
 static bool send_new(struct usernet *un, struct usernet_conn *c, uint32_t len, bool fin)
 {
-    uint32_t end = c->snd_nxt + len + fin;
+    uint32_t end = c->snd_nxt + len + fin, first_end = seq_min(end, c->snd_nxt + c->snd_mss);
 
-    /* 停了很久，之前猜的 cwnd 不一定还对，也没有 ACK 来控制节奏（RFC 5681 4.1） */
-    if (c->snd_una == c->snd_nxt && un->now_ms - c->sent_ms > tcp_rto(c))
-        tcp_cc_restart(&c->cc);
     if (!send_range(un, c, c->snd_nxt, end))
         return false;
     c->snd_nxt = end;
     c->sent_ms = un->now_ms;
     c->probe_at_ms = 0;
-    tcp_sent(un, c, end, true);
+    tcp_sent(un, c, first_end, true);
     if (fin) {
         c->fin_sent = true;
         tcp_set_state(un, c, c->state == TCPS_ESTABLISHED ? TCPS_FIN_WAIT_1 : TCPS_LAST_ACK);
@@ -288,6 +317,9 @@ static bool retransmit(struct usernet *un, struct usernet_conn *c, const struct 
 /* 先补丢了的，再发新的，都没有时补可能丢了的（RFC 6675 的 NextSeg()），直到 cwnd 或者窗口用完 */
 static bool send_data(struct usernet *un, struct usernet_conn *c)
 {
+    /* 停了很久，之前猜的 cwnd 不一定还对，也没有 ACK 来控制节奏（RFC 5681 4.1） */
+    if (c->snd_una == c->snd_nxt && un->now_ms - c->sent_ms > tcp_rto(c))
+        tcp_cc_restart(&c->cc);
     for (;;) {
         uint32_t pipe = tcp_pipe(c), room = c->cc.cwnd > pipe ? c->cc.cwnd - pipe : 0, len;
         bool full = room < c->snd_mss, rescue, fin;

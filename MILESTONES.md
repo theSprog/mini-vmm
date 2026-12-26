@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
@@ -45,9 +45,8 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（只剩 usernet-offload）
-2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-3. pcie-ecam → sriov-emu → virtio-admin-vq
+1. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+2. pcie-ecam → sriov-emu → virtio-admin-vq
 
 `workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -909,9 +908,9 @@ VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才
 
 依赖: usernet-tcp-recovery, virtio-net · 参考: OASIS VirtIO Spec（Network Device）、`linux/virtio_net.h`、RFC 9293；对照 libslirp、passt、TAP
 
-- [ ] virtio-net 前端上支持 checksum offload、TSO 和接收方向的大段，e1000 前端不受影响
-- [ ] 同一负载下对比关闭与打开 offload、本实现、libslirp、passt 和 TAP 的吞吐、每字节 CPU 开销和 exit 次数，差距由哪一层造成写进笔记
-- [ ] 优化不能让协议代码变得难读：做不到两全的优化只在笔记里说明，不合入
+- [x] virtio-net 前端上支持 checksum offload、TSO 和接收方向的大段，e1000 前端不受影响
+- [x] 同一负载下对比关闭与打开 offload、本实现、libslirp、passt 和 TAP 的吞吐、每字节 CPU 开销和 exit 次数，差距由哪一层造成写进笔记
+- [x] 优化不能让协议代码变得难读：做不到两全的优化只在笔记里说明，不合入
 
 ---
 

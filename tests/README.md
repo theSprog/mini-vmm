@@ -33,7 +33,7 @@ tests/
 ├── mutate.py  mutants/   源码层 mutant 的运行器和清单，一个里程碑一个文件
 ├── internet.sh     在 namespace 里搭一个有两台路由器的小互联网，启动用它上网的发行版 guest；被 source，不直接执行
 ├── *_peer.py  *_client.py  *_guest.sh  fs_share.sh   个别 suite 用的 host 一侧对端和共用步骤
-├── blk_fio.py  net_iperf.py  guest_fs_bench.sh       性能对比，手动运行，不是测试
+├── blk_fio.py  net_iperf.py  net_compare.py  guest_fs_bench.sh       性能对比，手动运行，不是测试
 ├── TEST_DESIGN.md  用例的选择原则、判据、未决问题、剩余风险
 ├── offline/        不需要 /dev/kvm 的 suite，可以在任何 Linux 上跑
 ├── e2e/            启动虚拟机的 suite，一个里程碑一个，以里程碑 ID 命名

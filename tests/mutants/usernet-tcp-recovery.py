@@ -131,7 +131,7 @@ MUTANTS = [
     rec("idle-burst", "RFC 5681 4.1: an old cwnd is not used after a pause",
         OUTPUT, "        tcp_cc_restart(&c->cc);", "        ;"),
     rec("cwnd-ignored", "RFC 5681: no more in flight than cwnd",
-        OUTPUT, "    if (n > room) {\n        c->limited_seq = c->snd_nxt;\n        return 0;\n    }\n", ""),
+        OUTPUT, "    if (n > room) {", "    if (0) {"),
 
     # ---- 窗口 ----
     rec("no-probe", "RFC 9293 3.8.6.1: the ACK that opens the window can get lost",

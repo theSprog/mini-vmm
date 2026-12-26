@@ -308,9 +308,10 @@ static void guest_receive(const struct link_frame *f)
 /* 一次传输                                                            */
 /* ------------------------------------------------------------------ */
 
-static bool to_link(void *opaque, const uint8_t *frame, size_t len)
+static bool to_link(void *opaque, const uint8_t *frame, size_t len,
+                    const struct usernet_offload *todo)
 {
-    (void)opaque;
+    (void)opaque; (void)todo;
     link_sim_push(&g_down, g_us, frame, len);
     return true;
 }

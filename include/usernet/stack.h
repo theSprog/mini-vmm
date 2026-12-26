@@ -38,6 +38,7 @@ extern const uint8_t un_broadcast_mac[ETH_ALEN];
 struct rx_pkt {
     const uint8_t *data;
     size_t         len;
+    bool           unsummed;    /* guest 没有算 TCP 或 UDP 的校验和，不用查 */
 };
 
 /* 从前面取走 n 个字节，返回它们的地址；不够长时返回 NULL，包不变。解析一个头只有这一条路，
@@ -70,14 +71,23 @@ static inline void rx_trim(struct rx_pkt *p, size_t len)
 struct tx_pkt {
     uint8_t *data;              /* 指向 buf 里包的第一个字节 */
     size_t   len;
-    _Alignas(4) uint8_t buf[TX_HEADROOM + UN_MTU];
+    /* 传输层留给 guest 做的事，见 struct usernet_offload。unsummed 指向 buf 里要从哪里开始算，NULL 表示
+     * 都做好了。前面还会加上首部，所以到 un_eth_output 才换算成帧里的位置 */
+    const uint8_t *unsummed;
+    uint16_t csum_offset, gso_size, gso_hdr_len;    /* 位置从 unsummed 算起 */
+    /* 通常只用到 MTU 那么多，有 gso_size 时才会更长 */
+    _Alignas(4) uint8_t buf[TX_HEADROOM + UINT16_MAX];
 };
 
 static inline void tx_init(struct tx_pkt *p)
 {
     p->data = p->buf + TX_HEADROOM;
     p->len = 0;
+    p->unsummed = NULL;
+    p->csum_offset = p->gso_size = p->gso_hdr_len = 0;
 }
+/* 把 from 复制到 to，只复制用到的部分 */
+void tx_copy(struct tx_pkt *to, const struct tx_pkt *from);
 
 /* 在末尾、在前面空出 n 个字节，返回它们的地址，内容由调用者写。放不下是调用者的错，长度应该
  * 早就检查过，继续写会越界，所以直接终止 */
@@ -177,6 +187,7 @@ struct usernet {
     size_t                    next_conn;                /* usernet_flush 从这一项开始 */
     const struct tcp_cc_ops  *cc;                       /* 新连接用的拥塞控制算法 */
     uint64_t                  ra_at_ms;                 /* 下一次路由通告，0 表示还没有人需要 */
+    _Atomic unsigned          offload;                  /* 见 usernet_set_offload */
     bool                      host_loopback;            /* 网关的地址能不能通到 host 的环回地址 */
     bool                      link_full;                /* 最近的一帧对方收不下 */
 };
@@ -193,7 +204,8 @@ struct usernet {
 /* 各层                                                                */
 /* ------------------------------------------------------------------ */
 
-void un_eth_input(struct usernet *un, struct rx_pkt p);
+/* max 是这一帧最长可以有多少字节 */
+void un_eth_input(struct usernet *un, struct rx_pkt p, size_t max);
 /* 加上以太网头，补到以太网的最短长度，送出去。下面几层的输出函数和它一样，返回包交出去了没有 */
 bool un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
                    uint16_t type);

@@ -17,6 +17,8 @@
 #include <string.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux/if_tun.h>
+#include <linux/virtio_net.h>
 
 #include "vmm.h"
 #include "io/event_loop.h"
@@ -59,6 +61,9 @@ static _Atomic unsigned g_refused;
 static sem_t g_sent_all;
 static bool g_host_loopback;
 static unsigned g_flushes;
+static unsigned g_allowed;              /* usernet_set_offload */
+static size_t g_in_len;                 /* 最近收到的一帧 */
+static struct usernet_offload g_in_todo;
 
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
@@ -108,9 +113,18 @@ void usernet_expire(struct usernet *un)
     sem_post(&g_expire);
 }
 
-void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
+void usernet_set_offload(struct usernet *un, unsigned allowed)
 {
-    (void)frame; (void)len;
+    (void)un;
+    g_allowed = allowed;
+}
+
+void usernet_input(struct usernet *un, const uint8_t *frame, size_t len,
+                   const struct usernet_offload *todo)
+{
+    (void)frame;
+    g_in_len = len;
+    g_in_todo = *todo;
     g_deadline = g_expected = un->now_ms + atomic_load(&g_next_in_ms);
     g_got_frame = true;
 }
@@ -122,7 +136,7 @@ void usernet_flush(struct usernet *un)
     (void)un;
     g_flushes++;
     while (atomic_load(&g_backlog)) {
-        if (!g_ops->output(g_opaque, frame, sizeof(frame))) {
+        if (!g_ops->output(g_opaque, frame, sizeof(frame), &(struct usernet_offload){ 0 })) {
             atomic_fetch_add(&g_refused, 1);
             return;
         }
@@ -286,6 +300,149 @@ static void case_trace(void)
 }
 
 /* ------------------------------------------------------------------ */
+/* virtio 网络头                                                       */
+/* ------------------------------------------------------------------ */
+
+static uint8_t g_received[NETDEV_RX_BUF];
+static size_t g_received_len;
+static sem_t g_got_out;
+
+static enum netdev_rx_result take_frame(void *opaque, unsigned qi, const uint8_t *frame, size_t len)
+{
+    (void)opaque; (void)qi;
+    memcpy(g_received, frame, len);
+    g_received_len = len;
+    sem_post(&g_got_out);
+    return NETDEV_RX_DONE;
+}
+
+/* 协议栈交出一帧，返回前端看到的网络头 */
+static struct virtio_net_hdr_v1 header_of(size_t len, uint16_t type, struct usernet_offload todo)
+{
+    static uint8_t frame[USERNET_LARGE_MAX];
+    struct virtio_net_hdr_v1 h;
+
+    frame[12] = (uint8_t)(type >> 8);
+    frame[13] = (uint8_t)type;
+    frame[len - 1] = 0x5a;
+    CHECK(g_ops->output(g_opaque, frame, len, &todo), "a frame of %zu bytes was refused", len);
+    wait_for(&g_got_out, "the frame");
+    CHECK_U64(g_received_len, sizeof(h) + len, "length");
+    CHECK(!memcmp(g_received + sizeof(h), frame, len), "content");
+    frame[len - 1] = 0;
+    memcpy(&h, g_received, sizeof(h));
+    return h;
+}
+
+static void case_header_out(void)
+{
+    struct virtio_net_hdr_v1 h, none = { 0 };
+
+    T_CASE("offload: the virtio header says what the stack has left to the guest");
+    h = header_of(60, 0x0806, (struct usernet_offload){ 0 });
+    CHECK(!memcmp(&h, &none, sizeof(h)), "nothing left");
+    h = header_of(60, 0x0800, (struct usernet_offload){ .csum_start = 34, .csum_offset = 16 });
+    CHECK(h.flags == VIRTIO_NET_HDR_F_NEEDS_CSUM && h.gso_type == VIRTIO_NET_HDR_GSO_NONE,
+          "checksum: flags %u, gso_type %u", h.flags, h.gso_type);
+    CHECK(h.csum_start == 34 && h.csum_offset == 16, "checksum at %u + %u", h.csum_start,
+          h.csum_offset);
+    h = header_of(USERNET_LARGE_MAX, 0x0800, (struct usernet_offload){ 34, 16, 1448, 66 });
+    CHECK(h.flags == VIRTIO_NET_HDR_F_NEEDS_CSUM && h.gso_type == VIRTIO_NET_HDR_GSO_TCPV4,
+          "IPv4: flags %u, gso_type %u", h.flags, h.gso_type);
+    CHECK(h.gso_size == 1448 && h.hdr_len == 66, "gso_size %u, hdr_len %u", h.gso_size, h.hdr_len);
+    h = header_of(USERNET_LARGE_MAX, 0x86dd, (struct usernet_offload){ 54, 16, 1428, 86 });
+    CHECK_U64(h.gso_type, VIRTIO_NET_HDR_GSO_TCPV6, "IPv6");
+}
+
+static void send_with_header(struct netdev *nd, struct virtio_net_hdr_v1 h, size_t len)
+{
+    static uint8_t frame[USERNET_LARGE_MAX + 1];
+    struct iovec iov[2] = { { &h, sizeof(h) }, { frame, len } };
+
+    atomic_store(&g_next_in_ms, 3600 * 1000);
+    CHECK_U64(netdev_send(nd, 0, iov, 2), VMM_OK, "netdev_send");
+    wait_for(&g_asked, "the question for the next moment after a frame");
+    CHECK_U64(g_in_len, len, "length");
+}
+
+static void case_header_in(struct netdev *nd)
+{
+    T_CASE("offload: the stack is told what the guest has left to it");
+    /* 没有 NEEDS_CSUM 或者 gso_type 时，别的字段没有意义 */
+    send_with_header(nd, (struct virtio_net_hdr_v1){ .gso_size = 9, .csum_start = 9 }, 60);
+    CHECK(!g_in_todo.csum_start && !g_in_todo.gso_size, "nothing left");
+    send_with_header(nd, (struct virtio_net_hdr_v1){
+        .flags = VIRTIO_NET_HDR_F_NEEDS_CSUM, .csum_start = 34, .csum_offset = 6 }, 1514);
+    CHECK(g_in_todo.csum_start == 34 && g_in_todo.csum_offset == 6 && !g_in_todo.gso_size,
+          "checksum");
+    send_with_header(nd, (struct virtio_net_hdr_v1){
+        .flags = VIRTIO_NET_HDR_F_NEEDS_CSUM, .csum_start = 34, .csum_offset = 16,
+        .gso_type = VIRTIO_NET_HDR_GSO_TCPV4, .gso_size = 1448, .hdr_len = 66 }, USERNET_LARGE_MAX);
+    CHECK(g_in_todo.gso_size == 1448 && g_in_todo.hdr_len == 66, "segments");
+    send_with_header(nd, (struct virtio_net_hdr_v1){ 0 }, USERNET_LARGE_MAX + 1);
+}
+
+static void case_offload(void)
+{
+    static const struct netdev_frontend fe = { .receive = take_frame, .vnet_hdr = true };
+    static const struct { unsigned tun, stack; } flags[] = {
+        { TUN_F_CSUM, USERNET_CSUM },
+        { TUN_F_CSUM | TUN_F_TSO4, USERNET_CSUM | USERNET_TSO4 },
+        { TUN_F_CSUM | TUN_F_TSO6, USERNET_CSUM | USERNET_TSO6 },
+        { 0, 0 },
+    };
+    static struct event_loop loop;
+    struct netdev *nd = NULL;
+    size_t i;
+
+    T_CASE("offload: the front end decides what the stack may leave to the guest");
+    if (netdev_parse("user,id=n0", &nd) != VMM_OK || evl_init(&loop) != VMM_OK)
+        exit(2);
+    netdev_set_frontend(nd, &fe, NULL);
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    CHECK(netdev_has_offload(nd), "no offload");
+    for (i = 0; i < sizeof(flags) / sizeof(flags[0]); i++) {
+        CHECK_U64(netdev_set_offload(nd, flags[i].tun), VMM_OK, "set");
+        CHECK_U64(g_allowed, flags[i].stack, "TUN_F 0x%x", flags[i].tun);
+    }
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
+    case_header_out();
+    case_header_in(nd);
+    evl_stop(&loop);
+    netdev_close(nd);
+    evl_destroy(&loop);
+    free(nd);
+}
+
+/* 事件循环不运行，没有人取走帧，能写进去的就是网线装得下的 */
+static void case_wire(void)
+{
+    static const struct netdev_frontend fe = { .receive = take_frame, .vnet_hdr = true };
+    /* 对方按 MSS 1448 能发的最长的帧，窗口里最后还剩一点零头，又是一帧 */
+    enum { DATA = 44 * 1448 };
+    static uint8_t frame[66 + DATA];
+    struct virtio_net_hdr_v1 h = { .gso_type = VIRTIO_NET_HDR_GSO_TCPV4, .gso_size = 1448 };
+    const struct usernet_offload todo = { 34, 16, 1448, 66 };
+    struct iovec iov[2] = { { &h, sizeof(h) }, { frame, sizeof(frame) } };
+    static struct event_loop loop;
+    struct netdev *nd = NULL;
+    size_t sent;
+
+    T_CASE("link: a whole window fits in both directions");
+    if (netdev_parse("user,id=n0", &nd) != VMM_OK || evl_init(&loop) != VMM_OK)
+        exit(2);
+    netdev_set_frontend(nd, &fe, NULL);
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    for (sent = 0; sent < USERNET_WINDOW; sent += DATA)
+        CHECK_U64(netdev_send(nd, 0, iov, 2), VMM_OK, "from the guest, after %zu bytes", sent);
+    for (sent = 0; sent < USERNET_WINDOW; sent += DATA)
+        CHECK(g_ops->output(g_opaque, frame, sizeof(frame), &todo), "to the guest, after %zu bytes", sent);
+    netdev_close(nd);
+    evl_destroy(&loop);
+    free(nd);
+}
+
+/* ------------------------------------------------------------------ */
 /* 别的线程交来的事                                                    */
 /* ------------------------------------------------------------------ */
 
@@ -404,6 +561,7 @@ int main(int argc, char **argv)
     sem_init(&g_expire, 0, 0);
     sem_init(&g_sent_all, 0, 0);
     sem_init(&g_job_done, 0, 0);
+    sem_init(&g_got_out, 0, 0);
 
     T_CASE("timer: the stack is called when the moment it waits for has come");
     CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "parse");
@@ -440,6 +598,8 @@ int main(int argc, char **argv)
     evl_destroy(&loop);
     free(nd);
     case_trace();
+    case_offload();
+    case_wire();
     case_jobs();
     return T_SUMMARY();
 }

@@ -259,6 +259,17 @@ def un_outside(event, data=b"", index=0, host=15, addr=(127, 0, 0, 1), port=5000
                      struct.pack(">HHH", port, gport, 0) + data)
 
 
+def un_offloaded(seed):
+    """同样的一串记录，两边都把校验和与分段留给对方。"""
+    out, at = b"", 0
+    while at < len(seed):
+        flags, length = struct.unpack_from("<BH", seed, at)
+        end = at + 3 + (length & 0x3fff)
+        out += struct.pack("<BH", flags, length | 0x4000) + seed[at + 3:end]
+        at = end
+    return out
+
+
 def un_connect(seq=1000, options=b"\x02\x04\x05\xb4\x01\x03\x03\x07", room=0xffff, **kw):
     """一条走完握手的连接，两个方向都有 room 字节可以传。"""
     return (un_tcp(TH_SYN, seq=seq, options=options, relative=False, **kw) +
@@ -566,6 +577,14 @@ def main():
         un_udp(9, b"question") + un_tcp(TH_SYN, dst=(10, 0, 2, 2)) +
         un_outside(UN_LOOPBACK, host=1) + un_udp(9, b"question"))
     seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
+
+    # guest 不自己分段时，一帧里的数据比一个段多得多，窗口也一次给够
+    seeds[os.path.join(un_dir, "tcp_large")] = un_offloaded(
+        un_arp(1) + un_connect() + un_tcp(TH_ACK, data=16000) + un_tcp(TH_ACK, seq=100, data=16000) +
+        un_tcp(fin, data=9000) + un_stream(UN_READABLE, 0xffff) + un_tcp(TH_ACK) +
+        un_stream(UN_READABLE, 0xffff) + un_tcp(TH_ACK) + un_stream(UN_EOF) + un_tcp(TH_ACK))
+    for path in [p for p in seeds if os.path.basename(p).startswith("tcp_") and p.startswith(un_dir)]:
+        seeds[path + "_offload"] = un_offloaded(seeds[path])
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
     here = os.path.dirname(os.path.abspath(__file__))

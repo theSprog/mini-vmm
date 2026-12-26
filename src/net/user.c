@@ -16,6 +16,7 @@
  * 协议栈和外面的主机之间是 host 的 socket（net/user_sockets.h），也登记在同一个事件循环里。它要
  * 等的时刻由一个 timerfd 报告，别的线程要它做的事（net/user.h）由一个 eventfd 报告。
  */
+#include <endian.h>
 #include <errno.h>
 #include <stdlib.h>
 #include <string.h>
@@ -24,6 +25,8 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
+#include <linux/if_ether.h>
+#include <linux/if_tun.h>
 #include <linux/virtio_net.h>
 
 #include "vmm.h"
@@ -53,7 +56,7 @@ struct netdev_user {
     size_t          hdr_len;    /* 每帧前面 virtio 网络头的长度，没有时是 0 */
     /* 比最长的帧多一个字节：读满了就说明帧太长，协议栈会按长度丢掉它。网络头的长度是 4 的
      * 倍数，所以有没有它都不影响帧的对齐 */
-    _Alignas(4) uint8_t buf[USERNET_FRAME_ALIGN + NETDEV_VNET_HDR_LEN + USERNET_FRAME_MAX + 1];
+    _Alignas(4) uint8_t buf[USERNET_FRAME_ALIGN + NETDEV_VNET_HDR_LEN + USERNET_LARGE_MAX + 1];
 };
 
 /* 打开着的。只在启动之前、停止之后和主循环的线程上访问 */
@@ -111,13 +114,45 @@ static int user_parse(struct netdev *nd, const struct opts *o)
                      sizeof(nd->user_opts.trace_path));
 }
 
-/* 协议栈生成了一帧。校验和总是已经算好、长度不超过 MTU，所以网络头全 0 就对 */
-static bool user_output(void *opaque, const uint8_t *frame, size_t len)
+static struct virtio_net_hdr_v1 vnet_header(const struct usernet_offload *todo,
+                                            const uint8_t *frame)
 {
-    static const struct virtio_net_hdr_v1 no_offload;
+    const bool v4 = ((const struct ethhdr *)frame)->h_proto == htons(ETH_P_IP);
+
+    return (struct virtio_net_hdr_v1){
+        .flags = todo->csum_start ? VIRTIO_NET_HDR_F_NEEDS_CSUM : 0,
+        .csum_start = htole16(todo->csum_start),
+        .csum_offset = htole16(todo->csum_offset),
+        .gso_type = !todo->gso_size ? VIRTIO_NET_HDR_GSO_NONE :
+                    v4 ? VIRTIO_NET_HDR_GSO_TCPV4 : VIRTIO_NET_HDR_GSO_TCPV6,
+        .gso_size = htole16(todo->gso_size),
+        .hdr_len = htole16(todo->hdr_len),
+    };
+}
+
+static struct usernet_offload vnet_offload(const struct virtio_net_hdr_v1 *h)
+{
+    struct usernet_offload todo = { 0 };
+
+    if (h->flags & VIRTIO_NET_HDR_F_NEEDS_CSUM) {
+        todo.csum_start = le16toh(h->csum_start);
+        todo.csum_offset = le16toh(h->csum_offset);
+    }
+    if (h->gso_type != VIRTIO_NET_HDR_GSO_NONE) {
+        todo.gso_size = le16toh(h->gso_size);
+        todo.hdr_len = le16toh(h->hdr_len);
+    }
+    return todo;
+}
+
+/* 协议栈生成了一帧。前端没有要网络头的话，也就没有允许过协议栈留下什么 */
+static bool user_output(void *opaque, const uint8_t *frame, size_t len,
+                        const struct usernet_offload *todo)
+{
+    struct virtio_net_hdr_v1 h = vnet_header(todo, frame);
     struct netdev_user *u = opaque;
     struct iovec iov[2] = {
-        { (void *)&no_offload, u->hdr_len },
+        { &h, u->hdr_len },
         { (void *)frame, len },
     };
 
@@ -220,6 +255,8 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
 {
     struct netdev_user *u = opaque;
     uint8_t *start = u->buf + USERNET_FRAME_ALIGN;
+    struct virtio_net_hdr_v1 h = { 0 };
+    struct usernet_offload todo;
     ssize_t n;
     int i;
 
@@ -235,10 +272,12 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
                 vmm_warn("netdev %s: read from the NIC: %s", u->id, strerror(errno));
             break;
         }
-        /* 前端登记了要网络头，每帧就一定带着它。没有给 guest 任何 offload，里面没有要做的事 */
+        /* 前端登记了要网络头，每帧就一定带着它，里面的内容前端检查过 */
         if ((size_t)n < u->hdr_len)
             continue;
-        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);
+        memcpy(&h, start, u->hdr_len);
+        todo = vnet_offload(&h);
+        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len, &todo);
     }
     user_flush(u);
 }
@@ -358,6 +397,31 @@ static int user_configure(struct netdev_user *u, const char *congestion, const c
     return VMM_OK;
 }
 
+/* 网线两端各能攒下多少还没有被读走的字节。TCP 的对方会一口气发满整个窗口，装不下的帧就丢了，而一个大帧里有
+ * 几十个段。没有特权时最多能要到 net.core.wmem_max，它默认就是下面这么多。内核给的是要的
+ * 两倍，多出来的用来记每一帧自己的开销 */
+#define WIRE_BYTES  212992
+
+_Static_assert(2 * WIRE_BYTES > USERNET_WINDOW, "a whole window fits");
+
+static int make_wire(const struct netdev_user *u, int sv[2])
+{
+    const int size = WIRE_BYTES;
+
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
+        vmm_err("netdev %s: socketpair: %s", u->id, strerror(errno));
+        return VMM_ERR_SYS;
+    }
+    if (setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0 ||
+        setsockopt(sv[1], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0) {
+        vmm_err("netdev %s: SO_SNDBUF: %s", u->id, strerror(errno));
+        close(sv[0]);
+        close(sv[1]);
+        return VMM_ERR_SYS;
+    }
+    return VMM_OK;
+}
+
 /* 失败时已经登记的不用去掉：打开失败时整个 VMM 不会启动，事件循环不会运行 */
 static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_fd)
 {
@@ -374,10 +438,9 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
         vmm_err("netdev %s: timerfd or eventfd: %s", u->id, strerror(errno));
         return VMM_ERR_SYS;
     }
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
-        vmm_err("netdev %s: socketpair: %s", u->id, strerror(errno));
-        return VMM_ERR_SYS;
-    }
+    r = make_wire(u, sv);
+    if (r != VMM_OK)
+        return r;
     u->fd = sv[1];
     r = evl_add(loop, u->timer_fd, EPOLLIN, user_on_timer, u);
     if (r == VMM_OK)
@@ -389,6 +452,15 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
         return r;
     }
     *nic_fd = sv[0];
+    return VMM_OK;
+}
+
+/* tun_flags 说的是前端收得下什么，它发来的不用商量：协议栈反正要把数据接回字节流 */
+static int user_set_offload(struct netdev *nd, unsigned tun_flags)
+{
+    usernet_set_offload(nd->user_stack->stack, (tun_flags & TUN_F_CSUM ? USERNET_CSUM : 0) |
+                                               (tun_flags & TUN_F_TSO4 ? USERNET_TSO4 : 0) |
+                                               (tun_flags & TUN_F_TSO6 ? USERNET_TSO6 : 0));
     return VMM_OK;
 }
 
@@ -492,5 +564,6 @@ const struct netdev_ops netdev_user_ops = {
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,
+    .set_offload = user_set_offload,
     .close = user_close,
 };

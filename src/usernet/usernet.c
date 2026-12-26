@@ -79,9 +79,18 @@ void usernet_expire(struct usernet *un)
     usernet_flush(un);
 }
 
-void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
+void usernet_set_offload(struct usernet *un, unsigned allowed)
 {
-    un_eth_input(un, (struct rx_pkt){ .data = frame, .len = len });
+    un->offload = allowed;
+}
+
+void usernet_input(struct usernet *un, const uint8_t *frame, size_t len,
+                   const struct usernet_offload *todo)
+{
+    /* 剩下的几项用不着：TCP 的数据不管分没分段都接在字节流后面，要补做校验和时才需要知道位置 */
+    const struct rx_pkt p = { .data = frame, .len = len, .unsummed = todo->csum_start };
+
+    un_eth_input(un, p, todo->gso_size ? USERNET_LARGE_MAX : USERNET_FRAME_MAX);
 }
 
 void usernet_report(const struct usernet *un, FILE *f)
@@ -135,6 +144,19 @@ void *tx_push(struct tx_pkt *p, size_t n)
     p->data -= n;
     p->len += n;
     return p->data;
+}
+
+void tx_copy(struct tx_pkt *to, const struct tx_pkt *from)
+{
+    tx_init(to);
+    to->data = to->buf + (from->data - from->buf);
+    to->len = from->len;
+    memcpy(to->data, from->data, from->len);
+    if (from->unsummed)
+        to->unsummed = to->buf + (from->unsummed - from->buf);
+    to->csum_offset = from->csum_offset;
+    to->gso_size = from->gso_size;
+    to->gso_hdr_len = from->gso_hdr_len;
 }
 
 /* 按本机字节序读每个 16 位字也能得到正确的结果（RFC 1071 第 2 节 (B)）：交换每个字的两个字节，

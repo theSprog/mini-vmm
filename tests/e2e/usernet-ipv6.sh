@@ -230,10 +230,11 @@ expect_rc 0
 expect_re "$FAR6\.$ECHO_PORT > $GUEST_IP6\.[0-9]+: \[udp sum ok\]"
 expect_re "\[icmp6 sum ok\] ICMP6, router advertisement"
 expect_re "\[icmp6 sum ok\] ICMP6, neighbor advertisement"
-expect_re "cksum 0x[0-9a-f]+ \(correct\)"
-expect_not "bad (udp|icmp6) cksum"
-expect_not "incorrect"
+expect_not "bad icmp6 cksum"
 expect_not "truncated"
+# TCP 的校验和留给了网卡；ICMPv6 错误里引用的是 guest 的原包，它的校验和也一样
+CUR_OUT="$(tcpdump -nn -vv -r "$WORK/n0.pcap" "ip6 and udp and not ether src $MAC" 2>&1)"
+expect_not "bad udp cksum"
 end_case
 }
 

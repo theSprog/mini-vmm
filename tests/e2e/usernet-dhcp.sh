@@ -113,10 +113,12 @@ CUR_OUT="$(tcpdump -nn -e -vv -r "$WORK/$2.pcap" 2>&1)"
 CUR_RC=$?
 expect_rc 0
 expect_re "$GATEWAY\.67 > .*\[udp sum ok\] BOOTP/DHCP, Reply"
-expect_not "bad udp cksum"
 expect_not "wrong icmp cksum"
 expect_not "truncated"
 expect_not "invalid"
+# guest 的校验和可能留给了网卡
+CUR_OUT="$(tcpdump -nn -vv -r "$WORK/$2.pcap" "udp and src $GATEWAY" 2>&1)"
+expect_not "bad udp cksum"
 end_case
 }
 

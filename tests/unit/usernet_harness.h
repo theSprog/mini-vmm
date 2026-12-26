@@ -70,30 +70,110 @@ static inline void check_addr(struct in6_addr got, struct in6_addr want, const c
 /* 替身：guest 一侧的输出                                              */
 /* ------------------------------------------------------------------ */
 
-#define MAX_OUT  128                /* 最长的 UDP 数据报分成 45 片，一个 TCP 窗口有 90 段 */
+#define MAX_OUT  256                /* 放得下整个 TCP 窗口切成的段 */
 
+/* 线上的帧：协议栈留下的事已经由 finish_frame 做完，所以检查它们的代码不用知道有没有 offload */
 static struct {
     size_t  len;
     uint8_t data[USERNET_FRAME_MAX];
 } g_out[MAX_OUT];
 static unsigned g_nr_out;
+/* 协议栈实际交出来的帧 */
+static struct {
+    size_t                 len;
+    struct usernet_offload todo;
+} g_raw[MAX_OUT];
+static unsigned g_nr_raw;
+static unsigned g_offload;              /* fresh 交给 usernet_set_offload 的 */
 static unsigned g_out_room = UINT_MAX;  /* guest 还收得下多少帧 */
 static struct usernet *g_un;
 static uint64_t g_before[USERNET_NR_COUNTERS];
 
-static inline bool record_output(void *opaque, const uint8_t *frame, size_t len)
+static inline uint16_t ref_sum(uint32_t sum, const uint8_t *p, size_t len);
+
+static inline void record_frame(const uint8_t *frame, size_t len)
+{
+    CHECK(len >= 60 && len <= USERNET_FRAME_MAX, "output of %zu bytes", len);
+    if (g_nr_out < MAX_OUT && len <= USERNET_FRAME_MAX) {
+        memcpy(g_out[g_nr_out].data, frame, len);
+        g_out[g_nr_out].len = len;
+    }
+    g_nr_out++;
+}
+
+static inline void store16(uint8_t *p, size_t v)
+{
+    p[0] = (uint8_t)(v >> 8);
+    p[1] = (uint8_t)v;
+}
+
+/* 扮演带 offload 的网卡：把一帧切成段，每一段改好长度、序号、标志和校验和（VirtIO 1.x 5.1.6.2）。没有
+ * 数据的也走这里，算是一段。上层的校验和包括伪首部，里面的长度变了，所以重新算，不用帧里已有的和 */
+static inline void finish_frame(const uint8_t *frame, size_t len, const struct usernet_offload *todo)
+{
+    const size_t ip = 14, tcp = todo->csum_start, hdr = tcp + (frame[tcp + 12] >> 4) * 4u;
+    const bool v4 = frame[ip] >> 4 == 4;
+    const size_t end = v4 ? ip + (size_t)(frame[ip + 2] << 8 | frame[ip + 3])
+                          : tcp + (size_t)(frame[ip + 4] << 8 | frame[ip + 5]);
+    const size_t mss = todo->gso_size ? todo->gso_size : end - hdr;
+    size_t off = 0, n;
+    uint32_t pseudo = (uint32_t)(6 + end - tcp);
+
+    CHECK(tcp == ip + (v4 ? 20 : 40) && end <= len && hdr <= end, "TCP header at %zu of %zu", tcp, len);
+    CHECK_U64(todo->hdr_len, todo->gso_size ? hdr : 0, "hdr_len");
+    /* 只补做校验和的网卡不看首部，从 csum_start 加到底就算完，所以伪首部的和要已经在那里 */
+    pseudo = v4 ? ref_sum(pseudo, frame + ip + 12, 8) : ref_sum(pseudo, frame + ip + 8, 32);
+    CHECK_U64((unsigned)(frame[tcp + todo->csum_offset] << 8 | frame[tcp + todo->csum_offset + 1]), pseudo,
+              "sum of the pseudo header");
+    do {
+        uint8_t f[USERNET_FRAME_MAX] = { 0 };
+        uint32_t seq, sum;
+
+        n = end - hdr - off < mss ? end - hdr - off : mss;
+        CHECK(hdr + n <= sizeof(f), "a segment of %zu bytes", hdr + n);
+        if (hdr + n > sizeof(f))
+            return;
+        memcpy(f, frame, hdr);
+        memcpy(f + hdr, frame + hdr + off, n);
+        memcpy(&seq, f + tcp + 4, 4);
+        seq = htonl(ntohl(seq) + (uint32_t)off);
+        memcpy(f + tcp + 4, &seq, 4);
+        if (hdr + off + n < end)
+            f[tcp + 13] &= (uint8_t)~9;             /* FIN 和 PSH 只属于最后一段 */
+        sum = (uint32_t)(6 + hdr - tcp + n);
+        if (v4) {
+            store16(f + ip + 2, hdr - ip + n);
+            store16(f + ip + 10, 0);
+            store16(f + ip + 10, (uint16_t)~ref_sum(0, f + ip, 20));
+            sum = ref_sum(sum, f + ip + 12, 8);
+        } else {
+            store16(f + ip + 4, hdr - tcp + n);
+            sum = ref_sum(sum, f + ip + 8, 32);
+        }
+        store16(f + tcp + todo->csum_offset, 0);
+        store16(f + tcp + todo->csum_offset, (uint16_t)~ref_sum(sum, f + tcp, hdr - tcp + n));
+        record_frame(f, hdr + n < 60 ? 60 : hdr + n);
+        off += n;
+    } while (hdr + off < end);
+}
+
+static inline bool record_output(void *opaque, const uint8_t *frame, size_t len,
+                                 const struct usernet_offload *todo)
 {
     CHECK_PTR(opaque, g_out, "opaque");
     if (!g_out_room)
         return false;
     if (g_out_room != UINT_MAX)
         g_out_room--;
-    CHECK(len >= 60 && len <= USERNET_FRAME_MAX, "output of %zu bytes", len);
-    if (g_nr_out < MAX_OUT) {
-        memcpy(g_out[g_nr_out].data, frame, len);
-        g_out[g_nr_out].len = len;
+    if (g_nr_raw < MAX_OUT) {
+        g_raw[g_nr_raw].len = len;
+        g_raw[g_nr_raw].todo = *todo;
     }
-    g_nr_out++;
+    g_nr_raw++;
+    if (todo->csum_start)
+        finish_frame(frame, len, todo);
+    else
+        record_frame(frame, len);
     return true;
 }
 
@@ -294,6 +374,7 @@ static inline void fresh(void)
     g_send_result = g_connect_error = 0;
     g_send_mtu = 0;
     g_resolver = V4(203, 0, 113, 53);
+    usernet_set_offload(g_un, g_offload);
     usernet_set_time(g_un, START_MS);
 }
 
@@ -304,11 +385,14 @@ static inline void begin(void)
 
     for (c = 0; c < USERNET_NR_COUNTERS; c++)
         g_before[c] = usernet_counter(g_un, c);
-    g_nr_out = 0;
+    g_nr_out = g_nr_raw = 0;
     g_sent.nr = 0;
 }
 
-static inline void input(const uint8_t *frame, size_t len)
+__attribute__((unused))
+static const struct usernet_offload g_nothing_to_do;
+
+static inline void input_todo(const uint8_t *frame, size_t len, const struct usernet_offload *todo)
 {
     uint8_t *mem = malloc(USERNET_FRAME_ALIGN + len);
 
@@ -316,9 +400,14 @@ static inline void input(const uint8_t *frame, size_t len)
         exit(2);
     begin();
     memcpy(mem + USERNET_FRAME_ALIGN, frame, len);
-    usernet_input(g_un, mem + USERNET_FRAME_ALIGN, len);
+    usernet_input(g_un, mem + USERNET_FRAME_ALIGN, len, todo);
     free(mem);
     usernet_flush(g_un);
+}
+
+static inline void input(const uint8_t *frame, size_t len)
+{
+    input_todo(frame, len, &g_nothing_to_do);
 }
 
 #define INPUT(f)  input(f, sizeof(f))
@@ -382,7 +471,7 @@ static inline void expect_sent(struct in6_addr addr, uint16_t port, const void *
 /* 改帧                                                                */
 /* ------------------------------------------------------------------ */
 
-static uint8_t g_f[USERNET_FRAME_MAX + 1];
+static uint8_t g_f[USERNET_LARGE_MAX + 1];
 static size_t g_len;
 
 static inline void base(const uint8_t *frame, size_t len)

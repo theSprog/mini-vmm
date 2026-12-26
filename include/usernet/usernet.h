@@ -46,8 +46,15 @@
 #include <netinet/in.h>
 #include <linux/if_ether.h>
 
-/* 收发的帧最长这么多字节，不含 FCS：1500 字节的 MTU 加以太网头 */
+/* 线上的帧最长这么多字节，不含 FCS：1500 字节的 MTU 加以太网头 */
 #define USERNET_FRAME_MAX   ETH_FRAME_LEN
+/* 还没有切成段的帧最长这么多：IP 首部里的长度字段只有 16 位 */
+#define USERNET_LARGE_MAX   (ETH_HLEN + UINT16_MAX)
+
+/* 一条 TCP 连接的每个方向最多有这么多字节在路上。只要放得下几个大段，两边就不用每发一帧都停下来等对方。
+ * 发送者会一口气发满，所以调用者的网线每个方向都要装得下这么多，否则就整帧地丢，丢一个大段就是几十个小段；
+ * 这也是它不再大一些的原因 */
+#define USERNET_WINDOW      (256u * 1024)
 
 /* usernet_input 要求帧的起始地址除以 4 余 2。以太网头有 14 个字节，这样排在它后面的 IP 首部
  * 正好对齐到 4，里面的 32 位字段可以直接读 */
@@ -197,11 +204,26 @@ struct usernet_tcp_sample {
     unsigned    rto_ms;
 };
 
+/* 一帧里留给接收者做的事。网线是虚拟的：帧在两边的内存之间传递，不会出错，也没有长度的限制，所以给每个包
+ * 算校验和、再由对方验算一遍，把数据切成 1500 字节的段、再由对方拼起来，都是白费工夫。发送者可以不做，写在
+ * 这里；帧真的要上线路时，由那时的网卡或者内核补做。全是 0 表示没有这样的事。
+ *
+ * 各项和 virtio 网络头（struct virtio_net_hdr_v1）里的同名，单位是字节，位置从以太网头算起 */
+struct usernet_offload {
+    /* 不为 0：从 csum_start 到末尾的校验和还没有算。结果应该写在 csum_start + csum_offset，那里现在是
+     * 伪首部的和 */
+    uint16_t csum_start, csum_offset;
+    /* 不为 0：里面有几个 TCP 段还没有切开，整帧可以比 MTU 长。前 hdr_len 个字节是首部，后面的数据每
+     * gso_size 个字节是一段。这时校验和一定也没有算 */
+    uint16_t gso_size, hdr_len;
+};
+
 /* 协议栈要调用者做的事。都在调用协议栈的函数期间被调用，不能在里面再调用协议栈 */
 struct usernet_ops {
-    /* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了；等到又能收时
+    /* 送出一帧，frame 和 todo 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了；等到又能收时
      * 调用一次 usernet_flush，TCP 会接着发 */
-    bool (*output)(void *opaque, const uint8_t *frame, size_t len);
+    bool (*output)(void *opaque, const uint8_t *frame, size_t len,
+                   const struct usernet_offload *todo);
     /* 为 flow 开一个数据报 socket，发往 to 那种 IP 的地址，protocol 是 IPPROTO_UDP、IPPROTO_ICMP 或
      * IPPROTO_ICMPV6。之后这个 socket 上
      * 来的东西带着 flow 交给 usernet_flow_input 和 usernet_flow_error。开不了时返回 NULL */
@@ -242,6 +264,13 @@ void usernet_destroy(struct usernet *un);
 /* guest 能不能经网关的地址访问 host 的环回地址，一开始能。只影响之后的连接和数据报 */
 void usernet_set_host_loopback(struct usernet *un, bool allowed);
 
+/* 从现在起 output 的帧可以留下哪些事，USERNET_CSUM 等的组合，一开始是 0。分段要和 USERNET_CSUM 一起给。
+ * 这是唯一可以在别的线程上调用的函数，因为 guest 随时可能改主意；同时正在生成的几帧可能还是原来的样子 */
+#define USERNET_CSUM  1u        /* TCP 的校验和 */
+#define USERNET_TSO4  2u        /* IPv4 上的 TCP 分段 */
+#define USERNET_TSO6  4u
+void usernet_set_offload(struct usernet *un, unsigned allowed);
+
 /* 告诉协议栈现在的时间，单位毫秒，只能不变或增加，从哪里算起都行。调用下面任何一个 usernet_
  * 函数输入一批东西之前调用一次 */
 void usernet_set_time(struct usernet *un, uint64_t now_ms);
@@ -256,8 +285,10 @@ void usernet_expire(struct usernet *un);
  * 只需要一个确认、一次读写 */
 void usernet_flush(struct usernet *un);
 
-/* guest 发来一帧。TCP 以外的回应在返回之前就经 output 送出 */
-void usernet_input(struct usernet *un, const uint8_t *frame, size_t len);
+/* guest 发来一帧，todo 是它留下没有做的事。这里总是接受，不管 usernet_set_offload。TCP 以外的回应在返回之前
+ * 就经 output 送出 */
+void usernet_input(struct usernet *un, const uint8_t *frame, size_t len,
+                   const struct usernet_offload *todo);
 
 /* flow 的 socket 收到了一个数据报，或者一条差错消息 */
 void usernet_flow_input(struct usernet *un, struct usernet_flow *flow,

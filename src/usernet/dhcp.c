@@ -153,9 +153,9 @@ static bool parse(struct dhcp_request *r, struct rx_pkt p)
     /* 次序由 RFC 2131 4.1 规定：先读完选项字段，才知道另外两个字段里是不是也有 */
     return parse_options(r, p) &&
            (!(r->overload & OVERLOAD_FILE) ||
-            parse_options(r, (struct rx_pkt){ m->file, sizeof(m->file) })) &&
+            parse_options(r, (struct rx_pkt){ .data = m->file, .len = sizeof(m->file) })) &&
            (!(r->overload & OVERLOAD_SNAME) ||
-            parse_options(r, (struct rx_pkt){ m->sname, sizeof(m->sname) }));
+            parse_options(r, (struct rx_pkt){ .data = m->sname, .len = sizeof(m->sname) }));
 }
 
 /* ------------------------------------------------------------------ */

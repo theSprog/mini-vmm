@@ -36,9 +36,9 @@
 
 /* 每个方向一个，2 的幂。窗口最大就是它，要装得下一个往返时间里能到的数据；guest 和这里只隔一根
  * 虚拟网线，外面那一段的往返时间由 host 内核的缓冲负责 */
-#define TCP_BUF_SIZE   (128u * 1024)
+#define TCP_BUF_SIZE   USERNET_WINDOW
 /* 首部里的窗口只有 16 位，右移这么多位才放得下 TCP_BUF_SIZE */
-#define TCP_WND_SHIFT  2
+#define TCP_WND_SHIFT  3
 
 _Static_assert(TCP_BUF_SIZE >> TCP_WND_SHIFT <= UINT16_MAX, "window field");
 
@@ -253,7 +253,7 @@ void tcp_abort(struct usernet *un, struct usernet_conn *c, bool tell_guest);
 
 /* seg 完成了握手，开始发送数据。snd_mss 和选项已经定了 */
 void tcp_recovery_start(struct usernet *un, struct usernet_conn *c, const struct tcp_seg *seg);
-/* 发出了 [seq, end)，会引来确认。fresh 表示是第一次发 */
+/* 发出了数据、SYN 或者 FIN，其中第一段到 end 为止，它会引来确认。fresh 表示是第一次发 */
 void tcp_sent(struct usernet *un, struct usernet_conn *c, uint32_t end, bool fresh);
 /* seg 确认了 acked 个字节（可以是 0），snd_una 已经更新，窗口还没有。same_window 见 RFC 5681 第 2 节
  * 对重复 ACK 的定义 */

@@ -154,7 +154,9 @@ void un_ipv6_upper(struct usernet *un, struct rx_pkt p, struct ip_info *ip, bool
                 return;
             }
         } else {
-            struct rx_pkt options = { (const uint8_t *)(e + 1), 6 + e->ip6e_len * 8u };
+            const struct rx_pkt options = {
+                .data = (const uint8_t *)(e + 1), .len = 6 + e->ip6e_len * 8u,
+            };
 
             if (!check_options(un, options, ip))
                 return;

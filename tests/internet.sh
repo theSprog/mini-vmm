@@ -151,6 +151,7 @@ s.serve_forever()" 2> /dev/null
 }
 
 # 启动 Arch：distro_guest 盘 网络后端的其余属性（空，或者以逗号开头） guest_shell.py 的步骤...
+# 网卡的型号由环境变量 DISTRO_NIC 决定，默认是 e1000
 distro_guest() {
     local disk="$1" props="$2" append
     shift 2
@@ -159,7 +160,7 @@ distro_guest() {
         --cmd "/usr/lib/systemd/systemd-networkd-wait-online --any -4 --timeout=60; echo ONLINE-RC-\$?" \
         "$@" --stop "exec systemctl poweroff" -- \
         "$VMM" --mode linux --smp 2 --mem 1G --device ahci,drive=d0 --drive "id=d0,file=$disk" \
-        --netdev "user,id=n0$props" --device e1000,netdev=n0 --initrd "$IMG/initramfs-linux.img" \
+        --netdev "user,id=n0$props" --device "${DISTRO_NIC:-e1000},netdev=n0" --initrd "$IMG/initramfs-linux.img" \
         --append "$append" "$IMG/vmlinuz-linux"
 }
 # ip netns exec 和 timeout 只能启动程序，用 bash -c 'distro_guest "$@"' 调用上面的函数

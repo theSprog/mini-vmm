@@ -38,7 +38,7 @@ MUTANTS = [
 
     # ---- 以太网 ----
     stack("too-long-accepted", "a frame longer than the MTU allows is dropped",
-          ETH, "!eth || frame_len > USERNET_FRAME_MAX", "!eth"),
+          ETH, "!eth || frame_len > max", "!eth"),
     stack("any-destination", "a frame to another address is not for the gateway",
           ETH, "    if (memcmp(eth->h_dest, un_gateway_mac, ETH_ALEN) &&\n", "    if (0 &&\n"),
     stack("broadcast-ignored", "ARP requests come as broadcasts",
@@ -140,10 +140,10 @@ MUTANTS = [
 
     # ---- user 后端 ----
     netdev("header-passed-to-stack", "the stack sees the frame without the virtio header",
-           USER, "usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);",
-           "usernet_input(u->stack, start, (size_t)n);"),
+           USER, "usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len, &todo);",
+           "usernet_input(u->stack, start, (size_t)n, &todo);"),
     netdev("header-not-added", "a front end with vnet_hdr expects the header",
-           USER, "        { (void *)&no_offload, u->hdr_len },\n", "        { (void *)&no_offload, 0 },\n"),
+           USER, "        { &h, u->hdr_len },\n", "        { &h, 0 },\n"),
     netdev("counters-not-reported", "the reason of a drop is visible at the end",
            USER, "t.s[0] ? t.s : \" no frames\"", "\" no frames\""),
     netdev("open-failure-leaks-back-end", "nothing stays open when the capture cannot start",
@@ -173,9 +173,6 @@ MUTANTS = [
            PCAP, "0xa1b23c4d", "0xa1b2c3d4"),
 
     # ---- 真实的 guest ----
-    e2e("guest-offloads-offered", "a guest with offloads sends partial checksums",
-        "src/virtio/net.c", "(netdev_has_offload(net) ? OFFERED_OFFLOADS : 0)", "OFFERED_OFFLOADS",
-        "：ping 通网关，MAC 是"),
     e2e("guest-mac-fixed", "Linux only takes frames for its own MAC address",
         NEIGH, "    memmove(e->mac, mac, ETH_ALEN);     /* mac 可能就是 e 里的 */\n",
         "    if (!e->resolved)\n        memmove(e->mac, mac, ETH_ALEN);\n",

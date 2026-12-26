@@ -18,7 +18,7 @@ static const struct udphdr *udp_pull_header(struct usernet *un, struct rx_pkt *p
     }
     /* 0 表示发送者没有算，算出来正好是 0 的，发送者会写成同样表示零的 0xffff。IPv6 的首部没有自己的校验
      * 和，全靠这里，所以不许不算 */
-    if ((udp->check || !addr_is_v4(ip->src)) &&
+    if (!whole.unsummed && (udp->check || !addr_is_v4(ip->src)) &&
         un_sum(un_sum_pseudo(ip->src, ip->dst, IPPROTO_UDP, len), udp, len) != 0xffff) {
         un_drop(un, UDP_BAD_CHECKSUM, "0x%04x", ntohs(udp->check));
         return NULL;

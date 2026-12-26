@@ -229,8 +229,8 @@ MUTANTS = [
 
     # ---- 定时器 ----
     timer("timer-not-armed", "nothing else wakes the stack up",
-          USER, "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n    user_flush(u);\n",
-          "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n    usernet_flush(u->stack);\n"),
+          USER, "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len, &todo);\n    }\n    user_flush(u);\n",
+          "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len, &todo);\n    }\n    usernet_flush(u->stack);\n"),
     timer("timer-not-rearmed", "a moment that was put off still comes",
           USER, "    usernet_expire(u->stack);\n    user_arm_timer(u);\n", "    usernet_expire(u->stack);\n"),
     timer("timer-keeps-first", "an input may bring the moment forward",
