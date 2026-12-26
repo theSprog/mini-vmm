@@ -82,6 +82,9 @@ SITE_LINE = re.compile(r"^(?:\s+|FAIL \[[^]]*\] )(\S+\.c:\d+): (.*)$", re.M)
 SUMMARY_LINE = re.compile(r"^  PASS (\d+)  FAIL (\d+)  SKIP (\d+)$", re.M)
 # e2e suite 多少秒没有输出算卡死，要长于 suite 里任何一步自己的时限
 SUITE_SILENCE = 450
+# gcc 的子进程或 gcc 自己被杀掉时，gcc 和 make 打印的话。SIGTERM 和 SIGKILL 不会是编译器自己
+# 出的错，多半是内存不够时有人在清理，和 mutant 的内容没有关系
+KILLED = re.compile(r"\b(?:Killed|Terminated)\b(?: signal terminated program .*)?$", re.M)
 FAILED_CASE = re.compile(r"^  - (.+)$", re.M)
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -105,10 +108,12 @@ NOTE
     <STATUS>\\t<set>/<name>\\t<breaks>\\t<detail>
   STATUS is CAUGHT, ESCAPED (all listed tests passed), STALE (the old text
   is not found exactly once in the source, or the suite does not contain the
-  case the mutant names), BUILD-FAIL (the mutant does not compile), BAD-RED (a
-  test failed without an assertion FAIL line, or an e2e suite exited non-zero
-  without its PASS/FAIL/SKIP summary) or WRONG-CASE (cases of an e2e suite
-  failed, but not the one the mutant names).
+  case the mutant names), BUILD-FAIL (the mutant does not compile), NOT-RUN
+  (the build was killed, most likely for lack of memory, which says nothing
+  about the mutant: run it again), BAD-RED (a test failed without an assertion
+  FAIL line, or an e2e suite exited non-zero without its PASS/FAIL/SKIP
+  summary) or WRONG-CASE (cases of an e2e suite failed, but not the one the
+  mutant names).
   With --repeat N every test runs N times, as many at a time as half of the
   free memory allows, on half as many CPUs, so that threads lose the CPU at
   odd moments. CAUGHT then needs one
@@ -128,6 +133,8 @@ NOTE
   E2e mutants run only when their
   set or name is given on the command line, or with --e2e; otherwise only
   their old text is checked, and a STALE one is still reported and fails.
+  Fewer than JOBS builds and tests run at a time when half of the free memory
+  is not enough for all of them.
   A baseline of the unpatched tree runs first: every listed unit test must
   pass, and every e2e suite must report FAIL 0 and SKIP 0 (a skipped case
   would let a mutant escape untested); otherwise the script stops with
@@ -335,6 +342,13 @@ def e2e_env() -> dict[str, str]:
     return env
 
 
+def build_failure(what: str, rc: int, out: str) -> Result:
+    if rc < 0 or (line := KILLED.search(out)):
+        return Result("NOT-RUN", f"{what}: the build was killed: "
+                                 + (f"signal {-rc}" if rc < 0 else line.group()))
+    return Result("BUILD-FAIL", f"{what}: {first_lines(out, 3)}")
+
+
 def build_vmm(tree: Path) -> tuple[int, str]:
     # e2e suite 除了 build/vmm 还会启动别的程序和裸 payload，和 make test 一样把它们都建出来
     b = subprocess.run(["make", "-s", "all"], cwd=tree, capture_output=True, text=True)
@@ -379,11 +393,15 @@ class Slots:
     EACH_MIB = 256
 
     def __init__(self, jobs: int, repeat: int) -> None:
+        fit = available_mib() // 2 // self.EACH_MIB
         self.prefix: list[str] = []
-        self.count = jobs
+        self.count = max(1, min(jobs, fit))
+        if self.count < jobs:
+            print(f"mutate.py: {self.count} jobs instead of {jobs}: not enough free memory",
+                  file=sys.stderr)
         if repeat > 1:
             cpus = sorted(os.sched_getaffinity(0))
-            self.count = max(4, min(2 * len(cpus), available_mib() // 2 // self.EACH_MIB))
+            self.count = max(4, min(2 * len(cpus), fit))
             # 每个 CPU 上两个测试：线程随时会被换下去，靠时序碰运气的测试才露得出来。至少两个
             # CPU，否则两个线程真正同时跑的情形就没有了
             self.prefix = ["taskset", "-c", ",".join(map(str, cpus[:self.count // 2]))]
@@ -429,15 +447,16 @@ def first_lines(text: str, n: int) -> str:
     return " | ".join(lines[:n])
 
 
-def run_e2e_mutant(m: Mutant, scratch: Path,
-                   suite_lock: threading.Lock) -> Result:
+def run_e2e_mutant(m: Mutant, scratch: Path, suite_lock: threading.Lock,
+                   slots: Slots) -> Result:
     tree = make_tree(scratch, m.id.replace("/", "__"), e2e=True)
     stale = apply(m, tree)
     if stale:
         return stale
-    rc, out = build_vmm(tree)
+    with slots.lock:
+        rc, out = build_vmm(tree)
     if rc:
-        return Result("BUILD-FAIL", f"build/vmm: {first_lines(out, 3)}")
+        return build_failure("build/vmm", rc, out)
     with suite_lock:
         rc, out = run_suite(tree, m.suite, stop_on_fail=m.case)
     summ = SUMMARY_LINE.findall(out)
@@ -483,7 +502,7 @@ def judge_mutant(m: Mutant, tree: Path, repeat: int, slots: Slots) -> Result:
         with slots.lock:
             rc, out = build_tests(tree, [t], 1)
         if rc:
-            return Result("BUILD-FAIL", f"{t}: {first_lines(out, 3)}")
+            return build_failure(t, rc, out)
         runs = run_repeatedly(tree, t, repeat, slots)
         red = [out for rc, out in runs if rc and FAIL_LINE.search(out)]
         if red:
@@ -551,7 +570,8 @@ def main() -> Exit:
     mode.add_argument("--stale", action="store_true",
                       help="only report mutants that no longer fit the source, and exit")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
-                    help="mutants built in parallel (default: CPU count)")
+                    help="mutants built in parallel, fewer when memory is short (default: "
+                         "CPU count)")
     ap.add_argument("--keep", action="store_true",
                     help="keep the scratch trees and print their location")
     ap.add_argument("--e2e", action="store_true",
@@ -608,8 +628,9 @@ def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
         base = baseline([t for m in to_run for t in m.tests],
                         [m.suite for m in to_run if m.e2e], scratch, args.jobs, args.repeat, slots)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock)
-                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep, args.repeat, slots)
+            futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock, slots)
+                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep,
+                                                       args.repeat, slots)
                        for m in to_run}
             # 进度按完成次序写到 stderr。只在最后输出的话，卡住的一轮和正常
             # 运行的一轮从外面看没有区别

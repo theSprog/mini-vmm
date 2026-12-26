@@ -83,7 +83,7 @@ local status id rest detail
 # 进度同时写进 suite 自己的输出：这一步要几分钟，一直不出声会被当成卡死
 out="$(set -o pipefail; python3 "$ROOT/tests/mutate.py" 2>&1 | tee >(cat >&2))"
 rc=$?
-if ! printf '%s\n' "$out" | grep -qP '^(CAUGHT|ESCAPED|STALE|BUILD-FAIL|BAD-RED)\t'; then
+if ! printf '%s\n' "$out" | grep -qP '^[A-Z-]+\t'; then
     CUR_NAME="tests/mutate.py"
     printf '%s->%s %s\n' "$C_CYA" "$C_RST" "$CUR_NAME"
     CUR_BAD=1
@@ -104,7 +104,7 @@ while IFS=$'\t' read -r status id rest detail; do
         CUR_BAD=1
     fi
     end_case
-done < <(printf '%s\n' "$out" | grep -P '^(CAUGHT|ESCAPED|STALE|BUILD-FAIL|BAD-RED)\t')
+done < <(printf '%s\n' "$out" | grep -P '^[A-Z-]+\t')
 
 }
 
