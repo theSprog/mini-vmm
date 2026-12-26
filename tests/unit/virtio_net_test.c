@@ -832,18 +832,36 @@ static void case_tx_full(void)
         CHECK(g_tx_len[i] == HDR + 100 && g_tx[i][HDR + 14] == i, "position %u: %zu bytes, frame %u",
               i, g_tx_len[i], g_tx[i][HDR + 14]);
 
-    T_CASE("transmit: a reset while the back end is full");
+    /* 后端只通知一次，这时清掉 Bus Master 的话，重新置位之后没有别的事件会再来 */
+    T_CASE("transmit: the back end has room again while Bus Master is off");
     g_tx_room = 0;
     c = chain(TXQ, "o72");
     put(&c, 0, &h, HDR);
     post(TXQ, &c);
     kick(TXQ);
     CHECK_U64(g_ntx, 8, "frames taken");
+    virtio_set_dma(&g_n.vd, false);
+    g_tx_room = ~0u;
+    virtio_net_tx_ready(&g_n, 0);
+    io_drain();
+    CHECK_U64(g_ntx, 8, "frames taken without Bus Master");
+    virtio_set_dma(&g_n.vd, true);
+    io_drain();
+    CHECK_U64(g_ntx, 9, "frames taken after Bus Master is on again");
+    CHECK_U64(used(TXQ)[1], 9, "buffers returned");
+
+    T_CASE("transmit: a reset while the back end is full");
+    g_tx_room = 0;
+    c = chain(TXQ, "o72");
+    put(&c, 0, &h, HDR);
+    post(TXQ, &c);
+    kick(TXQ);
+    CHECK_U64(g_ntx, 9, "frames taken");
     virtio_set_status(&g_n.vd, 0);
     g_tx_room = ~0u;
     virtio_net_tx_ready(&g_n, 0);
     io_drain();
-    CHECK_U64(g_ntx, 8, "a frame of the old driver was sent after the reset");
+    CHECK_U64(g_ntx, 9, "a frame of the old driver was sent after the reset");
 }
 
 static struct chain rx_post(const char *spec)

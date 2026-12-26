@@ -97,6 +97,14 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="dma-kick-lost",
+        breaks="a kick that came while Bus Master was off is made up for",
+        file=VIO,
+        old="            virtio_queue_rerun(vd, i);\n",
+        new="            ;\n",
+        tests=["virtio_net_test"],
+    ),
+    dict(
         name="suppression-ignored",
         breaks="2.7.7: the device honours NO_INTERRUPT and used_event",
         file=VIO,

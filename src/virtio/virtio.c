@@ -117,9 +117,15 @@ void virtio_data_error(struct virtio_dev *vd, const char *why)
 
 void virtio_set_dma(struct virtio_dev *vd, bool allowed)
 {
+    unsigned i;
+
     virtio_pause(vd);
     vd->dma_blocked = !allowed;
     virtio_resume(vd);
+    /* 关着的时候 kick 和后端的通知都被吃掉了，它们不会再来一次，所以每个队列都重新看一遍 */
+    for (i = 0; allowed && i < vd->nr_queues; i++)
+        if (vd->queues[i].enabled)
+            virtio_queue_rerun(vd, i);
 }
 
 /* ------------------------------------------------------------------ */

@@ -245,7 +245,8 @@ void virtio_reset(struct virtio_dev *vd);
 void virtio_pause(struct virtio_dev *vd);
 void virtio_resume(struct virtio_dev *vd);
 
-/* 设备能不能访问 guest 内存。返回时按旧值进行的访问都已结束 */
+/* 设备能不能访问 guest 内存。返回时按旧值进行的访问都已结束。不能访问时到来的 kick 不处理，恢复之后
+ * 补上 */
 void virtio_set_dma(struct virtio_dev *vd, bool allowed);
 
 /* ---- transport 把驱动的寄存器访问翻译成下面的调用 ---- */
