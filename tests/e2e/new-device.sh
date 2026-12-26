@@ -66,6 +66,8 @@ end_case
 
 head1 "编译和单元测试"
 
+# 测试由 make -jN 启动时，外层 make 的任务槽经环境变量传进来，这里的 make 用不上它，会为此打印一行警告
+unset MAKEFLAGS MFLAGS
 run_case "没有编译警告" make -s --no-print-directory -C "$TREE" -j4 build/vmm build/tests/my_gpu_test
 expect_rc 0
 expect_test "the compiler printed something" -z "$CUR_OUT"
