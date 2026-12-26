@@ -26,7 +26,7 @@ mount -t 9p -o trans=virtio,version=9p2000.L,cache=mmap workloads /workloads    
 | 阶段 | 目录 | 做什么 | 主要用到的内核部分 |
 |---|---|---|---|
 | 1 | `mini-docker` | 单机容器运行时，自带 PID 1 | 进程和信号、namespace、cgroup v2、overlayfs、seccomp 与能力 |
-| 2 | `mini-switch` | 容器和虚拟机的网络：用 netlink 建网桥和 veth，用户态交换机，再把转发搬进 tc 和 XDP，跨机走 VXLAN | netlink、网桥、netfilter、tc、XDP、AF_XDP、GRO/GSO |
+| 2 | `mini-switch` | 容器和虚拟机的网络：用 netlink 建网桥和 veth，用户态交换机和路由器，再把转发搬进 tc 和 XDP，跨机走 VXLAN | netlink、网桥、netfilter、tc、XDP、AF_XDP、GRO/GSO |
 | 3 | `mini-fuse` | 用户态文件系统，用来按需加载容器镜像：容器先启动，读到哪个文件再取哪个 | VFS、FUSE、页缓存与回写、passthrough |
 | 4 | `mini-storage` | 容器的卷：用户态块设备，快照，多副本 | ublk、io_uring、块层、文件系统、回写 |
 | 5 | `mini-cloud` | 把容器安排到各台机器上，限额、超卖、内存不足时的处置 | 内存回收、PSI、调度器、sched_ext |
