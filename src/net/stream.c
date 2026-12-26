@@ -93,14 +93,16 @@ static void watch_set(struct netdev_stream *s, struct watch *w, uint32_t events)
         w->events = events;
 }
 
-/* 每次处理完一批之后，按两块缓冲的情况决定接下来等什么 */
+/* 每次处理完一批之后，按两块缓冲的情况决定接下来等什么。不读连接的时候也要知道对方走了：TCP 的正常
+ * 关闭只关掉一个方向，报上来的是 EPOLLRDHUP，不像挂断那样不关心也会报 */
 static void update_events(struct netdev_stream *s)
 {
     const bool tx_pending = s->tx_start != s->tx_end;
 
     watch_set(s, &s->wire, (tx_pending ? 0 : EPOLLIN) | (s->rx_blocked ? EPOLLOUT : 0));
     if (!s->connecting)
-        watch_set(s, &s->conn, (s->rx_blocked ? 0 : EPOLLIN) | (tx_pending ? EPOLLOUT : 0));
+        watch_set(s, &s->conn,
+                  (s->rx_blocked ? EPOLLRDHUP : EPOLLIN) | (tx_pending ? EPOLLOUT : 0));
 }
 
 /* ------------------------------------------------------------------ */
@@ -124,7 +126,8 @@ static void close_conn(struct netdev_stream *s)
     s->connecting = false;
 }
 
-/* 收了一半和发了一半的帧都没有用了：新的连接从一帧的开头说起 */
+/* 收了一半和发了一半的帧都没有用了：新的连接从一帧的开头说起。网线里等着的整帧也是发给旧的对方的，
+ * 现在就丢掉，因为下一个客户端可能已经在排队，等到下一次读网线时连接已经是它的了 */
 static void disconnect(struct netdev_stream *s, const char *why)
 {
     vmm_warn("netdev %s: disconnected from %s: %s", s->id, s->addr.text, why);
@@ -132,6 +135,8 @@ static void disconnect(struct netdev_stream *s, const char *why)
     frame_reader_reset(&s->rx);
     s->rx_blocked = false;
     s->tx_start = s->tx_end = 0;
+    while (wire_recv(s->wire.fd, s->hdr_len, s->tx, sizeof(s->tx)) >= 0)
+        s->discarded++;
     if (s->server)
         evl_mod(s->loop, s->listen_fd, EPOLLIN);
     else
@@ -345,8 +350,8 @@ static void on_conn(void *opaque, int fd, uint32_t events)
     }
     if (events & EPOLLOUT)
         tx_flush(s);
-    if (s->conn.fd >= 0 && s->rx_blocked && (events & (EPOLLHUP | EPOLLERR)))
-        /* 不读的时候挂断会一直报上来。剩下没交出去的帧和线断了时还在路上的一样，丢掉 */
+    if (s->conn.fd >= 0 && s->rx_blocked && (events & (EPOLLRDHUP | EPOLLHUP | EPOLLERR)))
+        /* 不读的时候这些会一直报上来。剩下没交出去的帧和线断了时还在路上的一样，丢掉 */
         disconnect(s, "it closed the connection");
     else if (s->conn.fd >= 0 && !s->rx_blocked && (events & (EPOLLIN | EPOLLHUP | EPOLLERR)))
         rx_read(s);

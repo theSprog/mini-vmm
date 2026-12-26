@@ -6,6 +6,7 @@
  * 演，直接读写字节，不用被测代码的拼帧部分。
  */
 #define _GNU_SOURCE
+#include "net/wire.h"
 #include "netdev_socket_harness.h"
 
 static char g_dir[] = "/tmp/netdev_stream_test.XXXXXX";
@@ -81,21 +82,29 @@ static void peer_send(int fd, size_t len, uint32_t tag)
     peer_write(fd, buf, record(buf, len, tag));
 }
 
-static bool peer_read(int fd, void *buf, size_t len)
+enum peer_result { PEER_DATA, PEER_CLOSED, PEER_NOTHING, PEER_ERROR };
+
+/* 读满 len 字节。PEER_NOTHING 是等不到，连接还开着 */
+static enum peer_result peer_read(int fd, void *buf, size_t len)
 {
     uint8_t *p = buf;
 
     while (len) {
         ssize_t n = read(fd, p, len);
 
-        if (n < 0 && errno == EAGAIN && ready(fd, POLLIN))
+        if (n < 0 && errno == EAGAIN) {
+            if (!ready(fd, POLLIN))
+                return PEER_NOTHING;
             continue;
-        if (n <= 0)
-            return false;
+        }
+        if (n < 0 && errno != ECONNRESET)
+            return PEER_ERROR;
+        if (n <= 0)                 /* 关闭时还有没读的数据，看到的就是 ECONNRESET */
+            return PEER_CLOSED;
         p += n;
         len -= (size_t)n;
     }
-    return true;
+    return PEER_DATA;
 }
 
 /* 下一条记录必须是这一帧 */
@@ -104,20 +113,21 @@ static void peer_expect(int fd, size_t len, uint32_t tag)
     static uint8_t frame[FRAME_MAX];
     uint32_t prefix;
 
-    if (!peer_read(fd, &prefix, sizeof(prefix))) {
+    if (peer_read(fd, &prefix, sizeof(prefix)) != PEER_DATA) {
         CHECK(false, "frame %u did not arrive", tag);
         return;
     }
     CHECK_U64(ntohl(prefix), len, "length of frame %u", tag);
     if (ntohl(prefix) == len)
-        CHECK(peer_read(fd, frame, len) && frame_ok(frame, len, tag), "frame %u is damaged", tag);
+        CHECK(peer_read(fd, frame, len) == PEER_DATA && frame_ok(frame, len, tag),
+              "frame %u is damaged", tag);
 }
 
 static void peer_expect_eof(int fd)
 {
     uint8_t b;
 
-    CHECK(!peer_read(fd, &b, 1), "the connection is still open");
+    CHECK_U64(peer_read(fd, &b, 1), PEER_CLOSED, "the end of the connection");
 }
 
 /* ------------------------------------------------------------------ */
@@ -146,7 +156,9 @@ static void case_parse(void)
     expect_bad(",addr.type=inet,addr.host=127.0.0.1", "takes addr.host=");
     expect_bad(",addr.type=inet,addr.port=1", "takes addr.host=");
     expect_bad(",addr.type=inet,addr.host=localhost,addr.port=1", "numeric address");
-    expect_bad(",addr.type=inet,addr.host=127.0.0.1,addr.port=http", "with a number");
+    expect_bad(",addr.type=inet,addr.host=127.0.0.1,addr.port=http", "'addr.port'");
+    expect_bad(",addr.type=inet,addr.host=127.0.0.1,addr.port=0", "'addr.port'");
+    expect_bad(",addr.type=inet,addr.host=127.0.0.1,addr.port=65536", "'addr.port'");
     expect_bad(",addr.type=inet,addr.host=::1,addr.port=1,addr.path=/x", "takes addr.host=");
     memset(longer, 'x', sizeof(longer));
     memcpy(longer, ",addr.type=unix,addr.path=/", 27);
@@ -306,26 +318,49 @@ static void case_rx_backpressure(void)
     close(l);
 }
 
-/* pcap 文件里有几条记录：24 字节的文件头，每条前面 16 字节，第三个字段是长度 */
-static unsigned pcap_records(const char *path)
+/* 一直发，直到对方太慢，连接和网线都满了。各帧的编号从 tag 开始，返回被退回的那一帧的编号 */
+static uint32_t send_until_full(uint32_t tag)
 {
-    uint32_t h[4];
-    unsigned n = 0;
-    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    const uint32_t end = tag + MAX_FRAMES;
+    int r;
 
-    if (fd < 0 || lseek(fd, 24, SEEK_SET) < 0)
-        return 0;
-    while (read(fd, h, sizeof(h)) == sizeof(h) && lseek(fd, h[2], SEEK_CUR) > 0)
-        n++;
-    close(fd);
-    return n;
+    while (tag != end) {
+        r = nic_send(FLOOD_LEN, tag);
+        if (r == VMM_OK) {
+            tag++;
+            continue;
+        }
+        CHECK_U64(r, NETDEV_TX_FULL, "result");
+        /* 网线满了，但后端可能还没有来得及搬走。搬过之后还是满的才是对方太慢 */
+        nic_barrier();
+        if (sem_trywait(&g_nic.tx_ready) != 0)
+            return tag;
+    }
+    CHECK(false, "the NIC was never stopped");
+    return tag;
+}
+
+/* pcap 文件的下一条记录必须是这一帧：16 字节的记录头，第三个字段是长度，然后是帧 */
+static void pcap_expect(int fd, size_t len, uint32_t tag)
+{
+    static uint8_t frame[FRAME_MAX];
+    uint32_t h[4];
+
+    if (read(fd, h, sizeof(h)) != sizeof(h)) {
+        CHECK(false, "frame %u is not in the pcap file", tag);
+        return;
+    }
+    CHECK_U64(h[2], len, "length of the record of frame %u", tag);
+    CHECK(h[2] == len && read(fd, frame, len) == (ssize_t)len && frame_ok(frame, len, tag),
+          "the record of frame %u holds another frame", tag);
 }
 
 static void case_tx_backpressure(void)
 {
-    int l = peer_listen(), fd, r = VMM_OK;
+    int l = peer_listen(), fd, file;
     char arg[256], pcap[80];
-    unsigned sent = 0, i;
+    uint32_t refused, last, i;
+    const char *tx;
 
     T_CASE("transmit: a slow peer stops the NIC, which is told to go on, no frame is lost");
     snprintf(pcap, sizeof(pcap), "%s/pcap", g_dir);
@@ -333,29 +368,35 @@ static void case_tx_backpressure(void)
     CHECK(nic_start(arg, true), "netdev_open: %s", g_log);
     fd = peer_accept(l);
     wait_log("connected, to");
-    while (sent < MAX_FRAMES) {
-        r = nic_send(FLOOD_LEN, sent);
-        if (r == VMM_OK) {
-            sent++;
-            continue;
-        }
-        /* 网线满了，但后端可能还没有来得及搬走。搬过之后还是满的才是对方太慢 */
-        nic_barrier();
-        if (sem_trywait(&g_nic.tx_ready) != 0)
-            break;
-    }
-    CHECK_U64(r, NETDEV_TX_FULL, "result");
-    CHECK(sent > 1 && sent < MAX_FRAMES, "%u frames were taken from the NIC", sent);
+    refused = send_until_full(0);
+    CHECK(refused > 1, "%u frames were taken from the NIC", refused);
     nic_check_idle();
-    for (i = 0; i < sent && !t_case_fails; i++)
+    for (i = 0; i < refused && !t_case_fails; i++)
         peer_expect(fd, FLOOD_LEN, i);
     sem_wait_for(&g_nic.tx_ready, "the call to go on");
-    CHECK_U64(nic_send(60, 7), VMM_OK, "the frame that was refused");
-    peer_expect(fd, 60, 7);
+    CHECK_U64(nic_send(FLOOD_LEN, refused), VMM_OK, "the frame that was refused");
+    peer_expect(fd, FLOOD_LEN, refused);
+
+    /* 网卡退回一帧之后被复位，那一帧就不会再来，下一帧是新驱动的 */
+    T_CASE("transmit: the frame after a refused one may be another");
+    last = send_until_full(refused + 1);
+    for (i = refused + 1; i < last && !t_case_fails; i++)
+        peer_expect(fd, FLOOD_LEN, i);
+    sem_wait_for(&g_nic.tx_ready, "the call to go on");
+    CHECK_U64(nic_send(60, 9999), VMM_OK, "another frame");
+    peer_expect(fd, 60, 9999);
     nic_stop();
-    CHECK(log_has("pauses, 0 errors"), "a frame was lost: %s", g_log);
-    /* 最后一帧先被退回、再发出，只算一次。它之前退回的那些后来也都发了 */
-    CHECK_U64(pcap_records(pcap), sent + 1, "frames in the pcap file");
+    tx = strstr(g_log, "; tx ");
+    CHECK(tx && strstr(tx, "pauses, 0 errors"), "a frame was lost: %s", g_log);
+
+    T_CASE("pcap: every frame that was sent, once, and none that was not");
+    file = open(pcap, O_RDONLY | O_CLOEXEC);
+    CHECK(lseek(file, 24, SEEK_SET) == 24, "the file header");
+    for (i = 0; i < last && !t_case_fails; i++)
+        pcap_expect(file, FLOOD_LEN, i);
+    pcap_expect(file, 60, 9999);
+    CHECK(read(file, arg, 1) == 0, "more records than frames");
+    close(file);
     unlink(pcap);
     close(fd);
     close(l);
@@ -401,6 +442,7 @@ static void case_reconnect(void)
     CHECK(log_has("trying again"), "log: %s", g_log);
     CHECK_U64(nic_send(60, 1), VMM_OK, "a frame nobody can get");
     nic_barrier();
+    CHECK(!log_has("disconnected from"), "there was no connection to lose: %s", g_log);
     l = peer_listen();
     fd = peer_accept(l);
     wait_log("connected, to");
@@ -419,8 +461,7 @@ static void case_reconnect(void)
     nic_expect(0, 60, 4);
 
     T_CASE("reconnect: neither is what the old peer did not read");
-    while (nic_send(FLOOD_LEN, 5) == VMM_OK || (nic_barrier(), sem_trywait(&g_nic.tx_ready) == 0))
-        ;
+    send_until_full(1000);
     close(fd);
     wait_log("disconnected from");
     fd = peer_accept(l);
@@ -476,16 +517,16 @@ static void case_server(void)
     nic_expect(1, 60, 20);
     CHECK_U64(nic_send(60, 21), VMM_OK, "send");
     peer_expect(second, 60, 21);
+    log_clear();
 
-    /* 网卡不收，所以也没有在读这个连接；它断开之后要让给下一个 */
-    T_CASE("server: a client that leaves while the NIC has no buffers is noticed");
-    nic_set_full(true);
-    while (send(second, g_log, sizeof(g_log), MSG_NOSIGNAL) > 0 && !log_has("frame length"))
-        ;
-    close(second);
+    T_CASE("server: the next client does not get what the first did not read");
+    send_until_full(1000);
     first = peer_connect();
+    close(second);
+    wait_log("disconnected from");
     wait_log("connected, a client of");
-    nic_set_full(false);
+    CHECK_U64(nic_send(60, 22), VMM_OK, "send");
+    peer_expect(first, 60, 22);
     close(first);
     nic_stop();
     CHECK(access(g_path, F_OK) != 0, "the socket was left behind");
@@ -576,6 +617,58 @@ static void case_tcp(void)
     close(fd);
 }
 
+static int tcp_connect(void)
+{
+    struct sockaddr_in a = loopback(PORT);
+    int fd = socket(AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+
+    CHECK(connect(fd, (struct sockaddr *)&a, sizeof(a)) == 0, "connect: %s", strerror(errno));
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    return fd;
+}
+
+/* TCP 的正常关闭只关掉一个方向，另一头看到的是“不会再有数据”，不是 unix socket 那样的挂断 */
+static void case_tcp_close(void)
+{
+    /* 刚好多于网线装得下的（内核把发送缓冲加倍，用来装它自己的开销）和网卡手里的：后端停在其中一帧
+     * 上，而剩下的它都读走了，FIN 不会被接收窗口挡住 */
+    const unsigned flood = 2 * WIRE_BYTES / FLOOD_LEN + 3;
+    int fd, next;
+    unsigned i;
+
+    T_CASE("tcp: what was sent before the connection was closed arrives");
+    CHECK(nic_start("stream,id=n0,server=on,addr.type=inet,addr.host=127.0.0.1,addr.port=40000",
+                    true), "netdev_open: %s", g_log);
+    fd = tcp_connect();
+    wait_log("connected, a client of");
+    nic_hold();
+    for (i = 0; i < 3; i++)
+        peer_send(fd, FLOOD_LEN, i);
+    close(fd);
+    nic_release();
+    for (i = 0; i < 3; i++)
+        nic_expect(i, FLOOD_LEN, i);
+    wait_log("it closed the connection");
+
+    T_CASE("tcp: a client that leaves while the NIC has no buffers is replaced");
+    fd = tcp_connect();
+    wait_log("connected, a client of");
+    nic_set_full(true);
+    for (i = 0; i < flood; i++)
+        peer_send(fd, FLOOD_LEN, 1);
+    nic_wait_refused();
+    nic_barrier();
+    nic_check_idle();
+    close(fd);
+    wait_log("it closed the connection");
+    next = tcp_connect();
+    wait_log("connected, a client of");
+    CHECK_U64(nic_send(60, 2), VMM_OK, "send");
+    peer_expect(next, 60, 2);
+    nic_stop();
+    close(next);
+}
+
 /* 让内核给发起连接的一方挑端口时只有这一个可挑 */
 static void case_tcp_self(void)
 {
@@ -636,6 +729,7 @@ int main(int argc, char **argv)
     case_hangup_while_blocked();
     if (netns) {
         case_tcp();
+        case_tcp_close();
         case_tcp_self();
     } else {
         printf("  SKIP TCP: no unprivileged user namespaces\n");

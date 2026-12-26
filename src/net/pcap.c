@@ -83,7 +83,7 @@ static void write_record(struct pcap *p, struct iovec *iov, int n, size_t len)
     p->fd = -1;
 }
 
-void pcap_frame(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip)
+void pcap_frame_locked(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip)
 {
     struct iovec rec[iovcnt + 1];
     size_t len = 0;
@@ -98,9 +98,14 @@ void pcap_frame(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip
         rec[n++] = (struct iovec){ (uint8_t *)iov[i].iov_base + cut, iov[i].iov_len - cut };
         len += iov[i].iov_len - cut;
     }
-    pthread_mutex_lock(&p->lock);
     if (p->fd >= 0)
         write_record(p, rec, n, len);
+}
+
+void pcap_frame(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip)
+{
+    pthread_mutex_lock(&p->lock);
+    pcap_frame_locked(p, iov, iovcnt, skip);
     pthread_mutex_unlock(&p->lock);
 }
 

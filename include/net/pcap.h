@@ -33,6 +33,10 @@ int  pcap_open(struct pcap *p, const char *id, const char *path);
  * 不影响收发 */
 void pcap_frame(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip);
 
+/* 同上，调用者持有 lock。发送一帧并记下它要在一次持锁里完成：帧一交出去，对面的回应就可能在另一个线程
+ * 上被记下来，文件里就成了先有回应后有请求 */
+void pcap_frame_locked(struct pcap *p, const struct iovec *iov, int iovcnt, size_t skip);
+
 /* 之后不能再有别的线程调用 pcap_frame */
 void pcap_close(struct pcap *p);
 

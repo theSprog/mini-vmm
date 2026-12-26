@@ -537,6 +537,31 @@ int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
     return VMM_ERR_INVAL;
 }
 
+/* 后端收不下，帧退回给前端。没有登记 tx_ready 的前端不会再发一次，对它来说是丢了 */
+static bool is_refusal(const struct netdev *nd, ssize_t written)
+{
+    return written < 0 && errno == EAGAIN && nd->fe.tx_ready;
+}
+
+/* 一次 write 就是一帧，不存在“写了一半再补”。被退回的帧不记进 pcap，它再来的时候才记；前端也可能不再
+ * 发它（例如驱动复位了网卡），下一帧就是另一帧 */
+static ssize_t write_frame(struct netdev *nd, int fd, const struct iovec *iov, int iovcnt)
+{
+    ssize_t n;
+    int err;
+
+    if (!nd->pcap_path[0])
+        return writev(fd, iov, iovcnt);
+    pthread_mutex_lock(&nd->pcap.lock);
+    n = writev(fd, iov, iovcnt);
+    err = errno;
+    if (!is_refusal(nd, n))
+        pcap_frame_locked(&nd->pcap, iov, iovcnt, hdr_len(nd));
+    pthread_mutex_unlock(&nd->pcap.lock);
+    errno = err;
+    return n;
+}
+
 int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt)
 {
     struct netdev_queue *q = &nd->q[qi];
@@ -546,15 +571,8 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
 
     for (i = 0; i < iovcnt; i++)
         want += iov[i].iov_len;
-    /* 在交给后端之前记：写进去之后，对面的回应可能先被 I/O 线程记下来，文件里就成了先有
-     * 回应后有请求。被退回之后再发的那一帧上次已经记过了 */
-    if (nd->pcap_path[0] && !q->tx_refused)
-        pcap_frame(&nd->pcap, iov, iovcnt, hdr_len(nd));
-
-    /* 一次 write 就是一帧，不存在“写了一半再补” */
-    n = writev(q->fd, iov, iovcnt);
-    q->tx_refused = n < 0 && errno == EAGAIN && nd->fe.tx_ready;
-    if (q->tx_refused) {
+    n = write_frame(nd, q->fd, iov, iovcnt);
+    if (is_refusal(nd, n)) {
         q->stats.tx_pauses++;
         set_polling(q, EPOLLOUT, true);
         return NETDEV_TX_FULL;

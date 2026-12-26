@@ -162,7 +162,6 @@ struct netdev_queue {
     /* 事件循环关心 fd 的哪些事件。收由 I/O 线程开关，发由发送的线程打开，所以要一把锁 */
     pthread_mutex_t events_lock;
     uint32_t    events;
-    bool        tx_refused;         /* 上一次 netdev_send 返回了 NETDEV_TX_FULL */
 
     struct netdev_stats stats;
     uint8_t     rxbuf[NETDEV_RX_BUF];

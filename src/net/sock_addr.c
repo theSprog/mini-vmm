@@ -38,7 +38,13 @@ static int parse_inet(const struct opts *o, const char *prefix, struct sock_addr
                                              .ai_socktype = SOCK_STREAM };
     const char *host = get(o, prefix, "host"), *port = get(o, prefix, "port");
     struct addrinfo *found;
+    char key[32];
+    unsigned nr;
 
+    /* getaddrinfo 不检查端口的范围，只取低 16 位 */
+    snprintf(key, sizeof(key), "%sport", prefix);
+    if (opts_get_uint(o, key, 1, 65535, 0, &nr) != VMM_OK)
+        return VMM_ERR_INVAL;
     if (!host || !host[0] || !port || get(o, prefix, "path") ||
         getaddrinfo(host, port, &numeric, &found) != 0) {
         vmm_err("%s %s: %stype=inet takes %shost= with a numeric address and %sport= with a "
