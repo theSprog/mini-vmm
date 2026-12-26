@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 
 import machine_lock
+import mutate
 import run
 import watch
 
@@ -230,6 +231,47 @@ class Runner(Dir):
     def test_names_are_unique(self):
         self.assertEqual(len(run.BY_NAME), len(run.SUITES))
         self.assertFalse(run.BY_NAME.keys() & run.GROUPS.keys())
+
+
+class MutantVerdict(Dir):
+    """A mutant is caught when a test always notices it, not when it does so by luck."""
+
+    def judge(self, script, repeat=6):
+        (self.dir / "t.py").write_text(script)
+        (self.dir / "source").write_text("right")
+        m = mutate.Mutant("set", "name", "contract", "source", "right", "wrong", tests=["t.py"])
+        return mutate.judge_mutant(m, self.dir, repeat, mutate.Slots(2, repeat))
+
+    def test_always_red(self):
+        r = self.judge("print('FAIL: x'); raise SystemExit(open('source').read() == 'wrong')")
+        self.assertEqual(r.status, "CAUGHT", r)
+
+    def test_red_by_luck(self):
+        # 恰好一次运行建得成这个目录，只有它是绿的
+        r = self.judge("import os\ntry: os.mkdir('first')\n"
+                       "except FileExistsError: print('FAIL: x'); raise SystemExit(1)")
+        self.assertEqual(r.status, "LUCKY", r)
+        self.assertIn("in 5 of 6 runs", r.detail)
+
+    def test_never_red(self):
+        self.assertEqual(self.judge("").status, "ESCAPED")
+
+    def test_crash_is_no_verdict(self):
+        self.assertEqual(self.judge("raise SystemExit(3)").status, "BAD-RED")
+
+    def test_red_baseline_by_luck(self):
+        # 没改过的测试偶尔失败，变异体就算每次都红也说明不了什么
+        tree = self.dir / "root"
+        tree.mkdir()
+        (tree / "t.py").write_text("import os\ntry: os.mkdir('first')\nexcept FileExistsError: pass\n"
+                                   "else: print('FAIL: x'); raise SystemExit(1)")
+        old = mutate.ROOT, mutate.COPY_PATHS
+        self.addCleanup(lambda: (setattr(mutate, "ROOT", old[0]), setattr(mutate, "COPY_PATHS", old[1])))
+        mutate.ROOT, mutate.COPY_PATHS = tree, ["t.py"]
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
+            mutate.baseline(["t.py"], [], self.dir / "scratch", 2, 6, mutate.Slots(2, 6))
+        self.assertIn("exit 1 in 1 of 6 runs", err.getvalue())
 
 
 if __name__ == "__main__":

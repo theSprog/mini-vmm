@@ -36,7 +36,7 @@ EXAMPLE
   tests/run.py unit virtio-blk       only these
   tests/run.py offline               one group: offline, e2e, or all (fuzz included)
   tests/run.py --manual linux-boot   print the manual checks of a suite, run nothing
-  IRQCHIP=split tests/run.py e2e     every Linux guest on the split irqchip
+  IRQCHIP=split tests/run.py e2e     every Linux guest on the split irqchip (no other suite starts one)
 
 NOTE
   This script builds nothing: `make test SUITE...` builds what is out of date, then runs it.

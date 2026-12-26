@@ -95,6 +95,7 @@ EXAMPLE
                                            still matches the source (seconds, no build)
   tests/mutate.py system-reset             run one set, e2e mutants included
   tests/mutate.py --e2e                    run every mutant, e2e ones included
+  tests/mutate.py --repeat 40 usernet-udp  look for tests that depend on luck
   tests/mutate.py --keep pci-msi/ahci-no-msi-cap
                                            keep the scratch tree to inspect the patch
 
@@ -108,6 +109,13 @@ NOTE
   test failed without an assertion FAIL line, or an e2e suite exited non-zero
   without its PASS/FAIL/SKIP summary) or WRONG-CASE (cases of an e2e suite
   failed, but not the one the mutant names).
+  With --repeat N every test runs N times, as many at a time as half of the
+  free memory allows, on half as many CPUs, so that threads lose the CPU at
+  odd moments. CAUGHT then needs one
+  test that fails in all N runs; LUCKY means that a mutant was caught in some
+  runs only, and a test of the unpatched tree that fails in some runs stops
+  the script. Either way the test depends on timing: make it wait for the
+  event itself instead of raising N until it passes.
   Only CAUGHT counts as success; any other status makes the exit code 1.
   With --stale only STALE lines are printed and nothing is built or run; the
   exit code is 1 when any mutant is STALE. Run it after editing source that
@@ -134,7 +142,8 @@ NOTE
   Scratch trees live under $TMPDIR, or build/tmp when TMPDIR is unset, and
   are removed unless --keep is given.
   The working tree is copied as is, so uncommitted changes are included.
-  Requires make and the C toolchain used by `make test unit`.
+  Requires make and the C toolchain used by `make test unit`; --repeat
+  also requires taskset.
 """
 
 
@@ -362,11 +371,34 @@ def build_tests(tree: Path, tests: list[str], jobs: int) -> tuple[int, str]:
     return b.returncode, b.stdout + b.stderr
 
 
-def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
-    """Return (phase, returncode, output); phase is 'build' or 'run'."""
-    rc, out = build_tests(tree, [test], 1)
-    if rc:
-        return "build", rc, out
+class Slots:
+    """How many builds and tests go on at a time, and on which CPUs the tests run."""
+
+    # 一个测试或一次编译最多用多少内存，按多数情况估计。同时跑的按可用内存的一半除出来：
+    # 内存用完时，被杀掉的可能是机器上不相干的程序
+    EACH_MIB = 256
+
+    def __init__(self, jobs: int, repeat: int) -> None:
+        self.prefix: list[str] = []
+        self.count = jobs
+        if repeat > 1:
+            cpus = sorted(os.sched_getaffinity(0))
+            self.count = max(4, min(2 * len(cpus), available_mib() // 2 // self.EACH_MIB))
+            # 每个 CPU 上两个测试：线程随时会被换下去，靠时序碰运气的测试才露得出来。至少两个
+            # CPU，否则两个线程真正同时跑的情形就没有了
+            self.prefix = ["taskset", "-c", ",".join(map(str, cpus[:self.count // 2]))]
+        self.lock = threading.Semaphore(self.count)
+
+
+def available_mib() -> int:
+    for line in Path("/proc/meminfo").read_text().splitlines():
+        if line.startswith("MemAvailable:"):
+            return int(line.split()[1]) // 1024
+    return 0
+
+
+def run_test(tree: Path, test: str, prefix: list[str]) -> tuple[int, str]:
+    """Run a test that is built already, return its exit code and output."""
     env = dict(os.environ)
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1:print_stacktrace=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
@@ -377,9 +409,19 @@ def build_and_run(tree: Path, test: str) -> tuple[str, int, str]:
     command = ([sys.executable, str(tree / test)] if is_script(test)
                else [str(tree / "build" / "tests" / test)])
     # 出错的断言把读到的内容也打印出来，它可以是任意字节
-    r = subprocess.run(["timeout", "-s", "KILL", "180", *command], cwd=tree,
+    r = subprocess.run([*prefix, "timeout", "-s", "KILL", "180", *command], cwd=tree,
                        capture_output=True, text=True, errors="replace", env=env)
-    return "run", r.returncode, r.stdout + r.stderr
+    return r.returncode, r.stdout + r.stderr
+
+
+def run_repeatedly(tree: Path, test: str, repeat: int, slots: Slots) -> list[tuple[int, str]]:
+    """Run a built test repeat times at once, as far as slots allow."""
+    def one(_: int) -> tuple[int, str]:
+        with slots.lock:
+            return run_test(tree, test, slots.prefix)
+
+    with concurrent.futures.ThreadPoolExecutor(repeat) as pool:
+        return list(pool.map(one, range(repeat)))
 
 
 def first_lines(text: str, n: int) -> str:
@@ -417,56 +459,67 @@ def run_e2e_mutant(m: Mutant, scratch: Path,
     return Result("ESCAPED", f"every case of {m.suite} passed")
 
 
-def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool) -> Result:
+def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool, repeat: int,
+               slots: Slots) -> Result:
     tree = scratch / m.id.replace("/", "__")
     base.clone(tree, m)
     try:
-        return judge_mutant(m, tree)
+        return judge_mutant(m, tree, repeat, slots)
     finally:
         # 全部留到最后的话，每个副本里的可执行文件加起来有几 GiB
         if not keep:
             shutil.rmtree(tree, ignore_errors=True)
 
 
-def judge_mutant(m: Mutant, tree: Path) -> Result:
+def judge_mutant(m: Mutant, tree: Path, repeat: int, slots: Slots) -> Result:
     stale = apply(m, tree)
     if stale:
         return stale
 
     caught: list[str] = []
+    lucky: list[str] = []
     bad: list[str] = []
     for t in m.tests:
-        phase, rc, out = build_and_run(tree, t)
-        if phase == "build":
+        with slots.lock:
+            rc, out = build_tests(tree, [t], 1)
+        if rc:
             return Result("BUILD-FAIL", f"{t}: {first_lines(out, 3)}")
-        if rc == 0:
-            continue
-        if FAIL_LINE.search(out):
-            sites = [f"{f} {msg}" for f, msg in SITE_LINE.findall(out)]
-            caught.append(f"{t}: {len(FAIL_LINE.findall(out))} failed"
-                          + (f" (first: {sites[0]})" if sites else ""))
+        runs = run_repeatedly(tree, t, repeat, slots)
+        red = [out for rc, out in runs if rc and FAIL_LINE.search(out)]
+        if red:
+            sites = [f"{f} {msg}" for f, msg in SITE_LINE.findall(red[0])]
+            what = (f"{t}: {len(FAIL_LINE.findall(red[0]))} failed"
+                    + (f" (first: {sites[0]})" if sites else ""))
+            if len(red) == len(runs):
+                caught.append(what)
+            else:
+                lucky.append(f"in {len(red)} of {len(runs)} runs {what}")
         else:
-            bad.append(f"{t}: exit {rc}, {first_lines(out, 2)}")
+            bad += [f"{t}: exit {rc}, {first_lines(out, 2)}" for rc, out in runs if rc][:1]
     if caught:
         return Result("CAUGHT", "; ".join(caught))
+    if lucky:
+        return Result("LUCKY", "; ".join(lucky))
     if bad:
         return Result("BAD-RED", "; ".join(bad))
     return Result("ESCAPED", "all of " + ", ".join(m.tests) + " passed")
 
 
-def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int) -> Baseline:
+def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int, repeat: int,
+             slots: Slots) -> Baseline:
     base = Baseline(scratch / "baseline")
     if tests:
         tree = make_tree(scratch, base.tree.name)
         names = sorted(set(tests))
-        rc, out = build_tests(tree, names, jobs)
+        rc, out = build_tests(tree, names, min(jobs, slots.count))
         if rc:
             die(f"baseline does not build:\n{first_lines(out, 10)}")
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-            results = list(pool.map(lambda t: build_and_run(tree, t), names))
-        for t, (phase, rc, out) in zip(names, results):
-            if rc:
-                die(f"baseline {t} is not green ({phase} exit {rc}); "
+            results = list(pool.map(lambda t: run_repeatedly(tree, t, repeat, slots), names))
+        for t, runs in zip(names, results):
+            if red := [(rc, out) for rc, out in runs if rc]:
+                rc, out = red[0]
+                die(f"baseline {t} is not green (exit {rc} in {len(red)} of {len(runs)} runs); "
                     f"fix it before judging mutants:\n{first_lines(out, 10)}")
         base.index_objects()
     if suites:
@@ -503,9 +556,16 @@ def main() -> Exit:
                     help="keep the scratch trees and print their location")
     ap.add_argument("--e2e", action="store_true",
                     help="also run e2e mutants when no target is named")
+    ap.add_argument("--repeat", type=int, default=1, metavar="N",
+                    help="run each unit test N times at once and report mutants that only some "
+                         "runs catch; does not run e2e mutants (default: 1)")
     args = ap.parse_args()
     if args.jobs < 1:
         die("--jobs must be at least 1", Exit.USAGE)
+    if args.repeat < 1:
+        die("--repeat must be at least 1", Exit.USAGE)
+    if args.repeat > 1 and args.e2e:
+        die("--repeat is for unit mutants, it does not go with --e2e", Exit.USAGE)
 
     sets = load_sets()
     if not sets:
@@ -534,7 +594,7 @@ def main() -> Exit:
 
 def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
     # 没点名又没带 --e2e 时 e2e mutant 只查 old 文字，过期的照样报 STALE
-    run_e2e = args.e2e or bool(args.targets)
+    run_e2e = args.e2e or (bool(args.targets) and args.repeat == 1)
     unrun = [m for m in mutants if m.e2e and not run_e2e]
     stale = {m.id: r for m in unrun if (r := anchor_only(m))}
     unrun_ids = {m.id for m in unrun}
@@ -543,12 +603,13 @@ def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
     to_run = [m for m in mutants if m.id not in stale]
     scratch = Path(tempfile.mkdtemp(prefix="mini-vmm-mutate-", dir=scratch_parent()))
     suite_lock = threading.Lock()
+    slots = Slots(args.jobs, args.repeat)
     try:
         base = baseline([t for m in to_run for t in m.tests],
-                        [m.suite for m in to_run if m.e2e], scratch, args.jobs)
+                        [m.suite for m in to_run if m.e2e], scratch, args.jobs, args.repeat, slots)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
             futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock)
-                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep)
+                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep, args.repeat, slots)
                        for m in to_run}
             # 进度按完成次序写到 stderr。只在最后输出的话，卡住的一轮和正常
             # 运行的一轮从外面看没有区别
@@ -573,7 +634,7 @@ def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
     note = ""
     if len(unrun) > len(stale):
         note = (f"; {len(unrun) - len(stale)} e2e mutants not run, "
-                f"old text checked (name their set or pass --e2e to run them)")
+                f"old text checked (name their set or pass --e2e, without --repeat, to run them)")
     print(f"{len(results) - n_bad}/{len(results)} caught{note}", file=sys.stderr)
     return Exit.FAIL if n_bad else Exit.OK
 

@@ -10,7 +10,7 @@ make test all             默认集合 + fuzz；offline、e2e 各是其中一半
 make test-list            列出所有 suite 和各自检查什么
 ./tests/run.py --manual linux-boot    只看人工验收指引
 ./tests/run.py -j 1 --hang-after 900  并行数、多久没有输出算卡死，其余见 --help
-IRQCHIP=split make test linux-boot    所有 Linux 模式的启动改用 --kernel-irqchip split
+IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kernel-irqchip split
 ```
 
 退出码：`0` 全过，`1` 有 suite 失败或卡死，`2` 用法错。
@@ -55,7 +55,7 @@ tests/
 
 `arch-distro` 不用 `guest-kernel/` 的内核，而是 `tools/build_arch_image.sh` 生成在 `arch-image/` 里的整套发行版（要联网、几分钟、不需要 root，`ARCH_IMAGE=` 可指向别处），没有时 SKIP；它还需要非特权 user namespace 和 dnsmasq。网络在 `unshare -rn` 里离线完成，结果不随外网和上游版本变化。设 `ARCH_DISTRO_BASELINE=1` 时额外跑 fio 和 iperf3 的固定负载基线（需要 host 装 iperf3），打印每次 I/O、每帧的 exit 数；没设时不跑也不计 SKIP，因为它多三次启动，而且给出的是供对照的数字，不是通过与否的判据。设 `ARCH_DISTRO_ONLINE=1` 时再跑真实外网的 `pacman -Syu`（需要 host 装 passt 包里的 pasta）：脚本在 pasta 建的 namespace 里把 pasta 的 tap 接口 `pst0` 和 VMM 的 `tap0` 挂进同一个 bridge，guest 的 DHCP 由 pasta 应答，拿到和 host 相同的地址，pacman 用镜像自带的 mirrorlist；结果取决于外网和软件源，所以不进默认用例，没设时不跑也不计 SKIP。
 
-`IRQCHIP=on|split` 让所有 suite 的 Linux 模式启动都带上对应的 `--kernel-irqchip`，用来确认两种中断控制器模式下现有设备的中断都对（split-irqchip 里程碑的第一条验收）；不设时 VMM 用默认的内核态 irqchip，取其他值时每个 suite 在 source `lib.sh` 时以退出码 2 退出。`split-irqchip` suite 自己显式指定模式，不受它影响。`tools/guest/` 下的程序（例如 `devmem`、`pitprobe`、`evkey`、`cpuidprobe`）编进 initramfs，改了之后下一个 suite 会按 mtime 发现 initramfs 过期并重新打包。
+`IRQCHIP=on|split` 让所有 suite 的 Linux 模式启动都带上对应的 `--kernel-irqchip`，用来确认两种中断控制器模式下现有设备的中断都对（split-irqchip 里程碑的第一条验收）；不设时 VMM 用默认的内核态 irqchip，取其他值时每个 suite 在 source `lib.sh` 时以退出码 2 退出。`make test` 之后再查 split 模式时跑 `e2e` 这一组就够了：`offline/` 里的 suite 不启动虚拟机，这个变量改变不了它们的结果。`split-irqchip` suite 自己显式指定模式，不受它影响。`tools/guest/` 下的程序（例如 `devmem`、`pitprobe`、`evkey`、`cpuidprobe`）编进 initramfs，改了之后下一个 suite 会按 mtime 发现 initramfs 过期并重新打包。
 
 `gdbstub` 还要求 PATH 里有 gdb，没有时 gdb 用例 SKIP。检查只用到 vmlinux 的符号表，不需要 DWARF。读 vCPU 线程的 `/proc/<pid>/task/*/syscall` 由 `gdb_session.py` 做而不是放进 gdb 脚本：Yama `ptrace_scope=1` 时只有 VMM 的祖先进程能读它，gdb 是 VMM 的兄弟进程。
 
@@ -137,12 +137,15 @@ build/tests/mem_test --mutant 3          # 单独跑一个，看它红在哪条�
 tests/mutate.py --list                   # 源码层：列出 mutant、要跑的测试、违反的契约
 tests/mutate.py --stale                  # 只查哪些 mutant 的文字已和源码对不上，不构建
 tests/mutate.py pci-msi/ahci-no-msi-cap  # 单独跑一个；--keep 留下临时目录看补丁
+tests/mutate.py --repeat 40 usernet-udp  # 每个单元测试跑 40 遍，找靠运气通过或变红的
 tests/mutate.py system-reset             # 点名的 set 连 e2e mutant 一起跑，需要 /dev/kvm 和 guest 内核
 tests/mutate.py monitor                  # 同上，monitor 的协议 mutant 和 vCPU 工作队列 mutant
 tests/mutate.py split-irqchip            # 同上，三个芯片模型的 mutant 和主板接线、补发策略的 e2e mutant
 ```
 
 `mutate.py` 先在没打补丁的副本上跑一遍同一批测试，这个基线不绿时它直接报错，因为那时每个 mutant 都会“被抓住”，结论没有意义。每个 mutant 用基线副本的硬链接副本，只重编依赖被改文件的对象文件，所以源码改得越靠近公共头文件，重编的越多。
+
+涉及线程、定时器或真 socket 的单元测试写完后用 `--repeat` 跑一次它的 set。偶尔才变红的 mutant 报 `LUCKY`，没改过的代码偶尔变红则直接停下，两种都说明测试在猜时间：让它等那件事本身，或者让替身在那一刻动作。
 
 **加新契约时配一个对应的 mutant**，这份清单才一直有意义。这套东西是有回报的：`mem_test` 最初漏掉了 `len-truncated-32` 这个 mutant——长度表里没有“低 32 位小、高 32 位非零”的值，任何把 `len` 截成 32 位的实现都能溜过去。是 negctl 逼出来的，不是想出来的。
 
