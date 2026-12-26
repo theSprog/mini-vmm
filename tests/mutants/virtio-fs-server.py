@@ -49,8 +49,9 @@ MUTANTS = [
     m("known-node-leaks-fd", "the fd of a repeated lookup is closed", DIR,
       "            hostdir_close_fd(fd);\n            *out = hostdir_get(n);",
       "            *out = hostdir_get(n);", tests=TD),
+    # 丢一半的桶：只丢一个的话，它可能恰好是空的，这取决于 inode 号
     m("grow-loses-nodes", "every node moves to the larger table", DIR,
-      "    for (i = 0; i < nr; i++) {", "    for (i = 1; i < nr; i++) {", tests=TD),
+      "    for (i = 0; i < nr; i++) {", "    for (i = nr / 2; i < nr; i++) {", tests=TD),
     m("no-fd-budget", "disks and the monitor need fds too", DIR,
       ">= atomic_load(&g_fd_limit)", ">= UINT32_MAX", tests=TD),
     m("umask-applied", "the guest has applied its own umask already", DIR,

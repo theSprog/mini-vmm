@@ -306,10 +306,12 @@ expect_test "want vhost wakeups > 0" "$(wakeup_delta vhost)" -gt 0
 end_case
 
 # 只看下载期间：网卡刚启动、向量还没有路由时，vhost 的中断要由 I/O 线程中转，这时恰好有帧到达
-# （例如 host 自己发的 IPv6 组播）就会先留下一两个消息
-check_case "中断由 vhost 经 irqfd 直接进 KVM：下载期间 VMM 自己没有发出 MSI-X 消息"
+# （例如 host 自己发的 IPv6 组播）就会先留下一两个消息。I/O 线程可能到下载开始之后才轮到处理，
+# eventfd 只记一次，所以每个向量最多还有一个；真由它中转时每批帧都有一个
+sent="$(($(msix_samples | sed -n 2p) - $(msix_samples | sed -n 1p)))"
+check_case "中断由 vhost 经 irqfd 直接进 KVM：下载期间 VMM 自己没有中转（发出 $sent 个 MSI-X 消息）"
 expect_same "samples of the message count" "$(msix_samples | wc -l)" 2
-expect_same "MSI-X messages sent during the download" "$(msix_samples | uniq | wc -l)" 1
+expect_test "want at most one message per vector, got $sent" "$sent" -le $((PAIRS * 2 + 1))
 end_case
 
 head1 "控制命令（控制队列仍在 VMM 里处理）"
