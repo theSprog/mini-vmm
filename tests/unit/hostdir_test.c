@@ -322,42 +322,30 @@ static void test_create(void)
     CHECK_U64(hostdir_fds(), base, "no fd is left");
 }
 
-/* 别的线程同时新建的文件不受 begin_new 里那次 umask(0) 影响 */
-static volatile bool g_stop;
-
+/* begin_new 里那次 umask(0) 不能波及别的线程同时新建的文件。撞上那一瞬间要靠运气，所以查它的前提：
+ * 新建过东西的线程已经有自己的一份 umask，它改成什么，别的线程都看不见 */
 static void *creator(void *arg)
 {
     struct hostnode *n;
 
     (void)arg;
-    while (!g_stop) {
-        if (hostdir_mkdir(&g_d, g_d.root, "race", 0777, ROOT, &n) == 0)
-            hostdir_put(&g_d, n);
-        hostdir_unlink(g_d.root, "race", true);
-    }
+    CHECK_U64(hostdir_mkdir(&g_d, g_d.root, "d", 0777, ROOT, &n), 0, "mkdir");
+    hostdir_put(&g_d, n);
+    CHECK_U64(umask(0123), 022, "the umask this thread started with");
     return NULL;
 }
 
 static void test_umask_is_private(void)
 {
     pthread_t t;
-    unsigned i, wrong = 0;
 
     fresh();
     T_CASE("other threads keep their umask");
     umask(022);
-    g_stop = false;
-    pthread_create(&t, NULL, creator, NULL);
-    while (!exists("share/race"))
-        ;
-    for (i = 0; i < 20000; i++) {
-        mode_t m = umask(022);
-
-        wrong += m != 022;
-    }
-    g_stop = true;
+    if (pthread_create(&t, NULL, creator, NULL))
+        exit(2);
     pthread_join(t, NULL);
-    CHECK_U64(wrong, 0, "times the umask of this thread was not its own");
+    CHECK_U64(umask(022), 022, "the umask of this thread");
 }
 
 static void test_attributes(void)
