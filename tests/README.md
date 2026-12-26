@@ -21,8 +21,7 @@ IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kerne
 - **加一个 suite**：脚本放进 `e2e/` 或 `offline/`，文件名就是 suite 名，第二行是 `# tests/e2e/NAME.sh — 检查什么`。
 - **加一个单元测试**：`unit/NAME_test.c` 会自动构建和运行；名字以 `_threads_test.c` 结尾的用 ThreadSanitizer 构建，别的用 ASan 和 UBSan。PCI 设备的测试用 `unit/pci_guest.h`，virtio 设备的用 `unit/virtio_driver.h`。
 
-验证设计（要确认什么、为什么、判据、预算、未决问题、剩余风险）在
-[`TEST_DESIGN.md`](TEST_DESIGN.md)。改测试之前先看那份，尤其是 O1 和 O2 两个未决问题。
+选择用例的原则、每条证据的判据、未决问题和剩余风险在 [`TEST_DESIGN.md`](TEST_DESIGN.md)，改测试之前先看那份。
 
 ## 目录结构
 
@@ -35,7 +34,7 @@ tests/
 ├── internet.sh     在 namespace 里搭一个有两台路由器的小互联网，启动用它上网的发行版 guest；被 source，不直接执行
 ├── *_peer.py  *_client.py  *_guest.sh  fs_share.sh   个别 suite 用的 host 一侧对端和共用步骤
 ├── blk_fio.py  net_iperf.py  guest_fs_bench.sh       性能对比，手动运行，不是测试
-├── TEST_DESIGN.md  验证设计与批准记录
+├── TEST_DESIGN.md  用例的选择原则、判据、未决问题、剩余风险
 ├── offline/        不需要 /dev/kvm 的 suite，可以在任何 Linux 上跑
 ├── e2e/            启动虚拟机的 suite，一个里程碑一个，以里程碑 ID 命名
 ├── unit/           C 单元测试源码和它们共用的替身（*.h）
@@ -120,7 +119,7 @@ return T_SUMMARY();               // 打印 "N checks in C cases, M failed"
 
 `unit.sh` 的判据是「退出码为 0」且「摘要里是 `0 failed`」且「输出里没有
 `AddressSanitizer` / `runtime error:`」——三条缺一不可，因为断言全过但
-sanitizer 报错是完全可能的（本仓库现在就有这么一例，见 TEST_DESIGN.md 的 E6）。
+sanitizer 报错是完全可能的。
 
 ## negative control
 

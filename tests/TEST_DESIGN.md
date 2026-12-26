@@ -1,45 +1,6 @@
 # 测试设计
 
-状态：`PARTIALLY APPROVED`（P1a/P1b/P1c 与 P3-min 已批准并执行完毕，三个缺陷已修复；P0、P2、P4 仍为 `PROPOSED`）
-
-计划版本：2
-
-对应的代码版本或构建产物：基线 `6eedbd5 step2: handoff`，其上有三处缺陷修复与一次 IO 分发接口提取（见下）
-
-未提交改动的指纹：
-
-- `src/boot/elf_loader.c` — 修 `check_ehdr()` 的整数回绕、`p_offset + p_filesz` 的同类回绕、`Elf64_Phdr` 未对齐解引用
-- `src/boot/acpi.c` — 修 XSDT 条目的未对齐 `uint64_t` 存储
-- `src/vm.c` + `include/vmm.h` — 把 PIO/MMIO 分发提成公开的 `io_bus_dispatch_pio/mmio()`，`handle_io()/handle_mmio()` 退化成从 `kvm_run` 取字段的薄封装
-- `Makefile` 追加“验收测试”一节；`tests/` 目录重构
-
-状态含义：`PROPOSED` 等待审批；`PARTIALLY APPROVED` 只批准部分阶段；`APPROVED` 全部批准；`EXECUTING` 正在执行；`COMPLETED` 已完成；`SUPERSEDED` 已被新计划替代。
-
----
-
-## 我要确认什么
-
-- **当前准备验收的改动**：不是某一次改动，而是 kvm-basics、linux-boot、smp 完成后的既有实现。触发点是仓库里的测试方法过于单一，见下节。
-- **希望确认的行为**：
-  1. `gpa_to_hva()` 对越界、跨 slot、零长度和整数回绕的地址范围一律拒绝（`AGENTS.md`「长期 invariant」里的头号 invariant）；
-  2. PIO/MMIO 总线的注册、查找、分发语义符合 `include/vmm.h` 写明的约定；
-  3. `elf_load_vmlinux()` 与 `bzimage_load()` 面对任意畸形文件都不会越界访问或崩溃。
-- **为什么这些行为重要**：这三处是后面 PCI 设备和 VirtIO 会直接依赖的地基。virtqueue 的每一个 descriptor segment 都要过 `gpa_to_hva()`；virtio-mmio 的配置空间会按各种宽度访问总线；内核镜像是这个 VMM 唯一解析的外部文件。三者出错的后果都是 VMM 进程内的内存破坏，而不是“guest 跑不起来”这种一眼能看见的失败。
-- **用来比较的旧行为、规范或其他正确标准**：
-  - `include/memory.h` 对 `gpa_to_hva()` 的语义注释（契约本身）；
-  - `include/vmm.h` 对 `vmm_io_dev` 回调的语义注释；
-  - `arch/x86/kernel/i8237.c` 的 `i8237A_init_ops()`（未注册端口必须读回 0xFF）；
-  - ASan / UBSan（内存安全与未定义行为的判据，完全独立于本实现）。
-
-### 既有测试为什么不够
-
-仓库原有 29 条自动用例集中在两种方法上：整机启动一个真 Linux 然后 grep 内核日志，以及一次离线的固件表字段检查。前者的 oracle（guest 内核）很强，但粒度极粗且只覆盖 happy path；后者只管固件表。结果是：
-
-- 三个被测行为里，只有第 3 项被“喂过一个好文件”这种程度覆盖过；
-- 反向断言依赖“出错时内核恰好打印某串”，换一种坏法就静默通过；
-- 单点环境：一个 host、一个内核、一份 config。
-
----
+测试怎么跑、怎么写见 `tests/README.md`。这里记的是代码里看不出来的几样：选择用例的原则、还没有定论的语义、每条证据靠什么判据成立，以及哪些行为没有测试能挡住。
 
 ## 长期原则：覆盖冷门但合法的路径
 
@@ -64,120 +25,10 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 - 改写后的断言要先看到它变红：构造一个会让 guest 打出那条消息的坏 VMM 副本（例如改坏 CPUID、挪动 `_CRS` 窗口），确认用例失败，再确认原 VMM 通过。只看字符串对得上不够，因为同一条消息可能换了打印的条件或位置。
 - `tests/mutants/<suite>.py` 里已有的 mutant 能覆盖的断言，用 `tests/mutate.py <suite>` 代替手工构造。
 
----
-
-## 这次会测什么、不测什么
-
-### 会覆盖（P1，已执行）
-
-- **P1a** `src/boot/elf_loader.c`、`src/boot/bzimage.c` 的畸形输入路径（libFuzzer + ASan + UBSan）。
-- **P1b** `src/mem.c` 的 `gpa_to_hva()` / `mem_read` / `mem_write` / `mem_add_region` / `mem_find_slot`。
-- **P1c** `src/io_bus.c` 的 `vmm_register_pio/mmio`、`vmm_lookup_pio/mmio`，`src/vcpu.c` 的 `handle_io()`、`handle_mmio()`。
-
-### 明确不覆盖
-
-- **Intel/VMX 后端**：没有实现，`arch_probe` 在 Intel host 上直接报错退出。
-- **设备状态机的寄存器级契约**（8250 / i8042 / RTC / ACPI PM1a）：目前只有整机启动这一条间接证据。属于 P2，未批准。
-- **并发**（`io_lock` 与串口 mutex 的加锁顺序、SMP 停机竞态）：属于 P4a，未批准。
-- **性能与 exit 次数回归**：属于 P4b，未批准。
-- **跨 host、跨 guest 内核版本的可移植性**：机器上只有一个内核，且无网络。
-
-### 可能因此遗漏的问题
-
-- 设备模型的寄存器语义错误，只要不让 Linux 驱动报错就发现不了；
-- 只在多 vCPU 竞争下出现的数据竞争；
-- 换一份 guest 内核 config 才会走到的探测分支。8250 的变体探测（`CONFIG_SERIAL_8250_16550A_VARIANTS=y` 才执行的 EFR / NatSemi / TI16750 / XScale / `size_fifo()` 路径）已由 `tests/unit/serial8250_test.c` 按 `8250_port.c` 的访问顺序回放，与内核配置无关；其余设备的配置相关分支仍只靠手头那一个内核的 e2e。
-
----
-
-## 准备怎样检查
-
-| 阶段 | 具体动作和目的 | 会触碰的文件、模块或环境 | 什么现象算通过或失败 | 要留下什么证据 | 什么时候停止 | 是否获批 |
-|---|---|---|---|---|---|---|
-| P0 | `make -B` 后把 5 个既有 suite 各跑 3 遍，分清 pre-existing failure 与 flaky | 只读 `src/`，写 `build/`；需要 `/dev/kvm` | 每条用例 3/3 结果一致 | 每次运行的完整输出 | 出现 FAIL 即停 | 未批准 |
-| P1a | 把两个加载器链进 libFuzzer target，输入经 memfd 喂进真实的 `open`+`mmap` 路径 | 新增 `tests/fuzz/`；写 `build/fuzz/` | 无 ASan/UBSan 报告、无 crash artifact、进程正常结束 | libFuzzer 的 `stat::` 行、crash artifact、复现命令 | 每 target 用满时间预算或首次 crash | **已批准，已执行** |
-| P1b | 用一份独立写出的 128 位区间模型做 differential，覆盖边界网格、整数回绕、跨 slot、20 万轮随机 | 新增 `tests/unit/mem_test.c`；链接 `src/mem.c` | 实现与模型逐点一致，且 `0 failed` | 摘要行、随机种子 | 首次不一致即停并打印 gpa/len | **已批准，已执行** |
-| P1c | 伪造 `kvm_run` 页，直接驱动真实的 `handle_io()`/`handle_mmio()` | 新增 `tests/unit/io_bus_test.c`；`#include src/vm.c` | 断言全过且 `0 failed` | 摘要行 | 首次失败即停 | **已批准，已执行** |
-| P2 | host 侧直接驱动四个设备的读写回调，期望值取自 datasheet / Linux 驱动源码 / 实测序列 | 新增 `tests/unit/devices_*.c`；可能需要设备解耦 | 逐寄存器比对通过 | 每条契约对应的用例名 | 首次失败即停 | 未批准 |
-| P3-min | **接口层** negative control：把被测函数换成故意写错的完整实现（`tests/unit/*_mutants.c`），跑同一套用例，要求每个 mutant 都让测试非零退出 | 只在测试代码内，`--mutant N` 选择 | 每个 mutant 都被抓住，且是因为断言失败而红 | `make test negctl` 的逐条结果 | 全部 mutant 跑完 | **已批准，已执行** |
-| P3-full | 按设备契约对四个传统设备逐条注入已知缺陷 | 需要先有 P2 的设备单元测试 | 同上 | 同上 | — | 未批准（依赖 P2） |
-| P4a | ASan+UBSan 与 TSan 构建下各跑一次完整启动关机 | 需要 `/dev/kvm`；TSan 下明显变慢 | 无 sanitizer 报告 | 报告全文 | 单次超过 300s 即中止 | 未批准 |
-| P4b | 把 `trace_decode.py --summary` 变成带容差的回归断言 | 扩 `tests/e2e/legacy-devices.sh` | 总数 30449 ±5%、PIT 端口恒为 0 | 每次的统计输出 | — | 未批准 |
-| P4c | 去掉 guest 用例对固定延迟的依赖：命令改由 `tests/guest_shell.py` 等 shell 提示符后发送，`gshell` suite 用假 guest 证明固定延迟会丢命令而新驱动不丢；再把 guest 用例连跑多遍确认稳定 | 新增 `tests/guest_shell.py`、`tests/offline/{guest_shell.sh,fake_guest.py}`，改 `tests/e2e/step{2,6,7}.sh` | `gshell` 全过；guest 用例多遍连跑无 FAIL | `gshell` 输出、连跑的逐遍结果 | 出现 FAIL 即停 | **已批准，已执行** |
-
----
-
-## 时间和资源估计
-
-| 阶段 | 大概耗时 | 使用多少 CPU | 大概内存 | 新增文件或磁盘占用 | 外部服务、硬件或人工配合 | 可能的副作用和恢复办法 |
-|---|---|---|---|---|---|---|
-| P1a | 构建 ~30s；每 target 300s | 1 核（`-jobs=1`） | 峰值 ~500 MiB（ASan 影子内存） | `build/fuzz/` 语料随运行增长，约几 MiB | 无 | 只写 `build/`，`make tests-clean` 即可清掉 |
-| P1b | 构建 ~5s；运行 <1s（20 万轮） | 1 核 | ~10 MiB | 无 | 无 | 无 |
-| P1c | 构建 ~5s；运行 <0.1s | 1 核 | ~5 MiB | 无 | 无 | 无 |
-
-实测：P1b 20 万轮随机在 ASan 下不到 1 秒，比估计快，因此保留了 `mem_test <iters>` 参数，需要时可以加大。
-
----
-
-## 执行细节
-
-- **准备运行的具体命令**：
-
-  ```sh
-  make test unit                 # P1b + P1c + 固件表字段检查
-  make test tables               # iasl 外部 oracle
-  FUZZ_TIME=300 make test fuzz   # P1a
-  make test                      # 默认集合
-  make test linux-boot           # 单个 suite
-  ```
-
-- **允许在不重新审批时替换的同类命令及限制**：可以调整 `FUZZ_TIME`（上限 600s/target）、`mem_test` 的随机轮数、`-max_len`。不得在未批准的情况下开多 worker（`FUZZ_JOBS>1`）或让 fuzz 无限跑。
-- **准备新增或修改的测试、输入样本和辅助程序**：见 `tests/README.md` 的目录说明。种子语料由 `tests/fuzz/mkseeds.py` 生成，手写的最小镜像不依赖机器上有没有真内核；如果设了 `VMLINUX` / `BZIMAGE`，再补两份真镜像的头部切片。
-- **需要安装、启动或配置的东西**：无。soc63 上 gcc 11.4（ASan/UBSan）、clang 14（libFuzzer）、iasl 均已就位；这台机器没有外网，本方案刻意不引入任何新依赖。
-- **后续维护这些测试的大概成本**：单元测试与实现的耦合点只有函数签名，改动成本低。唯一的例外是 `io_bus_test.c` 直接 `#include src/vm.c`（见 O2），`vm.c` 的外部依赖变化时要同步补桩。
-
----
-
-## 估计依据和不确定性
-
-- **时间和资源估计来自哪里**：先做了 30s 冒烟跑批，用实测的 exec/s 外推 300s 的规模；单元测试的耗时是直接实测的。
-- **目前还不知道什么**：300s 的 fuzz 覆盖率上限在哪；`elf_loader` 关掉 alignment 检查之后还能挖出多深。
-- **如需先做小范围试跑来收窄估计，它的上限是什么**：已做，30s/target。
-
----
-
-## 安全和隔离
-
-- **在哪里运行**：soc63（hygon-srv1，Ubuntu 22.04，裸机）。
-- **如何避免污染当前工作区或真实数据**：P1 全程不需要 root，不碰 `/dev/kvm`，不改 `src/`；所有产物写在 `build/` 下，而 `build/` 已在 `.gitignore` 里。fuzz 的输入走 memfd，不落盘。
-- **出现卡死、崩溃或空间增长时怎样停止和恢复**：libFuzzer 有 `-max_total_time` 和 `-rss_limit_mb` 双重上限；`make tests-clean` 清掉 `build/tests` 与 `build/fuzz`。
-
----
-
-## 用户批准记录
-
-- **获批的计划版本**：2
-- **获批时对应的代码版本**：基线 `6eedbd5`
-- **获批的测试范围**：`gpa_to_hva` 及内存 slot 管理、IO 总线注册/查找/分发、两个内核加载器的畸形输入
-- **获批的阶段**：P1a、P1b、P1c、P3-min
-- **额外获批的生产代码改动**：修复本轮查出的三个缺陷；把 IO 分发提成公开接口（O2）
-- **时间、资源或其他限制**：fuzz 每 target 5 分钟、单 worker
-- **用户明确批准的依据**：“先测 p1 a+b+c” → “三个缺陷可修 …… io_bus_test 这个，可以提成分发 dispatch”，negative control 以“能长期复用才沉淀”为条件批准
-- **哪些变化必须重新询问用户**：开始 P0/P2/P4；延长 fuzz 预算；引入新依赖；对 `src/` 做本轮范围之外的改动
-
----
-
 ## 未决问题
 
-- **O1 — 跨越设备末端的 IO 访问该是什么语义？**
-  `handle_io()` / `handle_mmio()` 算出 `off = addr - dev->base` 之后没有校验 `off + size <= dev->len`，直接交给设备回调。三种可选契约：总线层拒绝、总线层截断、交给设备自己判断。在定下来之前，`io_bus_test.c` 的对应用例标记为 `[CHARACTERIZATION]`，只记录当前行为、不做对错判定。定了之后那条用例要改写成契约断言。
-- **O3 — 多内核配置矩阵还没有搭。**
-  e2e 只能覆盖手头那一个 guest 内核的配置，而 VMM 的目标是换一个 vmlinux 也能启动。会让 guest 走不同路径的配置项见 `HANDOFF.md`「guest 内核配置兼容」。理想做法是 `tests/run.py` 接受多个 `VMLINUX`，对每个内核跑 linux-boot / smp / legacy-devices、结果按内核分列；候选内核是发行版式的大配置（大量 `=m`、`ACPI_REDUCED_HARDWARE_ONLY=y`）、`make defconfig` + `kvm_guest.config`、以及不开 `HYPERVISOR_GUEST` 的精简配置。卡在手头没有这么多内核，每份要单独编译。在搭起来之前，配置相关的设备语义优先用单元测试按内核源码回放（如 `serial8250_test.c`）。
-- **O2 — 分发接口（已解决）。**
-  已把分发提成 `io_bus_dispatch_pio()` / `io_bus_dispatch_mmio()`（`include/io_bus.h` 声明，`src/io_bus.c` 实现），`handle_io()` / `handle_mmio()` 退化成从 `kvm_run` 取字段的薄封装。`io_bus_test.c` 不再 `#include src/vm.c`，改为正常链接并通过公开接口调用。
-  代价要记下来：**KVM_EXIT 路径上从 `kvm_run` 取字段那几行现在没有单元测试覆盖**，尤其是“必须按 `io.data_offset` 定位缓冲区、不能假设它紧跟结构体”这一条。它只由 e2e 覆盖（任何一次 guest IO 都会走到）。
-
----
+- **O1 — 跨越设备末端的 IO 访问该是什么语义？** 分发层（`src/io_bus.c`）按访问的起始地址找到设备就交给它的回调，不检查访问的末尾有没有超出设备登记的范围。可选的契约有三种：总线层拒绝、总线层截断、交给设备自己判断。定下来之前，`io_bus_test.c` 的对应用例标记为 `[CHARACTERIZATION]`，只记录当前行为、不做对错判定；定了之后把它改写成契约断言。
+- **O3 — 没有多内核配置矩阵。** e2e 只覆盖一份 guest 内核配置，而 VMM 的目标是换一个 vmlinux 也能启动。会让 guest 走不同路径的配置项见 `HANDOFF.md`「guest 内核配置兼容」。理想做法是 `tests/run.py` 接受多个 `VMLINUX`，对每个内核跑启动类的 suite、结果按内核分列；候选是发行版式的大配置（大量 `=m`、`ACPI_REDUCED_HARDWARE_ONLY=y`）、`make defconfig` 加 `kvm_guest.config`，以及不开 `HYPERVISOR_GUEST` 的精简配置，每份都要单独编译。在此之前，和配置有关的设备语义优先用单元测试按内核源码回放（例如 `serial8250_test.c`）。
 
 ## 执行结果摘要
 
@@ -261,8 +112,6 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 | E75 | usernet-hostfwd（`usernet_accept_test`、`usernet_forward_test`、`user_forward_test`、`usernet_fuzz` 和 `usernet-hostfwd` suite，判据是 RFC 9293 3.10.7.3、7323、4787）：主动打开时多数错误的症状是“一直等”，所以单元测试对每一种没有回音的情况都查两件事：什么时候再试，什么时候放弃，并且查下一个时限有没有报告出来。监听、来源地址和描述符用完由真实的内核判断，在自己的 namespace 里跑。fuzz 的模型记住谁问过，回答发给没有问过的人就是错。e2e 里 guest 看到的客户端地址由 guest 的服务说出来；“默认只对本机开放”用另一个 namespace 里的机器去连，同时要求它能连上写明了地址的那条转发，排除网络本来就不通 | **PASS** — 上述单元测试；`usernet-hostfwd`；`usernet_fuzz`。对照：mutant 全部变红（`tests/mutate.py usernet-hostfwd`） | `make test unit usernet-hostfwd`；`FUZZ_TIME=60 make test fuzz`；`tests/mutate.py usernet-hostfwd --e2e`；需要非特权 user namespace 和 dnsmasq，ssh 用例需要 Arch 镜像和 host 的 `ssh` |
 | E12 | 三处修复与分发接口提取之后，真实 Linux 仍能正常启动关机 | **PASS** — `kvm-basics`、`linux-boot`、`legacy-devices`（vmlinux 直启、bzImage 解压、initramfs shell、ACPI S5 关机、i8042 reset、四个设备探测无超时、PIO trace 结构） | `make test kvm-basics linux-boot legacy-devices` |
 
----
-
 ## 没有验证的内容和剩余风险
 
 - **SCI 是电平还是脉冲，e2e 分不出来。** guest 处理 SCI 时先清状态位、再调处理函数，按键之间隔着 shell 命令，SCI 拉起时 IOAPIC 引脚从没被屏蔽、也没有 remote IRR 挂着。把 SCI 改成“拉起后马上落下”的脉冲，这两次按键照样各进一次中断。区别只在第二次按键落进第一次中断处理窗口（或者引脚被屏蔽）时才出现：电平会在 EOI 后重投，脉冲会丢。寄存器层面的电平语义由 `acpi_pm_test` 断言；要在 guest 里看到差别，需要能在中断处理期间按键的手段（例如 gdbstub 停在 `acpi_ev_fixed_event_dispatch` 上，再从 monitor 按一次）。
@@ -270,11 +119,8 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 - **pvpanic 的 `CRASH_LOADED` 和 `SHUTDOWN` 只由 guest 直接写端口送出。** 真实情形下，`CRASH_LOADED` 要 guest 装好 kdump 内核并带 `crash_kexec_post_notifiers`（否则 `panic()` 先跳进 kdump 内核，notifier 不会运行）；`SHUTDOWN` 只在 ACPI 关机没生效时才发，而 Linux 靠 ACPI 发现 pvpanic，`acpi=off` 时驱动也不绑定，在这台机器上造不出这种情形。VMM 对端口值的处理与它从哪来无关，端口写已经覆盖；没有验证的是 guest 在这两种情形下确实写出了对应的值。
 - **monitor 在裸 payload 模式下的 `system_powerdown` 报错没有 e2e 用例。** 裸 payload 跑完就退出，等不到 monitor 发命令，要有一个不退出的 payload 才能测。
 - **negative control 只覆盖清单里列出的错误。** `make test negctl` 证明的是“这套断言能区分正确实现与 `unit/*_mutants.c`、`mutants/*.py` 里的这些错误实现”，不证明“没有别的错误类型能溜过去”。它已经抓到过一次自己的漏洞（`len-truncated-32` 最初逃掉了，因为长度表里没有低 32 位小、高 32 位非零的值），这说明清单本身也需要随契约增长。
-- **`kvm_run` 字段提取没有单元测试。** 见 O2。`io.data_offset` 那一条只有 e2e 覆盖。
-- **fuzz 只跑了 5 分钟/target、单 worker。** 覆盖率见日志里的 `cov:`。修复前 fuzzer 在首次发现处就停（`-fno-sanitize-recover=all`），所以“修好了这两个”不等于“后面没有别的”——修复后的重跑结果见执行结果摘要。
+- **从 `kvm_run` 取字段的几行没有单元测试。** `io_bus_test.c` 从分发接口开始测，`handle_io()`、`handle_mmio()` 里取字段的部分只由 e2e 覆盖，包括“必须按 `io.data_offset` 定位缓冲区，不能假设它紧跟结构体”这一条。
 - **`gpa_to_hva` 的模型对照有一个已知盲区**：结束地址正好等于 2^64 的 slot。实现里 `s->gpa + s->size` 会回绕成 0，该 slot 完全不可用。测试布局刻意避开，因为现实中不会出现；将来 MMIO hole 的划分变复杂时要重新评估。
-- **`bzimage_fuzz_noalign` 编出来了但没跑过。** 理由：`bzimage_load()` 把 setup header `memcpy` 进对齐的局部变量再访问，严格版跑满 300 秒也没被 alignment 挡住。这是判断，不是证据。
-- **P0 只做了一半。** 修复之后 `make test` 默认集合完整跑过一次并全绿（7 个 suite / 48 条用例 / 98 秒），所以“改完还能启动 Linux”是有证据的。但 P0 原本要的是**各跑 3 遍以分清 flaky**，那部分没做。已知的一个 flaky 来源是 guest 命令按固定延迟发送，已由 P4c 消除；其余用例的重复稳定性没有系统统计。
 - **整机复位里有三项恢复没有测试能挡住**：MSR 不恢复、复位前不把 GSI 线拉低、串口复位后不重算中断线，三种错误实现都让 `system-reset` 照样通过。原因各不相同：kvmclock、async PF、steal time 这些 PV MSR 由新内核在同样的地址重新登记，残留的登记只在新内核登记之前那一小段时间里起作用；KVM 的 `irq_states` 按中断源分别记、取“或”，每根 GSI 上目前只有 VMM 这一个用户态中断源，设备下一次 `KVM_IRQ_LINE` 就改写了残留的位，边沿检测看的 `irr` 又随 `KVM_SET_IRQCHIP` 恢复，所以残留在现有拓扑下本来就观察不到；串口复位后的中断线由新内核初始化串口时重新算出。这三处的必要性来自 `include/reset.h` 里对 KVM 行为的推导（`kvm_vcpu_reset` 只在 INIT 路径复位 AP 的部分 MSR，BSP 收不到 INIT；同一 GSI 有第二个中断源后残留的高位会让线一直为高），不是测试证据。
 - **arch-distro 的关机用例绕开了一个 guest 侧竞态，不覆盖“登录 shell 活到关机”这条路径。** bash 5.3 / readline 8.3 在 `rl_getc()` 里会丢掉落在“循环开头转交信号”和“进入 pselect”之间的 SIGHUP，串口上登录的 bash 不退出，systemd 等满 90 秒停止超时，关机超过 `SHUTDOWN_MAX`，几十次关机撞上一次。这是 guest 用户态的问题：卡住时 vCPU 全部空闲、ttyS0 没有新中断，signal tracepoint 显示 SIGHUP 已经送达、bash 的处理函数也跑了（机制见 `tests/e2e/arch-distro.sh` 里 `REBOOT_CMD` 的注释）。suite 用 `exec systemctl reboot/poweroff` 让 shell 在关机前退出。readline 开发分支已修，guest 镜像换到带修复的版本后去掉 `exec`，循环重启上百次看关机耗时来重新判断。
 - **arch-distro 联网用例的一次失败原因未查明。** 有一次 pacman 那条用例没有 `PACMAN-RC-0` 和 `INSTALLED`，而 guest 正常关机、没有签名错误，与 pacman 返回非 0（例如下载失败）相符，但那次的完整输出没有保留，之后单独和整套连跑二十次都通过。用例失败时 `end_case` 会打印完整串口输出，再出现时从 pacman 的报错行查起。
@@ -284,4 +130,3 @@ mini-vmm 的测试同时用来检验它下面的 KVM。设计里程碑的验收�
 - **split 模式加 `--pit-reinject on` 在开了 AVIC 的 AMD host 上没有验证。** IOAPIC 路径的 tick 确认靠 pin 0 向量的 EOI exit（路由里标成 level），AVIC 对 TMR=0 的中断由硬件完成 EOI、不退出；KVM 自己的 PIT 在补发打开时禁用 APICv（`APICV_INHIBIT_REASON_PIT_REINJ`），但它不知道用户态在补发。开发机 `kvm_amd avic=N`，这个组合跑不到；症状会是第一个 tick 之后积压只增不减，`info irqchip` 的 `acks` 停住。Intel APICv 的 EOI-exit bitmap 由 `ioapic_handled_vectors` 装载，不受影响。
 - **“host 过载”用 SIGSTOP 一秒代替。** 里程碑的验收写的是 host 过载下比较补发策略；stress-ng 抢 CPU 欠下的 tick 数取决于核数和调度器，判据没法写成确定的数，所以 suite 停 VMM 一秒造出确定的 1000 个欠 tick。真实过载的步骤在 `tests/run.py --manual split-irqchip`，只作人工观察。
 - **内核 irqchip 加 `noapic noapictimer` 偶发卡死，原因在 host KVM。** KVM 的 in-kernel PIC 只在输出上升沿通知当时 LVT0 能接收 ExtINT 的 vCPU，而 LVT0 解除屏蔽、APIC 硬件关闭这两处都不重新检查 PIC 输出。Linux 的 `setup_local_APIC()` 先经 SPIV 软关闭 APIC（KVM 随之屏蔽所有 LVT），一串寄存器写完之后才把 LVT0 写成未屏蔽的 ExtINT。PIT tick 落进这段窗口时，通知被丢弃，PIC 输出一直保持 1，不会再出现上升沿，此后 tick 永远不再注入。现象是 guest 时间在 `Calibrating delay loop` 之后停住，串口输出停在驱动探测处，KVM `irq_injections` 停在个位数，`halt_exits` 每秒十几万。约五分之一的启动会卡住，取决于 tick 有没有落进窗口。split 模式和只加 `noapic` 时没有出现。最新上游 KVM（kvm-x86/next）同样存在，有一个 KVM selftest 能确定性复现，修复尚未进入上游。suite 不用这个组合，因为在未修复的 host 上它必然偶发失败；host 内核带上修复后，把它加进 `split-irqchip` 的内核模式用例，并连跑几十次确认不再卡住。
-- **P1 完全没有触及设备状态机、并发、启动流程**，那些行为目前仍然只有整机启动这一条间接证据。
