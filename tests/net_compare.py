@@ -9,9 +9,10 @@ host is not touched.
   user          this VMM, --netdev user: the TCP stack inside the process
   tap           this VMM, --netdev tap: the TCP stack of the host kernel
   tap-vhost     the same with the data path in the kernel (vhost=on)
+  passt         this VMM and the separate process passt, --netdev stream
   qemu-slirp    QEMU, -netdev user: libslirp inside the process
   qemu-tap      QEMU, -netdev tap
-  qemu-passt    QEMU and the separate process passt, connected by a socket
+  qemu-passt    QEMU and passt, connected by a socket
   qemu-passt-vu the same, passt works on the virtqueues (vhost-user)
 """
 
@@ -73,6 +74,7 @@ def backends(work: Path) -> dict[str, Backend]:
     sock = work / "passt.sock"
     passt = ["passt", "-f", "-q", "-s", str(sock), "-a", GUEST_IP, "-n", "24", "-g", HOST_IP, "-4",
              "-i", "outside"]
+    stream = f"stream,id=n0,server=off,addr.type=unix,addr.path={sock}"
     # 去掉 legacy 接口，和这个 VMM 一样只有 modern
     nic = "virtio-net-pci,netdev=n0,disable-legacy=on"
     ram = ["-object", "memory-backend-memfd,id=ram,size=1G,share=on", "-machine", "memory-backend=ram"]
@@ -80,11 +82,12 @@ def backends(work: Path) -> dict[str, Backend]:
         "user": Backend("mini", ["--netdev", "user,id=n0"]),
         "tap": Backend("mini", ["--netdev", "tap,id=n0,ifname=tap0"], tap=True),
         "tap-vhost": Backend("mini", ["--netdev", "tap,id=n0,ifname=tap0,vhost=on"], tap=True),
+        "passt": Backend("mini", ["--netdev", stream], helper=passt, mtu=65520),
         "qemu-slirp": Backend("qemu", ["-netdev", "user,id=n0", "-device", nic]),
         "qemu-tap": Backend("qemu", ["-netdev", "tap,id=n0,ifname=tap0,script=no,downscript=no",
                                      "-device", nic], tap=True),
         # passt 经 DHCP 建议 guest 用这个 MTU，不靠分段卸载也能一次传很多
-        "qemu-passt": Backend("qemu", ["-netdev", f"stream,id=n0,server=off,addr.type=unix,addr.path={sock}",
+        "qemu-passt": Backend("qemu", ["-netdev", stream,
                                        "-device", nic], helper=passt, mtu=65520),
         "qemu-passt-vu": Backend("qemu", [*ram, "-chardev", f"socket,id=c0,path={sock}",
                                           "-netdev", "vhost-user,id=n0,chardev=c0", "-device", nic],

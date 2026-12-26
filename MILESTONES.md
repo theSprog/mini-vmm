@@ -32,10 +32,10 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
-| 15 | virtio-9p ✓ · iommufd-nesting |
+| 15 | virtio-9p ✓ · af-xdp · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject ✓ |
 
@@ -45,8 +45,9 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-2. pcie-ecam → sriov-emu → virtio-admin-vq
+1. vhost-user-net → af-xdp
+2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+3. pcie-ecam → sriov-emu → virtio-admin-vq
 
 `workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -911,6 +912,47 @@ VMM 和 guest 之间几乎不丢包，所以要自己制造一条坏链路，才
 - [x] virtio-net 前端上支持 checksum offload、TSO 和接收方向的大段，e1000 前端不受影响
 - [x] 同一负载下对比关闭与打开 offload、本实现、libslirp、passt 和 TAP 的吞吐、每字节 CPU 开销和 exit 次数，差距由哪一层造成写进笔记
 - [x] 优化不能让协议代码变得难读：做不到两全的优化只在笔记里说明，不合入
+
+---
+
+## 更多网络后端
+
+TAP 把帧交给 host 内核，`user` 把它们交给进程里的协议栈。这一组把帧交给第三种对方：另一个进程，或者一块网卡的队列。三种做法离 guest 的内存一步比一步近：socket 上每一帧都要复制和写系统调用；vhost-user 让对方直接读写 guest 的环；AF_XDP 让网卡把包直接放进约定好的内存。它们接到的对方不同，所以不是互相取代的关系。
+
+QEMU 还有几种后端不在这一组里，因为它们不带来新的机制：`l2tpv3`、`vde` 只是换一种封装或换一个交换机程序，`socket` 已经由 `stream`、`dgram` 代替，`passt` 类型只是代替用户启动 passt，`netmap`、`vmnet` 属于别的操作系统。
+
+### net-stream — 帧经 socket 交给另一个进程
+
+依赖: event-loop, emu-net, virtio-net, usernet-link · 参考: QEMU `qapi/net.json`（`NetdevStreamOptions`、`NetdevDgramOptions`）、`net/stream.c`、`net/dgram.c`；`passt(1)`；`unix(7)`、`tcp(7)`
+
+QEMU、passt 和很多虚拟交换机都会说同一种很小的协议：一条字节流，每一帧前面是 4 字节大端的长度。会说它，两台虚拟机就能直接相连，也能把网络交给 passt 这样的独立进程。字节流不保留帧的边界，对方随时会走、会重新来，这两件事是这里要解决的。协议里没有地方放校验和与分段的说明，所以没有 offload，要快就得靠大的 MTU。
+
+- [x] `--netdev stream` 能连接也能监听，unix socket 和 TCP 都行，命令行写法和 QEMU 相同；帧在任何位置被切断都能拼回来，长度不合理时断开并说明原因
+- [x] guest 经 passt 上网：DHCP 得到地址和 MTU，DNS、TCP 和 UDP 都通，全程不需要特权
+- [x] 两台虚拟机直接相连，对面换成 QEMU 也一样；`--netdev dgram` 用 unix 或 UDP 的数据报做同样的事，一个数据报一帧
+- [x] 对方还没有启动、中途退出、重新启动时 guest 都照常运行，按 `reconnect-ms` 重新连上之后网络恢复
+- [x] 对方来不及收时发送的一方慢下来，字节流上的帧不丢；和 `user`、TAP、QEMU 加 passt 对比吞吐和 CPU，差距由哪一层造成写进笔记
+
+### vhost-user-net — 网络数据面放到另一个用户态进程
+
+依赖: net-stream, vhost-user-blk, virtio-net-mq · 参考: QEMU `docs/interop/vhost-user.rst`；`passt(1)`（`--vhost-user`）；Linux `drivers/vhost/net.c`（只作对照）
+
+- [ ] `--netdev vhost-user` 把 virtio-net 的收发队列交给 passt，控制队列仍由 VMM 处理，复用已有的 vhost-user 前端协议；校验和与分段的 offload 随网络头直接到达对方
+- [ ] 对方支持多个队列时按 guest 用的对数启停，每对各自工作；用 DPDK 的 `testpmd`（`net_vhost`）当对方验证
+- [ ] 同一份前端协议接上 SPDK 的 vhost target 当磁盘，guest 读写正确：前端不能只在自己写的后端和 passt 上成立
+- [ ] 对方进程崩溃时 VMM 给出明确的报错，guest 继续运行
+- [ ] 和 `stream` 接同一个 passt、vhost-net、QEMU 加 passt 对比吞吐、CPU 和 exit 次数，结论写进笔记
+
+### af-xdp — 绕过内核协议栈收发
+
+依赖: virtio-net-rss, vhost-user-net · 参考: Linux `Documentation/networking/af_xdp.rst`、`linux/if_xdp.h`；实现参考 QEMU `net/af-xdp.c`
+
+前提: host 内核开启 `CONFIG_XDP_SOCKETS`。把 XDP 程序挂到网卡上要 CAP_NET_ADMIN 和 CAP_BPF，由有权限的一方代办。没有支持零拷贝的网卡时用 veth 和复制模式验证，机制相同，快多少另当别论。
+
+- [ ] `--netdev af-xdp` 用四个环和一块 UMEM 在一个网卡队列上收发，guest 能和网线另一端通信
+- [ ] VMM 自己不需要特权：程序由别的进程装好，把 fd 或 map 交过来
+- [ ] 环满、没有空闲的 UMEM 帧、网卡被删掉时行为有界并有诊断；UMEM 的每一块在任何时刻只属于一方
+- [ ] 和 TAP 对比每个包经过的系统调用和复制的次数，结论写进笔记
 
 ---
 

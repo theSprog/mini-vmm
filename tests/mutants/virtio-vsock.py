@@ -158,7 +158,7 @@ MUTANTS = [
     m("regular-file-removed", "a file that is not a socket", LISTEN,
       "    if (!S_ISSOCK(st.st_mode)) {", "    if (0) {", tests=TU),
     m("socket-for-everyone", "only the user may talk to the guest", LISTEN,
-      "chmod(path, 0600) != 0", "chmod(path, 0666) != 0", tests=TU),
+      "fchmod(fd, 0600) != 0", "fchmod(fd, 0666) != 0", tests=TU),
     # ---- 整机 ----
     m("writable-not-remembered", "a stopped connection goes on when the host reads", CONN,
       "    c->to_host.writable |= writable || hangup;", "    c->to_host.writable |= hangup;", suite=E2E,

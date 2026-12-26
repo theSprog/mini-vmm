@@ -362,10 +362,12 @@ def main():
     bz_dir = os.path.join(root, "bzimage")
     vq_dir = os.path.join(root, "virtqueue")
     un_dir = os.path.join(root, "usernet")
+    fr_dir = os.path.join(root, "frames")
     os.makedirs(elf_dir, exist_ok=True)
     os.makedirs(bz_dir, exist_ok=True)
     os.makedirs(vq_dir, exist_ok=True)
     os.makedirs(un_dir, exist_ok=True)
+    os.makedirs(fr_dir, exist_ok=True)
 
     seeds = {}
 
@@ -586,6 +588,17 @@ def main():
     for path in [p for p in seeds if os.path.basename(p).startswith("tcp_") and p.startswith(un_dir)]:
         seeds[path + "_offload"] = un_offloaded(seeds[path])
 
+    # frame_reader_fuzz：几个分段长度，然后是流。帧的长度取边界，分段落在前缀里、内容里和帧之间
+    def frames(steps, *lengths, tail=b""):
+        return (struct.pack("<B%dH" % len(steps), len(steps), *steps) +
+                b"".join(struct.pack(">I", n) + bytes(i & 0xff for i in range(n)) for n in lengths) + tail)
+
+    seeds[os.path.join(fr_dir, "bytewise")] = frames([1], 14, 60, 23)
+    seeds[os.path.join(fr_dir, "uneven")] = frames([3, 200, 1, 4], 60, 1514, 14, tail=b"\0\0")
+    seeds[os.path.join(fr_dir, "large")] = frames([65535, 7], 65553, 65553)
+    for n in (0, 13, 65554, 0xffffffff):
+        seeds[os.path.join(fr_dir, "length_%d" % n)] = frames([5], 60, tail=struct.pack(">I", n) + b"x" * 20)
+
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
     here = os.path.dirname(os.path.abspath(__file__))
     regress = os.path.join(here, "regress")
@@ -603,6 +616,8 @@ def main():
                 sub = vq_dir
             elif fn.startswith("un-"):
                 sub = un_dir
+            elif fn.startswith("fr-"):
+                sub = fr_dir
             else:
                 sub = bz_dir
             seeds[os.path.join(sub, "regress_" + fn)] = blob
@@ -612,9 +627,9 @@ def main():
         with open(path, "wb") as f:
             f.write(blob)
 
-    print("seeds: %d in %s (elf=%d bzimage=%d virtqueue=%d usernet=%d, regress=%d)" % (
+    print("seeds: %d in %s (elf=%d bzimage=%d virtqueue=%d usernet=%d frames=%d, regress=%d)" % (
         len(seeds), root, len(os.listdir(elf_dir)), len(os.listdir(bz_dir)),
-        len(os.listdir(vq_dir)), len(os.listdir(un_dir)), n_regress))
+        len(os.listdir(vq_dir)), len(os.listdir(un_dir)), len(os.listdir(fr_dir)), n_regress))
     return 0
 
 

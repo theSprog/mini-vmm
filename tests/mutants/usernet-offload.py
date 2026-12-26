@@ -7,6 +7,7 @@ UDP = "src/usernet/udp.c"
 CORE = "src/usernet/usernet.c"
 NEIGH = "src/usernet/neigh.c"
 USER = "src/net/user.c"
+WIRE = "src/net/wire.c"
 
 
 def unit(test):
@@ -94,9 +95,9 @@ MUTANTS = [
     link("header-in-size-lost", "the guest's large frame looks too long",
          USER, "        todo.gso_size = le16toh(h->gso_size);\n", ""),
     link("wire-too-short", "a window that does not fit loses whole large frames",
-         USER, "    const int size = WIRE_BYTES;", "    const int size = 65536;"),
+         WIRE, "    const int size = WIRE_BYTES;", "    const int size = 65536;"),
     link("wire-short-one-way", "a window that does not fit loses whole large frames",
-         USER, "setsockopt(sv[0], SOL_SOCKET", "setsockopt(sv[1], SOL_SOCKET"),
+         WIRE, "setsockopt(fds[0], SOL_SOCKET", "setsockopt(fds[1], SOL_SOCKET"),
     link("tso6-follows-tso4", "each feature is its own",
          USER, "(tun_flags & TUN_F_TSO6 ? USERNET_TSO6 : 0)", "(tun_flags & TUN_F_TSO4 ? USERNET_TSO6 : 0)"),
 

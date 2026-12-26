@@ -4,7 +4,8 @@
 #
 # 被测：src/boot/elf_loader.c、src/boot/bzimage.c 解析外部文件，偏移与长度
 # 完全由文件内容决定；src/virtio/virtqueue.c 解析 guest 写的环，偏移与长度
-# 完全由 guest 决定；src/usernet/ 解析 guest 发来的网络帧。
+# 完全由 guest 决定；src/usernet/ 解析 guest 发来的网络帧；src/net/frame_reader.c
+# 从对面的进程送来的字节流里找出帧。
 #
 # oracle 是 sanitizer + “必须有限时间内返回”，不需要知道正确解析结果，
 # 因此不存在自产自销的问题。判据：libFuzzer 退出码为 0 且没有 crash
@@ -28,7 +29,7 @@ FUZZ_JOBS="${FUZZ_JOBS:-1}"
 FUZZ_RSS="${FUZZ_RSS:-2048}"
 
 # target 名 -> 语料子目录
-TARGETS="elf_loader_fuzz:elf bzimage_fuzz:bzimage virtqueue_fuzz:virtqueue usernet_fuzz:usernet"
+TARGETS="elf_loader_fuzz:elf bzimage_fuzz:bzimage virtqueue_fuzz:virtqueue usernet_fuzz:usernet frame_reader_fuzz:frames"
 
 export ASAN_OPTIONS="${ASAN_OPTIONS:-abort_on_error=0:print_stacktrace=1}"
 export UBSAN_OPTIONS="${UBSAN_OPTIONS:-print_stacktrace=1}"

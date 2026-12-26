@@ -18,6 +18,8 @@
 static const struct netdev_ops *const netdev_types[] = {
     &netdev_tap_ops,
     &netdev_user_ops,
+    &netdev_stream_ops,
+    &netdev_dgram_ops,
 };
 
 #define NR_TYPES  (sizeof(netdev_types) / sizeof(netdev_types[0]))
@@ -83,6 +85,20 @@ static int parse_link(struct netdev *nd, const struct opts *o)
     return VMM_OK;
 }
 
+/* 队列的个数和类型自己的状态都跟在后面，一次 free() 就能全部释放 */
+static struct netdev *alloc_netdev(const struct netdev_ops *ops, unsigned queues)
+{
+    const size_t align = _Alignof(max_align_t);
+    size_t size = sizeof(struct netdev) + queues * sizeof(struct netdev_queue);
+    struct netdev *nd;
+
+    size = (size + align - 1) / align * align;
+    nd = calloc(1, size + ops->priv_size);
+    if (nd)
+        nd->priv = (uint8_t *)nd + size;
+    return nd;
+}
+
 int netdev_parse(const char *arg, struct netdev **out)
 {
     const struct netdev_ops *ops;
@@ -107,7 +123,7 @@ int netdev_parse(const char *arg, struct netdev **out)
     if (opts_get_uint(&o, "queues", 1, NETDEV_MAX_QUEUES, 1, &queues) != VMM_OK)
         goto out;
 
-    nd = calloc(1, sizeof(*nd) + queues * sizeof(nd->q[0]));
+    nd = alloc_netdev(ops, queues);
     if (!nd) {
         r = VMM_ERR_NOMEM;
         goto out;

@@ -201,6 +201,7 @@ struct netdev {
         struct user_forward_rule forwards[NETDEV_MAX_FORWARDS];
     } user_opts;
     struct netdev_user *user_stack; /* 类型是 user、并且打开着时 */
+    void       *priv;               /* 类型自己的选项和状态，见 netdev_ops 的 priv_size */
 
     struct netdev_queue q[];        /* nr_queues 个 */
 };

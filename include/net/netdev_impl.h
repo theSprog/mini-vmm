@@ -20,6 +20,8 @@ struct netdev_ops {
     const char *help;               /* --netdev help 里的一行 */
     /* 合法属性名，NULL 结尾，以 NETDEV_COMMON_PROPS 开头。列了 "queues" 就要实现 set_queue */
     const char *const *props;
+    /* nd->priv 指向这么多字节，解析之前清零，和 nd 一起释放 */
+    size_t priv_size;
     /* 读自己的属性，只检查和记录。失败时已打印原因，nd 由调用方释放 */
     int  (*parse)(struct netdev *nd, const struct opts *o);
     /* 打开 nd->nr_queues 个队列，fd 依次放进 fds，全部挂着，offload 全关。nd->fe 和每个队列的
@@ -36,5 +38,7 @@ struct netdev_ops {
 
 extern const struct netdev_ops netdev_tap_ops;
 extern const struct netdev_ops netdev_user_ops;
+extern const struct netdev_ops netdev_stream_ops;
+extern const struct netdev_ops netdev_dgram_ops;
 
 #endif /* NET_NETDEV_IMPL_H */

@@ -1,17 +1,12 @@
 /* src/net/user.c — --netdev user：用户态协议栈做网线的另一端
  *
- * 协议栈（include/usernet/usernet.h）和 netdev 的公共部分之间是一对 SOCK_SEQPACKET 的 unix
- * socket，公共部分把其中一端当成 TAP 一样读写：
+ * 协议栈（include/usernet/usernet.h）和 netdev 的公共部分之间是一条网线（net/wire.h），公共部分把
+ * 其中一端当成 TAP 一样读写：
  *
- *   guest → netdev_send → [socket] → user_on_frames → usernet_input
- *   guest ← rx_read_batch ← [socket] ← user_output ← usernet_input
+ *   guest → netdev_send → [网线] → user_on_frames → usernet_input
+ *   guest ← rx_read_batch ← [网线] ← user_output ← usernet_input
  *
- * 直接调用函数可以省掉两次系统调用，但是公共部分要的几件事得自己再做一遍，这对 socket 都已经
- * 有了：每次读写正好一帧；guest 没有空闲缓冲时帧停在 socket 里，满了之后 EAGAIN 告诉协议栈
- * 慢下来；发送的线程（可能是 vCPU 线程，还拿着设备的锁）只管写，协议栈总是在 I/O 线程上跑，
- * 所以协议栈不需要锁，也不会在发送的调用栈里回过头来调用网卡。
- *
- * 协议栈一次写的帧比 socket 装得下的多时，TCP 要等它腾出地方再接着发，这时才关注 EPOLLOUT。
+ * 协议栈一次写的帧比网线装得下的多时，TCP 要等它腾出地方再接着发，这时才关注 EPOLLOUT。
  *
  * 协议栈和外面的主机之间是 host 的 socket（net/user_sockets.h），也登记在同一个事件循环里。它要
  * 等的时刻由一个 timerfd 报告，别的线程要它做的事（net/user.h）由一个 eventfd 报告。
@@ -36,6 +31,7 @@
 #include "net/resolver.h"
 #include "net/user.h"
 #include "net/user_sockets.h"
+#include "net/wire.h"
 #include "usernet/addr.h"
 #include "usernet/usernet.h"
 
@@ -397,30 +393,7 @@ static int user_configure(struct netdev_user *u, const char *congestion, const c
     return VMM_OK;
 }
 
-/* 网线两端各能攒下多少还没有被读走的字节。TCP 的对方会一口气发满整个窗口，装不下的帧就丢了，而一个大帧里有
- * 几十个段。没有特权时最多能要到 net.core.wmem_max，它默认就是下面这么多。内核给的是要的
- * 两倍，多出来的用来记每一帧自己的开销 */
-#define WIRE_BYTES  212992
-
 _Static_assert(2 * WIRE_BYTES > USERNET_WINDOW, "a whole window fits");
-
-static int make_wire(const struct netdev_user *u, int sv[2])
-{
-    const int size = WIRE_BYTES;
-
-    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, sv) < 0) {
-        vmm_err("netdev %s: socketpair: %s", u->id, strerror(errno));
-        return VMM_ERR_SYS;
-    }
-    if (setsockopt(sv[0], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0 ||
-        setsockopt(sv[1], SOL_SOCKET, SO_SNDBUF, &size, sizeof(size)) < 0) {
-        vmm_err("netdev %s: SO_SNDBUF: %s", u->id, strerror(errno));
-        close(sv[0]);
-        close(sv[1]);
-        return VMM_ERR_SYS;
-    }
-    return VMM_OK;
-}
 
 /* 失败时已经登记的不用去掉：打开失败时整个 VMM 不会启动，事件循环不会运行 */
 static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_fd)
@@ -438,7 +411,7 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
         vmm_err("netdev %s: timerfd or eventfd: %s", u->id, strerror(errno));
         return VMM_ERR_SYS;
     }
-    r = make_wire(u, sv);
+    r = wire_pair(u->id, sv);
     if (r != VMM_OK)
         return r;
     u->fd = sv[1];
