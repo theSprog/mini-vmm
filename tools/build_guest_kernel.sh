@@ -24,8 +24,8 @@ readonly EXIT_INTERRUPTED=130   # shell 对 SIGINT 的约定 128+2
 # 内核措辞变了还是 VMM 出了问题。文档和注释里的内核源码引用用
 # tools/kernel_bump.py 迁移和复核：remap（需要旧版本的源码树）、refs、logs、
 # expect-not，用法见它的 --help。
-readonly KERNEL_VERSION="7.4.0-rc2"
-readonly KERNEL_COMMIT="7e1392a42ea288d70a266f6553fe06f57f8647ea"
+readonly KERNEL_VERSION="7.4.0"
+readonly KERNEL_COMMIT="87b69755cfd30f028f8f8822a7f1ea88036f7d88"
 readonly BASE_DEFCONFIG="x86_64_defconfig"
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
