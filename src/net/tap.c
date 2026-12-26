@@ -30,7 +30,7 @@
 #include "net/netdev_impl.h"
 
 static const char *const tap_props[] = {
-    "type", "id", "ifname", "queues", "vhost", "rss-fds", NULL
+    NETDEV_COMMON_PROPS, "ifname", "queues", "vhost", "rss-fds", NULL
 };
 
 /* rss-fds=PROG:MAP。fds 是 -1 表示没给 */

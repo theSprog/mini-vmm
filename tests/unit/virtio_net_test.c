@@ -225,6 +225,10 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
 static unsigned g_unlocked;
 static void check_paused(void);
 
+static bool g_has_offload = true;
+
+bool netdev_has_offload(const struct netdev *nd) { (void)nd; return g_has_offload; }
+
 int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
 {
     (void)nd;
@@ -646,6 +650,24 @@ static unsigned tx_send(const char *spec, const struct virtio_net_hdr_v1 *h, siz
     CHECK_U64(used(TXQ)[1], (uint16_t)(u + 1), "%s: returned", spec);
     CHECK_U64(used_len(TXQ, u), 0, "%s: used len", spec);
     return g_ntx - before;
+}
+
+/* 后端不会补校验和也不会分段时（--netdev user），提供了任何一个 offload 都会让 guest 发出
+ * 后端处理不了的帧 */
+static void case_no_offload_backend(void)
+{
+    struct virtio_dev *vd = &g_n.vd;
+    uint64_t offered;
+
+    T_CASE("a back end without offloads: none is offered, the rest stays");
+    g_has_offload = false;
+    device();
+    offered = virtio_get_device_features(vd, 0) | (uint64_t)virtio_get_device_features(vd, 1) << 32;
+    CHECK_U64(offered, F(VIRTIO_NET_F_MAC) | F(VIRTIO_NET_F_MRG_RXBUF) |
+              F(VIRTIO_NET_F_STATUS) | F(VIRTIO_NET_F_CTRL_VQ) | F(VIRTIO_NET_F_CTRL_RX) |
+              F(VIRTIO_NET_F_CTRL_MAC_ADDR) | F(VIRTIO_F_VERSION_1) |
+              F(VIRTIO_RING_F_INDIRECT_DESC) | F(VIRTIO_RING_F_EVENT_IDX), "offered features");
+    g_has_offload = true;
 }
 
 static void case_tx(void)
@@ -1876,6 +1898,7 @@ int main(int argc, char **argv)
     lock_init(&g_vm.io_lock, LOCK_VM, "io_lock");
 
     case_config();
+    case_no_offload_backend();
     case_tx();
     case_tx_refused();
     case_tx_broken();

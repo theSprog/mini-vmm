@@ -28,7 +28,7 @@
 | 5 | pci-msi ✓ |
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
-| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link · fw-cfg-seabios · iommufd-selftest |
+| 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（usernet 的八个里程碑，按文档顺序）
+1. 用户态网络协议栈（从 usernet-dhcp 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -843,10 +843,10 @@ TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处
 
 依赖: emu-net, event-loop · 参考: RFC 826（ARP）、RFC 791（IPv4）、RFC 792（ICMP）、RFC 1071（校验和）、RFC 1122（主机要求）；行为参考 QEMU `docs/system/devices/net.rst` 与 libslirp
 
-- [ ] `--netdev user,id=...` 和 `tap` 用同一个前端接口，e1000 与 virtio-net 都能挂，不需要 root 也不需要预先建网卡
-- [ ] guest 手工配好地址后能 ping 通虚拟网关：ARP 应答、IPv4 首部与 ICMP echo 都由协议栈产生，guest 的错误计数为 0
-- [ ] 长度、首部长度、校验和、目的地址不对的帧在各自那一层丢弃并计数，任意输入的 fuzz 不越界
-- [ ] 任何一种 netdev 都能把收发的帧存成 pcap 文件，Wireshark 或 tcpdump 能打开，后面各里程碑的排错和笔记都用它
+- [x] `--netdev user,id=...` 和 `tap` 用同一个前端接口，e1000 与 virtio-net 都能挂，不需要 root 也不需要预先建网卡
+- [x] guest 手工配好地址后能 ping 通虚拟网关：ARP 应答、IPv4 首部与 ICMP echo 都由协议栈产生，guest 的错误计数为 0
+- [x] 长度、首部长度、校验和、目的地址不对的帧在各自那一层丢弃并计数，任意输入的 fuzz 不越界
+- [x] 任何一种 netdev 都能把收发的帧存成 pcap 文件，Wireshark 或 tcpdump 能打开，后面各里程碑的排错和笔记都用它
 
 ### usernet-dhcp — 自动得到地址
 

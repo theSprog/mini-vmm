@@ -152,10 +152,10 @@ expect_not "KVM API"
 end_case
 
 run_case "--netdev 的类型不存在" \
-    "$VMM" --mode linux --netdev user,id=n0 \
+    "$VMM" --mode linux --netdev bridge,id=n0 \
     --initrd "$ROOT/Makefile" "$ROOT/Makefile"
 expect_rc 1
-expect_has "unknown type 'user' (see --netdev help)"
+expect_has "unknown type 'bridge' (see --netdev help)"
 end_case
 
 run_case "--netdev help 列出可用的类型" "$VMM" --netdev help

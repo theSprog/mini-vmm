@@ -17,6 +17,7 @@
 
 static const struct netdev_ops *const netdev_types[] = {
     &netdev_tap_ops,
+    &netdev_user_ops,
 };
 
 #define NR_TYPES  (sizeof(netdev_types) / sizeof(netdev_types[0]))
@@ -28,6 +29,7 @@ void netdev_list_types(FILE *f)
     fprintf(f, "Available --netdev types:\n");
     for (i = 0; i < NR_TYPES; i++)
         fprintf(f, "  %-12s %s\n", netdev_types[i]->type, netdev_types[i]->help);
+    fprintf(f, "Every type takes pcap=FILE, which records the frames for tcpdump or Wireshark\n");
 }
 
 static const struct netdev_ops *find_type(const char *arg, const char *type)
@@ -43,6 +45,27 @@ static const struct netdev_ops *find_type(const char *arg, const char *type)
             return netdev_types[i];
     vmm_err("--netdev %s: unknown type '%s' (see --netdev help)", arg, type);
     return NULL;
+}
+
+/* 公共部分的 pcap=。放在类型自己的属性之后，因为要看 vhost= */
+static int parse_pcap(struct netdev *nd, const struct opts *o)
+{
+    const char *path = opts_get(o, "pcap");
+
+    if (!path)
+        return VMM_OK;
+    if (!path[0] || strlen(path) >= sizeof(nd->pcap_path)) {
+        vmm_err("--netdev %s: pcap must be a path of 1 to %zu characters", nd->arg,
+                sizeof(nd->pcap_path) - 1);
+        return VMM_ERR_INVAL;
+    }
+    if (nd->vhost) {
+        vmm_err("--netdev %s: pcap= does not work with vhost=on, the frames do not pass "
+                "this process; run tcpdump on the interface instead", nd->arg);
+        return VMM_ERR_INVAL;
+    }
+    memcpy(nd->pcap_path, path, strlen(path) + 1);
+    return VMM_OK;
 }
 
 int netdev_parse(const char *arg, struct netdev **out)
@@ -84,7 +107,10 @@ int netdev_parse(const char *arg, struct netdev **out)
         nd->q[i].fd = -1;
         nd->q[i].wake_fd = -1;
     }
+    nd->pcap.fd = -1;
     r = ops->parse(nd, &o);
+    if (r == VMM_OK)
+        r = parse_pcap(nd, &o);
     if (r != VMM_OK) {
         free(nd);
         goto out;
@@ -168,6 +194,12 @@ static void rx_batch_end(struct netdev_queue *q)
         nd->fe.rx_batch_end(nd->opaque, q->index);
 }
 
+/* 帧前面不属于线上内容的字节数 */
+static size_t hdr_len(const struct netdev *nd)
+{
+    return nd->fe.vnet_hdr ? NETDEV_VNET_HDR_LEN : 0;
+}
+
 static void rx_set_polling(struct netdev_queue *q, bool on)
 {
     /* 失败只可能是 fd 已经不在 epoll 里（读出错后已删除），没有别的补救 */
@@ -210,9 +242,9 @@ static bool rx_frame_ok(struct netdev_queue *q, ssize_t n)
         q->stats.rx_errors++;
         return false;
     }
-    /* 内核总是先写网络头（tun_put_user），短于网络头只可能是 TAP
+    /* 后端总是先写网络头（TAP 是 tun_put_user），短于网络头只可能是 TAP
      * 的设置被别人改了 */
-    if (nd->fe.vnet_hdr && n < NETDEV_VNET_HDR_LEN) {
+    if ((size_t)n < hdr_len(nd)) {
         vmm_warn("netdev %s: dropped a %zd-byte read, shorter than the "
                  "virtio net header", nd->id, n);
         q->stats.rx_errors++;
@@ -247,6 +279,8 @@ static void rx_read_batch(struct netdev_queue *q)
             if (!rx_frame_ok(q, n))
                 continue;
             q->pending_len = (size_t)n;
+            if (nd->pcap_path[0])
+                pcap_frame(&nd->pcap, &(struct iovec){ q->rxbuf, (size_t)n }, 1, hdr_len(nd));
         }
         if (!rx_deliver(q)) {
             rx_pause(q);
@@ -357,9 +391,13 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
     for (i = 0; i < nd->nr_queues; i++)
         if (!nd->q[i].loop)
             nd->q[i].loop = loop;
+    if (nd->pcap_path[0] && pcap_open(&nd->pcap, nd->id, nd->pcap_path) != VMM_OK)
+        return VMM_ERR_SYS;
     r = nd->ops->open(nd, fds);
-    if (r != VMM_OK)
+    if (r != VMM_OK) {
+        pcap_close(&nd->pcap);
         return r;
+    }
     for (i = 0; i < nd->nr_queues; i++)
         nd->q[i].fd = fds[i];
     for (i = 0; i < nd->nr_queues && !nd->vhost; i++) {
@@ -377,7 +415,10 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
     if (!nd->vhost)
         unregister_queues(nd, nd->nr_queues);
 fail:
+    if (nd->ops->close)
+        nd->ops->close(nd);
     close_queues(nd);
+    pcap_close(&nd->pcap);
     return r;
 }
 
@@ -449,6 +490,10 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
 
     for (i = 0; i < iovcnt; i++)
         want += iov[i].iov_len;
+    /* 在交给后端之前记：写进去之后，对面的回应可能先被 I/O 线程记下来，文件里就成了先有
+     * 回应后有请求 */
+    if (nd->pcap_path[0])
+        pcap_frame(&nd->pcap, iov, iovcnt, hdr_len(nd));
 
     /* 一次 write 就是一帧，不存在“写了一半再补” */
     n = writev(q->fd, iov, iovcnt);
@@ -517,6 +562,7 @@ void netdev_close(struct netdev *nd)
         nd->fe.close(nd->opaque);
     if (nd->ops->close)
         nd->ops->close(nd);
+    pcap_close(&nd->pcap);
     if (nd->q[0].fd < 0)
         return;
     if (nd->vhost) {

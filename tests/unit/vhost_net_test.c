@@ -202,6 +202,8 @@ int netdev_set_queues(struct netdev *nd, unsigned n)
     return g_setq_fail ? VMM_ERR_SYS : VMM_OK;
 }
 
+bool netdev_has_offload(const struct netdev *nd) { (void)nd; return true; }
+
 int netdev_set_offload(struct netdev *nd, unsigned tun_flags)
 {
     (void)nd;

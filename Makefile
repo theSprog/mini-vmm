@@ -219,7 +219,8 @@ FUZZ_BINS := $(BUILD)/fuzz/elf_loader_fuzz \
              $(BUILD)/fuzz/bzimage_fuzz \
              $(BUILD)/fuzz/elf_loader_fuzz_noalign \
              $(BUILD)/fuzz/bzimage_fuzz_noalign \
-             $(BUILD)/fuzz/virtqueue_fuzz
+             $(BUILD)/fuzz/virtqueue_fuzz \
+             $(BUILD)/fuzz/usernet_fuzz
 
 # 为什么每个加载器有两个 target：
 # 严格版一旦发现未对齐访问就立刻终止（-fno-sanitize-recover），这在
@@ -278,6 +279,10 @@ $(BUILD)/tests/boot_tables_test_noalign: tests/unit/boot_tables_test.c \
 
 $(BUILD)/fuzz/virtqueue_fuzz: tests/fuzz/virtqueue_fuzz.c src/virtio/virtqueue.c \
                               src/virtio/virtqueue_packed.c
+	@mkdir -p $(dir $@)
+	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^)
+
+$(BUILD)/fuzz/usernet_fuzz: tests/fuzz/usernet_fuzz.c $(wildcard src/usernet/*.c)
 	@mkdir -p $(dir $@)
 	$(FUZZ_CC) $(FUZZ_CFLAGS) -o $@ $(filter %.c,$^)
 

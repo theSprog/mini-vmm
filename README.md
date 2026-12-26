@@ -18,6 +18,8 @@
 - `--mem-backend` 选 guest RAM 的承载内存：默认 `anon`（私有匿名内存，按需分配）；`memfd` 的 fd 可以经 `/proc/PID/fd` 交给别的进程映射同一份 guest RAM，文件长度封死；`memfd,hugetlb=on` 用系统默认大小的大页，启动时就从大页池预留全部页，不够时报错；`prealloc=on` 启动时分配全部 RAM，`lock=on` 用 mlock 锁住它（受 RLIMIT_MEMLOCK 限制）
 - PCI 总线：0xCF8/0xCFC 配置访问、host bridge、BAR 预分配与按 COMMAND/BAR 改写实时路由，DSDT 里的 PCI0 给出地址窗口和 `_PRT`，MP table 带同样的 INTx 路由；`--device pci-test` 挂一个演示用的测试设备
 - 全模拟网卡 e1000（82540EM）：`--netdev tap,id=n0,ifname=tap0 --device e1000,netdev=n0`，Linux 自带的 e1000 驱动直接可用，支持校验和 offload 与 TSO
+- 用户态网络：`--netdev user,id=n0` 代替 TAP，网线的另一端是 VMM 进程里的一个网关，不需要 root，也不用在 host 上建网卡，e1000 和 virtio-net 都能接。guest 自己配地址 `10.0.2.15/24`，网关是 `10.0.2.2`，现在只回答 ARP 和 ping。退出时按层列出丢了多少帧、因为什么
+- 抓包：任何一种 `--netdev` 都可以加 `pcap=FILE`，把 guest 收发的帧存成 tcpdump、Wireshark 能打开的文件，运行中也能读。和 `vhost=on` 不能一起用，那时帧不经过 VMM，直接在 TAP 上抓
 - 全模拟 AHCI 磁盘控制器：`--drive id=d0,file=disk.img --device ahci,drive=d0`，后端是 raw 镜像，Linux 自带的 ahci 驱动直接可用，支持 NCQ（深度 32），能读写、能 `root=/dev/sda` 从盘启动
 - MSI：PCI 设备可以带单向量 MSI capability，AHCI 用上它，guest 关掉 MSI 时回到 INTx；guest 写进去的非法消息由 VMM 报出原因
 - VirtIO 1.x 设备（modern virtio-pci）：`--device virtio-rng-pci` 提供 `/dev/hwrng`；`--drive id=d0,file=disk.img --device virtio-blk-pci,drive=d0[,num-queues=N]` 提供 `/dev/vda`，和 AHCI 共用磁盘后端，每个 vCPU 一个队列，支持 FLUSH、DISCARD、WRITE_ZEROES，能 `root=/dev/vda` 启动；`--netdev tap,id=n0,ifname=tap0 --device virtio-net-pci,netdev=n0[,mac=MAC]` 是 virtio 网卡，和 e1000 共用 TAP 后端，TAP 带 virtio 网络头，校验和与 TSO 两个方向都整帧穿过，guest 可以运行中改 MAC、设接收过滤（promisc、组播表）；`--netdev tap,...,queues=N` 以多队列模式打开 TAP（预先建的接口要 `ip tuntap add ... multi_queue`），virtio-net 提供 N 对收发队列，第 k 对和 TAP 队列 k 一一对应，同一条流的收发落在同号的一对上，guest 用 `ethtool -L` 改对数时 TAP 队列跟着挂上或摘下

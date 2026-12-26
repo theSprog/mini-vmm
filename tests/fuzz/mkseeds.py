@@ -13,6 +13,9 @@ virtqueue 的种子是几条合法的 chain（split 的 direct、indirect、EVEN
 packed 的 chain、indirect 和跨 wrap），
 fuzz 从合法输入出发，变异一两个字段就能走到各条拒绝路径。
 
+usernet 的种子是几段 guest 和网关之间的对话：先问地址再 ping、没问就 ping、带 IP 选项、地址表
+放满。校验和由 fuzz target 填，这里留 0。
+
 用法：mkseeds.py <输出目录>          可选 VMLINUX= / BZIMAGE= 环境变量
 """
 import os
@@ -139,6 +142,36 @@ def vq_packed_image(num, descs, event_idx=False, indirect=False, cap=8,
     return hdr + bytes(a) + b + tail
 
 
+# usernet_fuzz 的记录：标志、长度、帧，标志的含义见 tests/fuzz/usernet_fuzz.c
+UN_FIX, UN_REFUSE, UN_LATER, UN_MUCH = 3, 4, 8, 16
+UN_GATEWAY_MAC = bytes([0x52, 0x55, 10, 0, 2, 2])
+
+
+def un_record(flags, frame):
+    return struct.pack("<BH", flags, len(frame)) + frame
+
+
+def un_guest_mac(host):
+    return bytes([0x52, 0x54, 0, 0x12, 0x34, host])
+
+
+def un_arp(op, host=15):
+    """10.0.2.host 问网关的地址（op=1），或者回答网关（op=2）。"""
+    mac = un_guest_mac(host)
+    dst = b"\xff" * 6 if op == 1 else UN_GATEWAY_MAC
+    return un_record(0, dst + mac + struct.pack(">HHHBBH", 0x0806, 1, 0x0800, 6, 4, op) +
+                     mac + bytes([10, 0, 2, host]) + UN_GATEWAY_MAC + bytes([10, 0, 2, 2]))
+
+
+def un_ping(host=15, data=b"ping data", options=b"", pad=0, flags=UN_FIX):
+    icmp = struct.pack(">BBHHH", 8, 0, 0, 0x1234, 1) + data
+    hdr_len = 20 + len(options)
+    ip = struct.pack(">BBHHHBBH4B4B", 0x40 | hdr_len // 4, 0, hdr_len + len(icmp), 0, 0x4000,
+                     64, 1, 0, 10, 0, 2, host, 10, 0, 2, 2) + options
+    return un_record(flags, UN_GATEWAY_MAC + un_guest_mac(host) + b"\x08\x00" + ip + icmp +
+                     b"\x00" * pad)
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -147,9 +180,11 @@ def main():
     elf_dir = os.path.join(root, "elf")
     bz_dir = os.path.join(root, "bzimage")
     vq_dir = os.path.join(root, "virtqueue")
+    un_dir = os.path.join(root, "usernet")
     os.makedirs(elf_dir, exist_ok=True)
     os.makedirs(bz_dir, exist_ok=True)
     os.makedirs(vq_dir, exist_ok=True)
+    os.makedirs(un_dir, exist_ok=True)
 
     seeds = {}
 
@@ -230,6 +265,20 @@ def main():
         ops=[(VQ_DESC + 4, 16), (VQ_DESC + 12, VQ_P_USED | VQ_F_WRITE),
              (VQ_AVAIL, 1 | 1 << 15), (VQ_AVAIL + 2, 2)])
 
+    # --- usernet ---
+    seeds[os.path.join(un_dir, "arp_ping")] = un_arp(1) + un_ping()
+    # 网关不知道 guest 的地址，回答先等着；一秒之后再 ping 一次，然后 guest 回答
+    seeds[os.path.join(un_dir, "ping_first")] = (
+        un_ping() + un_ping(flags=UN_FIX | UN_LATER) + un_arp(2))
+    # 一分钟之后表项过期
+    seeds[os.path.join(un_dir, "expired")] = (
+        un_arp(1) + un_ping(flags=UN_FIX | UN_LATER | UN_MUCH) + un_arp(2))
+    seeds[os.path.join(un_dir, "options_padding")] = (
+        un_arp(1) + un_ping(data=b"x", options=b"\x01\x01\x01\x00", pad=20))
+    seeds[os.path.join(un_dir, "table_full")] = (
+        b"".join(un_arp(1, host=h) for h in range(20, 38)) + un_ping(host=20))
+    seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
+
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
     here = os.path.dirname(os.path.abspath(__file__))
     regress = os.path.join(here, "regress")
@@ -245,6 +294,8 @@ def main():
                 sub = elf_dir
             elif fn.startswith("vq-"):
                 sub = vq_dir
+            elif fn.startswith("un-"):
+                sub = un_dir
             else:
                 sub = bz_dir
             seeds[os.path.join(sub, "regress_" + fn)] = blob
@@ -254,9 +305,9 @@ def main():
         with open(path, "wb") as f:
             f.write(blob)
 
-    print("seeds: %d in %s (elf=%d bzimage=%d virtqueue=%d, regress=%d)" % (
+    print("seeds: %d in %s (elf=%d bzimage=%d virtqueue=%d usernet=%d, regress=%d)" % (
         len(seeds), root, len(os.listdir(elf_dir)), len(os.listdir(bz_dir)),
-        len(os.listdir(vq_dir)), n_regress))
+        len(os.listdir(vq_dir)), len(os.listdir(un_dir)), n_regress))
     return 0
 
 

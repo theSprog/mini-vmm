@@ -11,10 +11,13 @@
 
 struct opts;
 
+/* 公共部分处理的属性，每种类型的 props 都以它们开头 */
+#define NETDEV_COMMON_PROPS  "type", "id", "pcap"
+
 struct netdev_ops {
     const char *type;               /* --netdev 的第一个元素 */
     const char *help;               /* --netdev help 里的一行 */
-    /* 合法属性名，NULL 结尾，含 "type" 和 "id"。列了 "queues" 就要实现 set_queue */
+    /* 合法属性名，NULL 结尾，以 NETDEV_COMMON_PROPS 开头。列了 "queues" 就要实现 set_queue */
     const char *const *props;
     /* 读自己的属性，只检查和记录。失败时已打印原因，nd 由调用方释放 */
     int  (*parse)(struct netdev *nd, const struct opts *o);
@@ -25,10 +28,12 @@ struct netdev_ops {
     int  (*set_queue)(struct netdev *nd, unsigned qi, bool attach);
     /* 可选，没有表示这种后端不会交出、也不接受用了 offload 的帧。见 netdev_set_offload */
     int  (*set_offload)(struct netdev *nd, unsigned tun_flags);
-    /* 可选。在关闭各队列的 fd 之前调用，I/O 线程已经停止；没打开过的也会调用 */
+    /* 可选。在关闭各队列的 fd 之前调用，I/O 线程已经停止。没打开过的也会调用，也可能调用
+     * 不止一次 */
     void (*close)(struct netdev *nd);
 };
 
 extern const struct netdev_ops netdev_tap_ops;
+extern const struct netdev_ops netdev_user_ops;
 
 #endif /* NET_NETDEV_IMPL_H */

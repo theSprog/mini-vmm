@@ -1,4 +1,4 @@
-/* tests/unit/netdev_test.c — 网络后端（src/net/netdev.c、src/net/tap.c）
+/* tests/unit/netdev_test.c — 网络后端（src/net/netdev.c、tap.c、user.c、pcap.c）
  *
  * 判据来源：
  *   - --netdev 的语法和 id 规则：include/opts.h、QEMU util/id.c 的
@@ -19,6 +19,10 @@
  *     “散到各队列”用 64 条不同端口的流判定，全部落在同一个队列的概率是
  *     2^-63；“回包进同号队列”用 8 条流、交替从两个队列发出判定，碰巧全对
  *     的概率是 2^-8，而且每次运行端口相同，结果是确定的。
+ *   - pcap 文件：draft-ietf-opsawg-pcap 的格式。这里按字节读回来，和前端收发的帧逐字节比较；
+ *     tcpdump 读不读得懂由 e2e 测试确认。
+ *   - 后端类型 user：前端发出的 ARP 请求得到网关的回答，说明 socket 两端、网络头的增减和事件
+ *     循环都接对了。协议本身由 usernet_test 验证。
  *
  * TAP 用例需要建接口，所以进程先 unshare 出自己的 user + net namespace，
  * 在里面有 CAP_NET_ADMIN，不需要 root，也不碰 host 的网络。内核禁止
@@ -47,7 +51,9 @@
 #include <arpa/inet.h>
 #include <net/if.h>
 #include <sys/ioctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <linux/if_ether.h>
 #include <linux/if_packet.h>
 #include <linux/if_tun.h>
@@ -159,7 +165,7 @@ static void case_parse(void)
               "id of 31 and ifname of 15 characters");
     free(nd);
 
-    expect_parse_fail("user,id=n0", "unknown type 'user'");
+    expect_parse_fail("bridge,id=n0", "unknown type 'bridge'");
     expect_parse_fail("id=n0,ifname=t0", "missing type");
     expect_parse_fail("tap,ifname=t0", "missing property 'id'");
     expect_parse_fail("tap,id=n0", "missing property 'ifname'");
@@ -199,6 +205,28 @@ static void case_parse(void)
     CHECK(nd && nd->vhost, "vhost not set");
     free(nd);
     expect_parse_fail("tap,id=n0,ifname=t0,vhost=maybe", "vhost");
+
+    T_CASE("--netdev user needs only an id and has one queue");
+    nd = NULL;
+    CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "user");
+    CHECK(nd && nd->nr_queues == 1, "one queue");
+    CHECK(nd && !netdev_has_offload(nd), "no offloads");
+    free(nd);
+    expect_parse_fail("user,id=n0,queues=2", "unknown property 'queues'");
+    expect_parse_fail("user,id=n0,ifname=t0", "unknown property 'ifname'");
+
+    T_CASE("--netdev pcap= works for every type, not with vhost=on");
+    nd = NULL;
+    CHECK_U64(netdev_parse("user,id=n0,pcap=a.pcap", &nd), VMM_OK, "user");
+    CHECK(nd && !strcmp(nd->pcap_path, "a.pcap"), "path");
+    free(nd);
+    nd = NULL;
+    CHECK_U64(netdev_parse("tap,id=n0,ifname=t0,pcap=b.pcap", &nd), VMM_OK, "tap");
+    CHECK(nd && !strcmp(nd->pcap_path, "b.pcap"), "path");
+    free(nd);
+    expect_parse_fail("user,id=n0,pcap=", "pcap must be a path");
+    expect_parse_fail("tap,id=n0,ifname=t0,vhost=on,pcap=b.pcap",
+                      "pcap= does not work with vhost=on");
 }
 
 /* ------------------------------------------------------------------ */
@@ -455,6 +483,197 @@ static enum netdev_rx_result fake_receive(void *opaque, unsigned qi, const uint8
 }
 
 static const struct netdev_frontend plain_fe = { .receive = fake_receive };
+
+/* ------------------------------------------------------------------ */
+/* 后端类型 user 和 pcap：不需要 namespace                             */
+/* ------------------------------------------------------------------ */
+
+/* 收下一帧原样记住的前端 */
+struct last_frame {
+    size_t  len;
+    uint8_t data[256];
+    sem_t   got;
+};
+
+static enum netdev_rx_result keep_frame(void *opaque, unsigned qi, const uint8_t *f, size_t len)
+{
+    struct last_frame *l = opaque;
+
+    (void)qi;
+    l->len = len;
+    memcpy(l->data, f, len < sizeof(l->data) ? len : sizeof(l->data));
+    sem_post(&l->got);
+    return NETDEV_RX_DONE;
+}
+
+/* 10.0.2.15 问 10.0.2.2 的 MAC */
+static const uint8_t arp_request[42] = {
+    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x52, 0x54, 0, 0x12, 0x34, 0x56, 0x08, 0x06,
+    0, 1, 8, 0, 6, 4, 0, 1, 0x52, 0x54, 0, 0x12, 0x34, 0x56, 10, 0, 2, 15,
+    0, 0, 0, 0, 0, 0, 10, 0, 2, 2,
+};
+
+/* 读出整个文件，返回长度 */
+static size_t read_all(const char *path, uint8_t *buf, size_t cap)
+{
+    int fd = open(path, O_RDONLY | O_CLOEXEC);
+    ssize_t n = fd < 0 ? -1 : read(fd, buf, cap);
+
+    CHECK(n >= 0, "%s: %s", path, strerror(errno));
+    if (fd >= 0)
+        close(fd);
+    return n < 0 ? 0 : (size_t)n;
+}
+
+static uint32_t rd32(const uint8_t *p)
+{
+    uint32_t v;
+
+    memcpy(&v, p, 4);
+    return v;
+}
+
+/* 文件里 off 处是一条记录，内容是 frame。返回下一条的位置 */
+static size_t check_record(const uint8_t *file, size_t size, size_t off, const uint8_t *frame,
+                           size_t len, const char *what)
+{
+    CHECK(off + 16 + len <= size, "%s: file ends at %zu", what, size);
+    if (off + 16 + len > size)
+        return size;
+    CHECK(rd32(file + off) > 1600000000u, "%s: seconds", what);
+    CHECK(rd32(file + off + 4) < 1000000000u, "%s: nanoseconds", what);
+    CHECK_U64(rd32(file + off + 8), len, "%s: captured length", what);
+    CHECK_U64(rd32(file + off + 12), len, "%s: original length", what);
+    CHECK(!memcmp(file + off + 16, frame, len), "%s: contents", what);
+    return off + 16 + len;
+}
+
+static char g_pcap[] = "/tmp/netdev_test_XXXXXX";
+
+/* 前端带不带网络头各跑一遍：文件里的内容应该一样 */
+static void check_user(bool vnet_hdr)
+{
+    static const uint8_t magic[24] = {
+        0x4d, 0x3c, 0xb2, 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 4, 0, 1, 0, 0, 0,
+    };
+    const struct netdev_frontend fe = { .receive = keep_frame, .vnet_hdr = vnet_hdr };
+    size_t hdr = vnet_hdr ? NETDEV_VNET_HDR_LEN : 0, size, off;
+    uint8_t zero[NETDEV_VNET_HDR_LEN] = { 0 }, file[1024];
+    /* 网络头和帧都切开，两处边界都不在段的边界上 */
+    struct iovec iov[3] = {
+        { zero, hdr / 2 }, { zero, hdr - hdr / 2 }, { (void *)arp_request, sizeof(arp_request) },
+    };
+    struct last_frame last = { 0 };
+    struct event_loop loop;
+    struct netdev *nd;
+    struct stat st;
+    char arg[128];
+
+    sem_init(&last.got, 0, 0);
+    snprintf(arg, sizeof(arg), "user,id=n0,pcap=%s", g_pcap);
+    nd = mk_netdev(arg);
+    netdev_set_frontend(nd, &fe, &last);
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
+    CHECK_U64(netdev_send(nd, 0, iov, 3), VMM_OK, "netdev_send");
+    wait_for(&last.got, "the answer of the gateway");
+    evl_stop(&loop);
+    CHECK_U64(last.len, hdr + 60, "length of the answer");
+    CHECK(!memcmp(last.data, zero, hdr), "virtio net header is zero");
+    CHECK(!memcmp(last.data + hdr, "\x52\x54\0\x12\x34\x56\x52\x55\x0a\0\x02\x02\x08\x06", 14),
+          "from the gateway to the guest");
+    CHECK_U64(last.data[hdr + 21], 2, "ARP reply");
+
+    size = read_all(g_pcap, file, sizeof(file));
+    CHECK(!memcmp(file, magic, sizeof(magic)), "file header");
+    off = check_record(file, size, 24, arp_request, sizeof(arp_request), "request");
+    off = check_record(file, size, off, last.data + hdr, 60, "answer");
+    CHECK_U64(size, off, "nothing else in the file");
+    CHECK(stat(g_pcap, &st) == 0 && (st.st_mode & 0777) == 0600, "mode %o", st.st_mode & 0777);
+
+    log_clear();
+    netdev_close(nd);
+    CHECK(log_has("eth.rx 1 eth.tx 1 arp.rx 1"), "%s", g_log);
+    CHECK(log_has("2 frames written to"), "%s", g_log);
+    evl_destroy(&loop);
+    free(nd);
+}
+
+static void case_user(void)
+{
+    int fd = mkstemp(g_pcap);
+
+    if (fd < 0) {
+        printf("mkstemp: %s\n", strerror(errno));
+        exit(2);
+    }
+    close(fd);
+    /* 由 pcap_open 新建，权限才是它定的 */
+    unlink(g_pcap);
+    T_CASE("user: the gateway answers a NIC, pcap holds both frames");
+    check_user(false);
+    unlink(g_pcap);
+    T_CASE("user: the same with virtio net headers, which are not in the pcap");
+    check_user(true);
+}
+
+static void case_pcap_errors(void)
+{
+    const struct rlimit small = { .rlim_cur = 24 + 16 + 42 + 20, .rlim_max = RLIM_INFINITY };
+    struct iovec iov = { (void *)arp_request, sizeof(arp_request) };
+    struct last_frame last = { 0 };
+    struct rlimit old;
+    struct event_loop loop;
+    uint8_t file[1024];
+    struct netdev *nd;
+    char arg[128];
+    size_t size;
+
+    T_CASE("pcap: a file that cannot be created stops the start, with nothing left open");
+    sem_init(&last.got, 0, 0);
+    CHECK_U64(evl_init(&loop), VMM_OK, "evl_init");
+    nd = mk_netdev("user,id=n0,pcap=/nonexistent/a.pcap");
+    netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
+    log_clear();
+    CHECK_U64(netdev_open(nd, &loop), (uint64_t)VMM_ERR_SYS, "netdev_open");
+    CHECK(log_has("pcap=/nonexistent/a.pcap: No such file"), "%s", g_log);
+    CHECK(nd->q[0].fd == -1 && !nd->user_stack, "back end opened");
+    free(nd);
+    nd = mk_netdev("user,id=n0,pcap=/dev/full");
+    netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
+    CHECK_U64(netdev_open(nd, &loop), (uint64_t)VMM_ERR_SYS, "netdev_open");
+    CHECK(log_has("cannot write the file header"), "%s", g_log);
+    free(nd);
+
+    /* 文件大小的上限让第二条记录只写进去一部分，和磁盘写满一样 */
+    T_CASE("pcap: when the disk fills up the capture stops, the frames still flow");
+    snprintf(arg, sizeof(arg), "user,id=n0,pcap=%s", g_pcap);
+    nd = mk_netdev(arg);
+    netdev_set_frontend(nd, &(struct netdev_frontend){ .receive = keep_frame }, &last);
+    CHECK_U64(netdev_open(nd, &loop), VMM_OK, "netdev_open");
+    signal(SIGXFSZ, SIG_IGN);
+    getrlimit(RLIMIT_FSIZE, &old);
+    setrlimit(RLIMIT_FSIZE, &small);
+    log_clear();
+    CHECK_U64(netdev_send(nd, 0, &iov, 1), VMM_OK, "first");
+    CHECK_U64(netdev_send(nd, 0, &iov, 1), VMM_OK, "second");
+    CHECK_U64(netdev_send(nd, 0, &iov, 1), VMM_OK, "third");
+    setrlimit(RLIMIT_FSIZE, &old);
+    CHECK_U64(log_count("capture stopped after 1 frames"), 1, "warned once: %s", g_log);
+    CHECK_U64(evl_start(&loop, "io"), VMM_OK, "evl_start");
+    wait_for(&last.got, "the first answer");
+    wait_for(&last.got, "the second answer");
+    wait_for(&last.got, "the third answer");
+    evl_stop(&loop);
+    size = read_all(g_pcap, file, sizeof(file));
+    CHECK_U64(size, 24 + 16 + 42 + 20, "nothing after the torn record");
+    check_record(file, size, 24, arp_request, sizeof(arp_request), "first");
+    netdev_close(nd);
+    evl_destroy(&loop);
+    free(nd);
+    unlink(g_pcap);
+}
 
 static void case_tap(void)
 {
@@ -925,6 +1144,8 @@ int main(int argc, char **argv)
 
     case_parse();
     case_link();
+    case_user();
+    case_pcap_errors();
     if (netns) {
         case_tap();
         case_tap_mq();

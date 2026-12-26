@@ -10,4 +10,4 @@
 | `elf-phoff-wraparound.bin` | `elf_loader.c` 的截断检查被 64 位回绕绕过，越界读 | `e_phoff = 0xFFFFFFFFFFFFFFC0`、`e_phnum = 2`，`e_phoff + 2*56` 回绕成 `0x30` 通过检查，随后 `img + e_phoff` 指到映射区之前 64 字节 |
 | `elf-unaligned-phdr.bin` | 以 `Elf64_Phdr*` 解引用文件里任意偏移，未对齐即未定义行为 | `e_phoff` 不是 8 的倍数 |
 
-文件名的前缀决定喂给哪个 target：`elf-`、`bz-`、`vq-`。加新文件时同时在上表加一行，写清楚当初错在哪，因为从二进制内容里看不出它为什么在这里。
+文件名的前缀决定喂给哪个 target：`elf-`、`bz-`、`vq-`、`un-`。加新文件时同时在上表加一行，写清楚当初错在哪，因为从二进制内容里看不出它为什么在这里。

@@ -28,13 +28,17 @@ _Static_assert(VIRTIO_NET_CONFIG_LEN_RSS == 24, "config layout with supported_ha
 _Static_assert(sizeof(struct virtio_net_rx_hdr) == 20, "header layout with the hash");
 
 #define OFFERED                                                               \
+    (FEATURE(VIRTIO_NET_F_MAC) | FEATURE(VIRTIO_NET_F_MRG_RXBUF) |            \
+     FEATURE(VIRTIO_NET_F_STATUS) | FEATURE(VIRTIO_NET_F_CTRL_VQ) |           \
+     FEATURE(VIRTIO_NET_F_CTRL_RX) | FEATURE(VIRTIO_NET_F_CTRL_MAC_ADDR))
+
+/* 校验和与分段由后端完成，后端做不了时（netdev_has_offload）不能提供：guest 发来只有部分校验和、
+ * 大于 MTU 的帧，后端只会当成坏帧丢掉 */
+#define OFFERED_OFFLOADS                                                      \
     (FEATURE(VIRTIO_NET_F_CSUM) | FEATURE(VIRTIO_NET_F_GUEST_CSUM) |          \
-     FEATURE(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS) | FEATURE(VIRTIO_NET_F_MAC) |  \
+     FEATURE(VIRTIO_NET_F_CTRL_GUEST_OFFLOADS) |                              \
      FEATURE(VIRTIO_NET_F_GUEST_TSO4) | FEATURE(VIRTIO_NET_F_GUEST_TSO6) |    \
-     FEATURE(VIRTIO_NET_F_HOST_TSO4) | FEATURE(VIRTIO_NET_F_HOST_TSO6) |      \
-     FEATURE(VIRTIO_NET_F_MRG_RXBUF) | FEATURE(VIRTIO_NET_F_STATUS) |         \
-     FEATURE(VIRTIO_NET_F_CTRL_VQ) | FEATURE(VIRTIO_NET_F_CTRL_RX) |          \
-     FEATURE(VIRTIO_NET_F_CTRL_MAC_ADDR))
+     FEATURE(VIRTIO_NET_F_HOST_TSO4) | FEATURE(VIRTIO_NET_F_HOST_TSO6))
 
 static bool negotiated(const struct virtio_net *n, unsigned bit)
 {
@@ -966,7 +970,8 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
         vd->queues[i].group = &vd->groups[i / 2];
     for (i = 0; i < n->max_pairs; i++)
         vd->unordered_queues |= 1u << (2 * i + 1);  /* 发送的完成只是归还 buffer */
-    vd->dev_features = OFFERED | (n->max_pairs > 1 ? FEATURE(VIRTIO_NET_F_MQ) : 0);
+    vd->dev_features = OFFERED | (netdev_has_offload(net) ? OFFERED_OFFLOADS : 0) |
+                       (n->max_pairs > 1 ? FEATURE(VIRTIO_NET_F_MQ) : 0);
 }
 
 void virtio_net_offer_rss(struct virtio_net *n, bool steer, bool report)

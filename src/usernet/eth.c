@@ -1,0 +1,68 @@
+/* src/usernet/eth.c — 以太网层：认出发给网关的帧，按类型交给上一层
+ *
+ * 帧里没有长度字段，也没有 FCS：虚拟的线路不会出错，网卡模型和后端之间不传 FCS。所以这一层
+ * 能检查的只有长度的上下限和地址。
+ */
+#include <string.h>
+#include <arpa/inet.h>
+
+#include "usernet/stack.h"
+
+static bool is_multicast(const uint8_t *mac)
+{
+    return mac[0] & 1;          /* 广播地址也满足 */
+}
+
+void un_eth_input(struct usernet *un, struct rx_pkt p)
+{
+    size_t frame_len = p.len;
+    const struct ethhdr *eth;
+
+    un->counters[USERNET_ETH_RX]++;
+    eth = rx_pull(&p, sizeof(*eth));
+    if (!eth || frame_len > USERNET_FRAME_MAX) {
+        un_drop(un, ETH_BAD_LENGTH, "%zu bytes", frame_len);
+        return;
+    }
+    /* guest 会发很多组播帧（IPv6 的邻居发现、mDNS），这里没有加入任何组播组 */
+    if (memcmp(eth->h_dest, un_gateway_mac, ETH_ALEN) &&
+        memcmp(eth->h_dest, un_broadcast_mac, ETH_ALEN)) {
+        un_drop(un, ETH_NOT_FOR_US, "to %02x:%02x:%02x:%02x:%02x:%02x", eth->h_dest[0],
+                eth->h_dest[1], eth->h_dest[2], eth->h_dest[3], eth->h_dest[4], eth->h_dest[5]);
+        return;
+    }
+    if (is_multicast(eth->h_source)) {
+        un_drop(un, ETH_BAD_SOURCE, "a group address sends no frames");
+        return;
+    }
+    switch (ntohs(eth->h_proto)) {
+    case ETH_P_ARP:
+        un_arp_input(un, p);
+        break;
+    case ETH_P_IP:
+        un_ipv4_input(un, p);
+        break;
+    default:
+        un_drop(un, ETH_UNKNOWN_TYPE, "0x%04x", ntohs(eth->h_proto));
+    }
+}
+
+void un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
+                   uint16_t type)
+{
+    struct ethhdr *eth = tx_push(p, sizeof(*eth));
+
+    memcpy(eth->h_dest, dst, ETH_ALEN);
+    memcpy(eth->h_source, un_gateway_mac, ETH_ALEN);
+    eth->h_proto = htons(type);
+    /* 线上没有比 ETH_ZLEN 更短的帧，发送方负责补齐。补的字节必须清零：缓冲里可能留着别的包的
+     * 内容，原样发出去就泄漏了 */
+    if (p->len < ETH_ZLEN) {
+        size_t pad = ETH_ZLEN - p->len;
+
+        memset(tx_append(p, pad), 0, pad);
+    }
+    un->counters[USERNET_ETH_TX]++;
+    if (!un->output(un->opaque, p->data, p->len))
+        un_drop(un, ETH_TX_DROPPED, "%zu bytes, the guest does not keep up", p->len);
+}

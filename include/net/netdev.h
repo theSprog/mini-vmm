@@ -55,15 +55,18 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <limits.h>
 #include <net/if.h>
 #include <sys/uio.h>
 
 #include "backend.h"
+#include "net/pcap.h"
 #include "net/rss_steer.h"
 
 struct event_loop;
 struct vmm_device;
 struct netdev_ops;
+struct netdev_user;
 
 /* virtio 网络头的长度：VIRTIO_F_VERSION_1 之后 num_buffers 总是存在 */
 #define NETDEV_VNET_HDR_LEN  12
@@ -154,6 +157,8 @@ struct netdev {
 
     unsigned    nr_queues;          /* queues=，至少 1 */
     bool        vhost;              /* vhost=on */
+    char        pcap_path[PATH_MAX];  /* pcap=，没给时是空串 */
+    struct pcap pcap;
     /* 挂在 TAP 上的是前 nr_attached 个队列，其余摘下。由 netdev_set_queues
      * 改变，调用者之间自己串行 */
     unsigned    nr_attached;
@@ -164,6 +169,8 @@ struct netdev {
         struct rss_steer steer;     /* netdev_rss_open 之后可用 */
         bool    steering;           /* 程序挂在 TAP 上 */
     } tap;
+
+    struct netdev_user *user_stack; /* 类型是 user、并且打开着时 */
 
     struct netdev_queue q[];        /* nr_queues 个 */
 };

@@ -68,6 +68,7 @@ for f in "$ROOT"/tests/fuzz/regress/*.bin; do
     elf-*) bin="$ROOT/build/fuzz/elf_loader_fuzz" ;;
     bz-*)  bin="$ROOT/build/fuzz/bzimage_fuzz" ;;
     vq-*)  bin="$ROOT/build/fuzz/virtqueue_fuzz" ;;
+    un-*)  bin="$ROOT/build/fuzz/usernet_fuzz" ;;
     *)     # 目录里没有输入时也走到这里，$f 是没有展开的通配符
            begin_case "regress $(basename "$f")"
            check "no fuzz target takes this input" false
