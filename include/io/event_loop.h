@@ -32,10 +32,10 @@
 #include <stdint.h>
 #include <pthread.h>
 
-/* virtio 设备每个队列占一个 fd，最多 31 个设备 x 32 个队列，其余后端再占几个，
- * 1024 放得下任何配置。用定长表是为了让处理器槽位的地址在整个生命周期里不变
+/* virtio 设备每个队列占一个 fd，最多 31 个设备 x 32 个队列；用户态网络的每条流和每条连接
+ * 也各占一个，上限由它自己规定。2048 放得下任何配置。用定长表是为了让处理器槽位的地址在整个生命周期里不变
  * （见 slot 的注释） */
-#define EVL_MAX_HANDLERS 1024
+#define EVL_MAX_HANDLERS 2048
 
 /* events 是 epoll_wait 报上来的 EPOLLIN / EPOLLOUT / EPOLLHUP / EPOLLERR 组合 */
 typedef void (*evl_handler_fn)(void *opaque, int fd, uint32_t events);

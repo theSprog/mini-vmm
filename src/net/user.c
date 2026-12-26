@@ -11,6 +11,8 @@
  * 慢下来；发送的线程（可能是 vCPU 线程，还拿着设备的锁）只管写，协议栈总是在 I/O 线程上跑，
  * 所以协议栈不需要锁，也不会在发送的调用栈里回过头来调用网卡。
  *
+ * 协议栈一次写的帧比 socket 装得下的多时，TCP 要等它腾出地方再接着发，这时才关注 EPOLLOUT。
+ *
  * 协议栈和外面的主机之间是 host 的 socket（net/user_sockets.h），也登记在同一个事件循环里。它要
  * 等的时刻由一个 timerfd 报告。
  */
@@ -35,6 +37,8 @@ struct netdev_user {
     const char     *id;
     struct usernet *stack;
     int             fd;         /* 协议栈这一端 */
+    struct event_loop *loop;
+    bool            full;       /* 有一帧没有写进去，在等 EPOLLOUT */
     int             timer_fd;
     uint64_t        armed_ms;   /* timer_fd 会在这时报告，UINT64_MAX 表示没有设 */
     struct user_sockets sockets;
@@ -69,6 +73,8 @@ static bool user_output(void *opaque, const uint8_t *frame, size_t len)
         return true;
     if (errno != EAGAIN)
         vmm_warn("netdev %s: write to the NIC: %s", u->id, strerror(errno));
+    else if (!u->full && evl_mod(u->loop, u->fd, EPOLLIN | EPOLLOUT) == VMM_OK)
+        u->full = true;
     return false;
 }
 
@@ -77,6 +83,14 @@ static struct usernet_socket *user_flow_open(void *opaque, int protocol, struct 
     struct netdev_user *u = opaque;
 
     return user_socket_open(&u->sockets, protocol, flow);
+}
+
+static struct usernet_stream *user_conn_connect(void *opaque, uint32_t addr, uint16_t port,
+                                                struct usernet_conn *c, int *err)
+{
+    struct netdev_user *u = opaque;
+
+    return user_stream_connect(&u->sockets, addr, port, c, err);
 }
 
 static uint32_t user_resolver(void *opaque)
@@ -90,6 +104,11 @@ static const struct usernet_ops user_stack_ops = {
     .open     = user_flow_open,
     .send     = user_socket_send,
     .close    = user_socket_close,
+    .connect  = user_conn_connect,
+    .read     = user_stream_read,
+    .write    = user_stream_write,
+    .shutdown = user_stream_shutdown,
+    .hangup   = user_stream_hangup,
     .resolver = user_resolver,
 };
 
@@ -107,6 +126,15 @@ static void user_arm_timer(struct netdev_user *u)
     u->armed_ms = t;
 }
 
+/* 一批输入交给协议栈之后 */
+static void user_flush(void *opaque)
+{
+    struct netdev_user *u = opaque;
+
+    usernet_flush(u->stack);
+    user_arm_timer(u);
+}
+
 static void user_on_timer(void *opaque, int fd, uint32_t events)
 {
     struct netdev_user *u = opaque;
@@ -121,7 +149,7 @@ static void user_on_timer(void *opaque, int fd, uint32_t events)
     user_arm_timer(u);
 }
 
-/* guest 发来了帧。每次最多处理一批，让同一个线程上别的 fd 也有机会；剩下的下一轮还会报上来 */
+/* guest 发来了帧，或者又收得下了。每次最多处理一批，让同一个线程上别的 fd 也有机会；剩下的下一轮还会报上来 */
 static void user_on_frames(void *opaque, int fd, uint32_t events)
 {
     struct netdev_user *u = opaque;
@@ -129,8 +157,11 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
     ssize_t n;
     int i;
 
-    (void)events;
     usernet_set_time(u->stack, user_now_ms());
+    if ((events & EPOLLOUT) && u->full) {
+        u->full = false;
+        evl_mod(u->loop, fd, EPOLLIN);
+    }
     for (i = 0; i < NETDEV_RX_BATCH; i++) {
         n = recv(fd, start, sizeof(u->buf) - USERNET_FRAME_ALIGN, 0);
         if (n < 0) {
@@ -143,7 +174,7 @@ static void user_on_frames(void *opaque, int fd, uint32_t events)
             continue;
         usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);
     }
-    user_arm_timer(u);
+    user_flush(u);
 }
 
 /* 没有登记过的 fd 是 -1 */
@@ -165,7 +196,10 @@ static int user_start(struct netdev_user *u, struct event_loop *loop, int *nic_f
     u->stack = usernet_create(u->id, &user_stack_ops, u);
     if (!u->stack)
         return VMM_ERR_NOMEM;
-    u->sockets = (struct user_sockets){ .id = u->id, .loop = loop, .stack = u->stack };
+    u->loop = loop;
+    u->sockets = (struct user_sockets){
+        .id = u->id, .loop = loop, .stack = u->stack, .flush = user_flush, .opaque = u,
+    };
     u->armed_ms = UINT64_MAX;
     u->timer_fd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (u->timer_fd < 0) {
@@ -242,8 +276,8 @@ static void user_close(struct netdev *nd)
 
 const struct netdev_ops netdev_user_ops = {
     .type  = "user",
-    .help  = "a gateway inside this process at 10.0.2.2 with DHCP and DNS, UDP and ping reach "
-             "other hosts, no privileges needed; properties: id",
+    .help  = "a gateway inside this process at 10.0.2.2 with DHCP and DNS, TCP, UDP and ping "
+             "reach other hosts, no privileges needed; properties: id",
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,

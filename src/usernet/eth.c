@@ -47,7 +47,7 @@ void un_eth_input(struct usernet *un, struct rx_pkt p)
     }
 }
 
-void un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
+bool un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
                    uint16_t type)
 {
     struct ethhdr *eth = tx_push(p, sizeof(*eth));
@@ -63,6 +63,8 @@ void un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_A
         memset(tx_append(p, pad), 0, pad);
     }
     un->counters[USERNET_ETH_TX]++;
-    if (!un->ops->output(un->opaque, p->data, p->len))
-        un_drop(un, ETH_TX_DROPPED, "%zu bytes, the guest does not keep up", p->len);
+    un->link_full = !un->ops->output(un->opaque, p->data, p->len);
+    if (un->link_full)
+        un_drop(un, ETH_TX_REFUSED, "%zu bytes, the guest does not keep up", p->len);
+    return !un->link_full;
 }

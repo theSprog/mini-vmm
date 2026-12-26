@@ -116,6 +116,9 @@ void un_ipv4_deliver(struct usernet *un, struct rx_pkt p, const struct ipv4_info
     case IPPROTO_UDP:
         un_udp_input(un, p, ip);
         break;
+    case IPPROTO_TCP:
+        un_tcp_input(un, p, ip);
+        break;
     default:
         un_drop(un, IPV4_UNKNOWN_PROTO, "%u", ip->protocol);
         /* “不认识这个协议”只有目的主机能说；网关能说的是它不放行 */
@@ -149,11 +152,11 @@ void un_ipv4_header(struct tx_pkt *p, uint32_t src, uint32_t dst, uint8_t protoc
     ipv4_push_header(p, src, dst, protocol, 0, IP_DF);
 }
 
-void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
+bool un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
                     uint8_t protocol)
 {
     un_ipv4_header(p, src, dst, protocol);
-    un_arp_output(un, p, dst);
+    return un_arp_output(un, p, dst);
 }
 
 void un_ipv4_output_to(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,

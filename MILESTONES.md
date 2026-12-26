@@ -31,7 +31,7 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-tcp 起，按文档顺序）
+1. 用户态网络协议栈（从 usernet-tcp-recovery 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -871,11 +871,11 @@ TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处
 
 不丢包的链路上，TCP 剩下的是状态机、序号和流量控制。先把这些单独做对，再加重传。
 
-- [ ] 三次握手、数据、四次挥手、同时关闭、半关闭和 RST 按 RFC 9293 的状态图转移，每个转移都有单元测试
-- [ ] 外面的主机拒绝连接或不可达时，guest 的 `connect` 得到和直接连接相同的错误；连接成功之前不替外面的主机答应
-- [ ] 序号、确认号跨越 2^32 时正确；MSS 与窗口扩大选项协商正确
-- [ ] 两个方向的流量控制都是端到端的：一端停止读取，压力经过窗口传到另一端，协议栈里的缓冲有固定上限
-- [ ] guest 能用 `curl`、`git`、包管理器访问外网，几十条连接并发传输的内容校验和一致，连接关闭后 socket、内存和定时器全部归还
+- [x] 三次握手、数据、四次挥手、同时关闭、半关闭和 RST 按 RFC 9293 的状态图转移，每个转移都有单元测试
+- [x] 外面的主机拒绝连接或不可达时，guest 的 `connect` 得到和直接连接相同的错误；连接成功之前不替外面的主机答应
+- [x] 序号、确认号跨越 2^32 时正确；MSS 与窗口扩大选项协商正确
+- [x] 两个方向的流量控制都是端到端的：一端停止读取，压力经过窗口传到另一端，协议栈里的缓冲有固定上限
+- [x] guest 能用 `curl`、`git`、包管理器访问外网，几十条连接并发传输的内容校验和一致，连接关闭后 socket、内存和定时器全部归还
 
 ### usernet-tcp-recovery — 丢包、乱序与拥塞
 

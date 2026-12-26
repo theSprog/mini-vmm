@@ -11,7 +11,10 @@
 #ifndef USERNET_HARNESS_H
 #define USERNET_HARNESS_H
 
+#include <errno.h>
+#include <limits.h>
 #include <stdarg.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -59,22 +62,24 @@ static const uint8_t arp_request[] = {
 /* 替身：guest 一侧的输出                                              */
 /* ------------------------------------------------------------------ */
 
-#define MAX_OUT  48                 /* 最长的 UDP 数据报分成 45 片 */
+#define MAX_OUT  128                /* 最长的 UDP 数据报分成 45 片，一个 TCP 窗口有 90 段 */
 
 static struct {
     size_t  len;
     uint8_t data[USERNET_FRAME_MAX];
 } g_out[MAX_OUT];
 static unsigned g_nr_out;
-static bool g_out_full;             /* 假装 guest 收不下 */
+static unsigned g_out_room = UINT_MAX;  /* guest 还收得下多少帧 */
 static struct usernet *g_un;
 static uint64_t g_before[USERNET_NR_COUNTERS];
 
 static inline bool record_output(void *opaque, const uint8_t *frame, size_t len)
 {
     CHECK_PTR(opaque, g_out, "opaque");
-    if (g_out_full)
+    if (!g_out_room)
         return false;
+    if (g_out_room != UINT_MAX)
+        g_out_room--;
     CHECK(len >= 60 && len <= USERNET_FRAME_MAX, "output of %zu bytes", len);
     if (g_nr_out < MAX_OUT) {
         memcpy(g_out[g_nr_out].data, frame, len);
@@ -151,8 +156,107 @@ static inline uint32_t fake_resolver(void *opaque)
     return g_resolver;
 }
 
+/* 流 socket。外面的主机要发来的内容由测试放进 in，guest 发给它的留在 out */
+struct usernet_stream {
+    bool                 open, connected, shut, reset;
+    uint32_t             addr;
+    uint16_t             port;
+    struct usernet_conn *conn;
+    const uint8_t       *in;
+    size_t               in_len;
+    bool                 in_eof;        /* in 读完之后是头，而不是 EAGAIN */
+    int                  error;         /* 不为 0 时读写都得到它 */
+    size_t               room;          /* 还能写多少 */
+    size_t               out_len;
+    uint8_t              out[1 << 19];
+};
+
+#define MAX_STREAMS  (TCP_TABLE_SIZE + 1)
+static struct usernet_stream g_streams[MAX_STREAMS];
+static unsigned g_nr_streams;       /* 现在开着的 */
+static struct usernet_stream *g_stream;     /* 最近打开的 */
+static int g_connect_error;         /* 不为 0 时立刻失败 */
+
+static inline struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
+                                                  struct usernet_conn *c, int *err)
+{
+    size_t i;
+
+    CHECK_PTR(opaque, g_out, "opaque");
+    *err = g_connect_error;
+    if (g_connect_error)
+        return NULL;
+    for (i = 0; i < MAX_STREAMS - 1 && g_streams[i].open; i++)
+        ;
+    g_stream = &g_streams[i];
+    CHECK(!g_stream->open, "too many streams");
+    memset(g_stream, 0, offsetof(struct usernet_stream, out));
+    g_stream->open = true;
+    g_stream->addr = addr;
+    g_stream->port = port;
+    g_stream->conn = c;
+    g_stream->room = sizeof(g_stream->out);
+    g_nr_streams++;
+    return g_stream;
+}
+
+static inline ssize_t fake_read(struct usernet_stream *s, const struct iovec *iov, int n)
+{
+    size_t total = 0;
+    int i;
+
+    CHECK(s->open && s->connected, "read from a stream that is not connected");
+    if (s->error)
+        return s->error;
+    for (i = 0; i < n; i++) {
+        size_t len = iov[i].iov_len < s->in_len ? iov[i].iov_len : s->in_len;
+
+        if (len)
+            memcpy(iov[i].iov_base, s->in, len);
+        s->in += len;
+        s->in_len -= len;
+        total += len;
+    }
+    return total || s->in_eof ? (ssize_t)total : -EAGAIN;
+}
+
+static inline ssize_t fake_write(struct usernet_stream *s, const struct iovec *iov, int n)
+{
+    size_t total = 0;
+    int i;
+
+    CHECK(s->open && s->connected && !s->shut, "write to a stream that is not open for it");
+    if (s->error)
+        return s->error;
+    for (i = 0; i < n; i++) {
+        size_t len = iov[i].iov_len < s->room ? iov[i].iov_len : s->room;
+
+        memcpy(s->out + s->out_len, iov[i].iov_base, len);
+        s->out_len += len;
+        s->room -= len;
+        total += len;
+    }
+    return total ? (ssize_t)total : -EAGAIN;
+}
+
+static inline void fake_shutdown(struct usernet_stream *s)
+{
+    CHECK(s->open && s->connected && !s->shut, "shutdown of a stream that is not open for it");
+    s->shut = true;
+}
+
+static inline void fake_hangup(struct usernet_stream *s, bool reset)
+{
+    CHECK(s->open, "hung up twice");
+    s->open = false;
+    s->reset = reset;
+    g_nr_streams--;
+}
+
 static const struct usernet_ops fake_ops = {
-    record_output, fake_open, fake_send, fake_close, fake_resolver,
+    .output = record_output, .open = fake_open, .send = fake_send, .close = fake_close,
+    .connect = fake_connect, .read = fake_read, .write = fake_write,
+    .shutdown = fake_shutdown, .hangup = fake_hangup, .resolver = fake_resolver,
 };
 
 /* ------------------------------------------------------------------ */
@@ -164,12 +268,13 @@ static const struct usernet_ops fake_ops = {
 static inline void fresh(void)
 {
     usernet_destroy(g_un);
-    CHECK_U64(g_nr_socks, 0, "sockets left after destroy");
+    CHECK_U64(g_nr_socks + g_nr_streams, 0, "sockets left after destroy");
     g_un = usernet_create("test", &fake_ops, g_out);
     if (!g_un)
         exit(2);
-    g_out_full = g_no_socket = false;
-    g_send_result = 0;
+    g_no_socket = false;
+    g_out_room = UINT_MAX;
+    g_send_result = g_connect_error = 0;
     g_send_mtu = 0;
     g_resolver = IPV4(203, 0, 113, 53);
     usernet_set_time(g_un, START_MS);
@@ -196,6 +301,7 @@ static inline void input(const uint8_t *frame, size_t len)
     memcpy(mem + USERNET_FRAME_ALIGN, frame, len);
     usernet_input(g_un, mem + USERNET_FRAME_ALIGN, len);
     free(mem);
+    usernet_flush(g_un);
 }
 
 #define INPUT(f)  input(f, sizeof(f))

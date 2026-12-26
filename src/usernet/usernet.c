@@ -25,6 +25,7 @@ void usernet_destroy(struct usernet *un)
     if (!un)
         return;
     un_flow_destroy(un);
+    un_tcp_destroy(un);
     un_reasm_destroy(un);
     free(un);
 }
@@ -36,15 +37,22 @@ void usernet_set_time(struct usernet *un, uint64_t now_ms)
 
 uint64_t usernet_deadline(const struct usernet *un)
 {
-    uint64_t flow = un_flow_deadline(un), reasm = un_reasm_deadline(un);
+    const uint64_t all[] = { un_flow_deadline(un), un_reasm_deadline(un), un_tcp_deadline(un) };
+    uint64_t first = UINT64_MAX;
+    size_t i;
 
-    return flow < reasm ? flow : reasm;
+    for (i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+        if (all[i] < first)
+            first = all[i];
+    return first;
 }
 
 void usernet_expire(struct usernet *un)
 {
     un_flow_expire(un);
     un_reasm_expire(un);
+    un_tcp_expire(un);
+    usernet_flush(un);
 }
 
 void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)

@@ -11,7 +11,6 @@
  * UDP 没有“结束”的标志，所以一条流什么时候不再需要只能靠猜：多久没有包经过就收回。收早了，外面
  * 晚到的回答就找不到主人。
  */
-#include <errno.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <linux/icmp.h>
@@ -92,28 +91,11 @@ static struct usernet_flow *flow_new(struct usernet *un, const struct usernet_fl
     return f;
 }
 
-/* 发送失败，err 是负的 errno。host 的内核在这里扮演第一台路由器，它给的理由翻译成路由器会发的
- * ICMP 消息，guest 的程序就得到同样的错误 */
-static void flow_send_failed(struct usernet *un, const struct ipv4_info *ip, int err, uint16_t mtu)
+uint32_t un_host_address(struct usernet *un, uint32_t dst)
 {
-    un_drop(un, FLOW_SEND_FAILED, "to " IPV4_FMT ", errno %d", IPV4_ARG(ip->dst), -err);
-    switch (err) {
-    case -EMSGSIZE:
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED, mtu);
-        break;
-    case -ENETUNREACH:
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_NET_UNREACH, 0);
-        break;
-    case -EHOSTUNREACH:
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_HOST_UNREACH, 0);
-        break;
-    case -EACCES:               /* 广播地址，或者路由表里写着 prohibit */
-    case -EPERM:                /* 被防火墙拦下 */
-        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PKT_FILTERED, 0);
-        break;
-    default:                    /* 例如发送缓冲满了：和路上丢了一样，不报告 */
-        break;
-    }
+    if (dst == UN_DNS)          /* 每次都问，host 换了网络之后跟着换 */
+        return un->ops->resolver(un->opaque);
+    return dst == UN_GATEWAY ? INADDR_LOOPBACK : dst;
 }
 
 void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id, uint16_t port,
@@ -121,7 +103,7 @@ void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id,
 {
     struct usernet_flow key = { .guest = ip->src, .id = id, .protocol = ip->protocol }, *f;
     struct usernet_dgram d = {
-        .addr = ip->dst,
+        .addr = un_host_address(un, ip->dst),
         .port = port,
         /* 转发给别的主机才减一。un_ipv4_deliver 保证减完至少是 1 */
         .ttl = un_is_outside(ip->dst) ? ip->ttl - 1 : UINT8_MAX,
@@ -132,17 +114,12 @@ void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id,
     uint16_t mtu = 0;
     int r;
 
-    if (ip->dst == UN_DNS) {
-        /* 每次都问，host 换了网络之后跟着换 */
-        key.resolver = d.addr = un->ops->resolver(un->opaque);
-        if (!key.resolver) {
-            un_drop(un, FLOW_NO_SOCKET, "the host has no name server");
-            un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, 0);
-            return;
-        }
-    } else if (ip->dst == UN_GATEWAY) {
-        d.addr = INADDR_LOOPBACK;
+    if (!d.addr) {
+        un_drop(un, FLOW_NO_SOCKET, "the host has no name server");
+        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, 0);
+        return;
     }
+    key.resolver = ip->dst == UN_DNS ? d.addr : 0;
     f = flow_find(un, &key);
     if (!f)
         f = flow_new(un, &key);
@@ -154,10 +131,12 @@ void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id,
     f->resolver = key.resolver;
     f->used_ms = un->now_ms;
     r = un->ops->send(f->socket, &d, &mtu);
-    if (r < 0)
-        flow_send_failed(un, ip, r, mtu);
-    else
-        un->counters[USERNET_FLOW_TX]++;
+    if (r < 0) {
+        un_drop(un, FLOW_SEND_FAILED, "to " IPV4_FMT ", errno %d", IPV4_ARG(ip->dst), -r);
+        un_icmp_error_errno(un, ip, r, mtu);
+        return;
+    }
+    un->counters[USERNET_FLOW_TX]++;
 }
 
 /* ------------------------------------------------------------------ */

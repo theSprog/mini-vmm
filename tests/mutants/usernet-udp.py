@@ -45,7 +45,7 @@ MUTANTS = [
     flow("flow-dns-shared", "an answer of the resolver must be told from one of the DNS address",
          FLOW, " && !f->resolver == !key->resolver)", ")"),
     flow("gateway-not-loopback", "10.0.2.2 stands for the host itself",
-         FLOW, "        d.addr = INADDR_LOOPBACK;\n", "        ;\n"),
+         FLOW, "dst == UN_GATEWAY ? INADDR_LOOPBACK : dst", "dst"),
     flow("loopback-not-translated", "the guest knows the host as 10.0.2.2",
          FLOW, "    if (addr >> 24 == 127)\n        return UN_GATEWAY;\n", ""),
     flow("dns-not-translated", "the guest asked 10.0.2.3",
@@ -57,10 +57,10 @@ MUTANTS = [
     flow("dns-from-any-port", "the resolver answers from port 53",
          FLOW, "(src != UN_DNS || d->port != DNS_PORT)", "src != UN_DNS"),
     flow("resolver-kept", "the host may change its resolver",
-         FLOW, "        key.resolver = d.addr = un->ops->resolver(un->opaque);\n",
-         "        static uint32_t first;\n\n        if (!first)\n            first = un->ops->resolver(un->opaque);\n        key.resolver = d.addr = first;\n"),
+         FLOW, "    if (dst == UN_DNS)          /* 每次都问，host 换了网络之后跟着换 */\n        return un->ops->resolver(un->opaque);\n",
+         "    static uint32_t first;\n\n    if (dst == UN_DNS)\n        return first ? first : (first = un->ops->resolver(un->opaque));\n"),
     flow("resolver-missing-silent", "a host without a resolver says so",
-         FLOW, "            un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, 0);\n", ""),
+         FLOW, "        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PORT_UNREACH, 0);\n", ""),
     flow("ping-id-of-the-host", "RFC 792: the id of the request comes back",
          ICMP, ", .un.echo.id = htons(f->id) }", ", .un.echo.id = icmp ? icmp->un.echo.id : 0 }"),
     flow("ping-any-type", "only an echo reply is passed on",
@@ -104,11 +104,11 @@ MUTANTS = [
     flow("mtu-lost", "RFC 1191: the message carries the MTU",
          ICMP, "        icmp.un.frag.mtu = htons(mtu);\n", "        ;\n"),
     flow("too-big-silent", "RFC 1191: the sender must learn",
-         FLOW, "        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED, mtu);\n", ""),
+         ICMP, "        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED, mtu);\n", ""),
     flow("filtered-silent", "a refusal of the host is reported",
-         FLOW, "    case -EACCES:               /* 广播地址，或者路由表里写着 prohibit */\n", ""),
+         ICMP, "    case -EACCES:               /* 广播地址，或者路由表里写着 prohibit */\n", ""),
     flow("full-buffer-reported", "a full buffer is a lost packet, no unreachable host",
-         FLOW, "    default:                    /*", "    case -EAGAIN:\n        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_HOST_UNREACH, 0);\n        break;\n    default:                    /*"),
+         ICMP, "    default:                    /*", "    case -EAGAIN:\n        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_HOST_UNREACH, 0);\n        break;\n    default:                    /*"),
     flow("error-reporter-lost", "traceroute shows who reported",
          FLOW, "reporter ? reporter : UN_GATEWAY, f->guest", "UN_GATEWAY, f->guest"),
     flow("error-reporter-unchecked", "0.0.0.0 cannot send",
@@ -167,7 +167,7 @@ MUTANTS = [
     frag("frag-evicts-newest", "the oldest is the least likely to be completed",
          REASM, "un->reasm[i]->deadline_ms < un->reasm[slot]->deadline_ms", "un->reasm[i]->deadline_ms > un->reasm[slot]->deadline_ms"),
     frag("frag-deadline-missing", "somebody must wake up to give up",
-         CORE, "    return flow < reasm ? flow : reasm;", "    return reasm == 1 ? reasm : flow;"),
+         CORE, "un_flow_deadline(un), un_reasm_deadline(un),", "un_flow_deadline(un),"),
 
     # ---- 分片 ----
     frag("cut-not-multiple-of-8", "RFC 791: offsets count in units of 8 bytes",
@@ -183,7 +183,7 @@ MUTANTS = [
     link("arp-stops-while-asking", "the pieces of a packet must not be lost while asking again",
          ARP, "    if (e->resolved && e->requested && un->now_ms - e->asked_ms >= ARP_GIVE_UP_MS)", "    if (e->resolved && un->now_ms - e->updated_ms >= ARP_LIFETIME_MS)"),
     link("arp-never-gives-up", "an address nobody confirms is given up",
-         ARP, "        e->resolved = false;\n    if (e->resolved)\n", "        ;\n    if (e->resolved)\n"),
+         ARP, ">= ARP_GIVE_UP_MS)\n        e->resolved = false;", ">= ARP_GIVE_UP_MS)\n        ;"),
 
     # ---- host 的 socket ----
     sock("no-recverr", "without IP_RECVERR an unconnected socket learns nothing",
@@ -211,8 +211,8 @@ MUTANTS = [
 
     # ---- 定时器 ----
     timer("timer-not-armed", "nothing else wakes the stack up",
-          USER, "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n    user_arm_timer(u);\n",
-          "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n"),
+          USER, "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n    user_flush(u);\n",
+          "        usernet_input(u->stack, start + u->hdr_len, (size_t)n - u->hdr_len);\n    }\n    usernet_flush(u->stack);\n"),
     timer("timer-not-rearmed", "a moment that was put off still comes",
           USER, "    usernet_expire(u->stack);\n    user_arm_timer(u);\n", "    usernet_expire(u->stack);\n"),
     timer("timer-keeps-first", "an input may bring the moment forward",
@@ -220,7 +220,7 @@ MUTANTS = [
 
     # ---- 真实的 guest 和路由器 ----
     e2e("guest-dns-to-gateway", "the queries go to the resolver of the host",
-        FLOW, "    } else if (ip->dst == UN_GATEWAY) {", "        d.addr = INADDR_LOOPBACK;\n    } else if (ip->dst == UN_GATEWAY) {",
+        FLOW, "        return un->ops->resolver(un->opaque);\n", "        return un->ops->resolver(un->opaque) ? INADDR_LOOPBACK : 0;\n",
         "解析名字；host 换了域名服务器"),
     e2e("guest-ttl-not-passed", "a router on the way must see the TTL of the guest",
         SOCK, "    int pmtudisc = d->dont_fragment ? IP_PMTUDISC_DO : IP_PMTUDISC_DONT, ttl = d->ttl, r;",

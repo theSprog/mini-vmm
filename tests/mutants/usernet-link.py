@@ -46,8 +46,7 @@ MUTANTS = [
     stack("not-padded", "a frame has at least 60 bytes",
           ETH, "    if (p->len < ETH_ZLEN) {", "    if (0) {"),
     stack("full-not-counted", "a frame the guest did not take is counted",
-          ETH, "    if (!un->ops->output(un->opaque, p->data, p->len))\n",
-          "    if (!un->ops->output(un->opaque, p->data, p->len) && 0)\n"),
+          ETH, "    if (un->link_full)\n        un_drop", "    if (0)\n        un_drop"),
 
     # ---- ARP ----
     stack("arp-any-hardware", "RFC 826: do I have the hardware type",
@@ -174,7 +173,7 @@ MUTANTS = [
         "    if (!e->resolved)\n        memcpy(e->mac, mac, ETH_ALEN);\n    e->resolved",
         "guest 改了 MAC 之后照常通信"),
     e2e("guest-static-neighbour", "the gateway asks when the guest never did",
-        ARP, "    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, dst);\n",
+        ARP, "    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, e->ip);\n",
         "    (void)unknown_mac;\n", "网关自己去问 guest 的"),
     e2e("guest-bad-icmp-checksum", "Linux verifies the checksum of the reply",
         ICMP, "(uint16_t)~un_sum(un_sum(0, &icmp", "(uint16_t)un_sum(un_sum(0, &icmp", "guest 没有看到任何错误"),

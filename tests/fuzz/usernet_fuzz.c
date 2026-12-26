@@ -1,9 +1,9 @@
 /* tests/fuzz/usernet_fuzz.c — 用户态协议栈的 libFuzzer target
  *
  * 被测是 src/usernet/：guest 发来的每个字节都由它解析，里面有几层长度字段，DHCP 的选项还各有自
- * 己的长度，分片的次序和重叠也由 guest 决定。输入是一串帧，喂给同一个实例，所以地址表、租约、
- * 流和拼到一半的包的状态也在变异范围内。host 的 socket 是替身，从外面来的数据报和差错消息也是
- * 输入的一部分。
+ * 己的长度，分片的次序和重叠、TCP 的序号和窗口也由 guest 决定。输入是一串帧，喂给同一个实例，所以
+ * 地址表、租约、流、连接和拼到一半的包的状态也在变异范围内。host 的 socket 是替身，从外面来的数据
+ * 报、差错消息和连接的变化也是输入的一部分。
  *
  * oracle 是 sanitizer 加几条接口契约，不需要知道每一帧该怎么处理：
  *   1. 任何输入都不得触发 ASan/UBSan 报告，必须有限时间内返回；
@@ -11,22 +11,26 @@
  *      首部自洽，校验和都对，补齐的字节是 0，只有 DHCP 的回答和 ARP 请求可以广播。检查用这里自己
  *      的解析代码，不调用被测代码；
  *   3. 一次输入最多引出三个包（ARP 的回答或请求、正在等这个地址的包、对输入的回应），一个包的几个
- *      分片只算一个，不会被用来放大流量；
- *   4. 交给 host 的数据报只发往外面的主机、127.0.0.1 或 DNS 服务器，开着的 socket 有上限，销毁
- *      之后一个不剩。
+ *      分片只算一个，不会被用来放大流量。之后 usernet_flush 发出的不算，那是连接上的数据；
+ *   4. 交给 host 的数据报和连接只发往外面的主机、127.0.0.1 或 DNS 服务器，开着的 socket 有上限，
+ *      销毁之后一个不剩；
+ *   5. TCP 两个方向的内容不多、不少、不乱：每个字节的值由它的位置决定（见 stream_byte），位置错一个
+ *      就对不上。发给 guest 的段首尾相接，通告过的窗口不收回（RFC 9293 3.8.6）。
  *
  * 输入格式：一条记录接一条记录，直到数据用完
  *   [0]      标志，见 enum
- *   [1..2]   内容的长度，小端，超过剩下的数据时取剩下的
+ *   [1..2]   内容的长度，小端，超过剩下的数据时取剩下的。最高位是 F_RELATIVE
  *   之后     内容。放进大小正好的堆内存，多读一个字节就会报告。通常是一帧；有 F_HOST 时是 host 的
  *            一个 socket 收到的东西，见 host_input
  *
  * 校验和是 fuzz 过不去的坎：随机改一个字节几乎总是先被它挡住。标志可以让 harness 在喂进去之前
- * 重新填好校验和，后面的代码才走得到；不修的那一半仍然覆盖校验和检查本身。
+ * 重新填好校验和，后面的代码才走得到；不修的那一半仍然覆盖校验和检查本身。TCP 的初始序号是同样的
+ * 坎，F_RELATIVE 让首部里的序号和确认号从这条连接现在的位置算起。
  */
 #include <errno.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -42,22 +46,30 @@ void vmm_log(int level, const char *file, int line, const char *fmt, ...)
 
 enum {
     F_FIX_IP    = 1,            /* 填好 IPv4 首部的校验和 */
-    F_FIX_UPPER = 2,            /* 填好 IPv4 里面的内容的校验和，协议是 UDP 时按 UDP，否则按 ICMP */
+    F_FIX_UPPER = 2,            /* 填好 IPv4 里面的内容的校验和，不是 UDP 和 TCP 的都按 ICMP */
     F_REFUSE    = 4,            /* 输出的帧对方都收不下 */
     F_LATER     = 8,            /* 离上一帧过了这么久：一秒，或者（加上下一位）一分钟 */
     F_MUCH      = 16,
     F_HOST      = 32,           /* 内容来自外面，不是 guest 的帧 */
     F_NO_SOCKET = 64,           /* host 开不了 socket */
-    F_SEND_FAIL = 128,          /* 发送失败，原因由内容的长度决定 */
+    F_SEND_FAIL = 128,          /* 发送或者开始连接失败，原因由内容的长度决定 */
+    F_RELATIVE  = 0x8000,       /* 在长度字段里 */
 };
 
-#define ENSURE(cond)  do { if (!(cond)) __builtin_trap(); } while (0)
+/* 编译器会把各处的 trap 合并成一个，栈回溯里的行号不可信，所以自己说是哪个条件 */
+#define ENSURE(cond)                                                        \
+    do {                                                                    \
+        if (!(cond)) {                                                      \
+            fprintf(stderr, "ENSURE line %d: %s\n", __LINE__, #cond);       \
+            __builtin_trap();                                               \
+        }                                                                   \
+    } while (0)
 
 static const uint8_t gateway_mac[6] = { 0x52, 0x55, 10, 0, 2, 2 };
 static const uint8_t gateway_ip[4] = { 10, 0, 2, 2 };
 static const uint8_t everybody[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
 static unsigned outputs;
-static uint8_t flags;
+static unsigned flags;
 static size_t input_len;
 
 /* ------------------------------------------------------------------ */
@@ -74,6 +86,11 @@ struct usernet_socket {
 };
 
 static struct usernet_socket sockets[MAX_SOCKETS];
+
+static uint8_t stream_byte(uint32_t pos)
+{
+    return (uint8_t)(pos * 0x9e3779b1u >> 24);
+}
 
 /* 外面的一个单播地址 */
 static bool is_outside(uint32_t ip)
@@ -115,6 +132,86 @@ static void fake_close(struct usernet_socket *s)
     s->flow = NULL;
 }
 
+/* 一条连接在 host 那一侧的 socket */
+struct usernet_stream {
+    struct usernet_conn *conn;          /* NULL 表示没有打开 */
+    bool     connected, broken, eof, shut;
+    uint32_t readable, writable;        /* 还能读、写多少字节 */
+    uint32_t nr_read;
+    uint32_t next_seq;                  /* 下一个写进来的字节在 guest 那里的序号 */
+};
+
+static struct usernet_stream streams[MAX_SOCKETS];
+/* guest 正在发的这个 SYN 的序号 */
+static uint32_t syn_seq;
+/* guest 用分片发过 TCP：内容不是 stream_byte 填的，写给 host 的就不检查了 */
+static bool tcp_in_fragments;
+
+static struct usernet_stream *fake_connect(void *opaque, uint32_t addr, uint16_t port,
+                                           struct usernet_conn *c, int *err)
+{
+    static const int errors[] = { -ECONNREFUSED, -ENETUNREACH, -EHOSTUNREACH, -EACCES, -EMFILE };
+    size_t i;
+
+    (void)opaque; (void)port;
+    ENSURE(c && (addr == LOOPBACK || addr == RESOLVER || is_outside(addr)));
+    if (flags & F_SEND_FAIL) {
+        *err = errors[input_len % 5];
+        return NULL;
+    }
+    for (i = 0; i < MAX_SOCKETS && streams[i].conn; i++)
+        ;
+    ENSURE(i < MAX_SOCKETS);
+    streams[i] = (struct usernet_stream){ .conn = c, .next_seq = syn_seq + 1 };
+    return &streams[i];
+}
+
+static ssize_t fake_read(struct usernet_stream *s, const struct iovec *iov, int n)
+{
+    size_t total = 0, i;
+    int k;
+
+    ENSURE(s->conn && s->connected);
+    if (s->broken)
+        return -ECONNRESET;
+    for (k = 0; k < n; k++)
+        for (i = 0; i < iov[k].iov_len && s->readable; i++, total++, s->readable--)
+            ((uint8_t *)iov[k].iov_base)[i] = stream_byte(s->nr_read++);
+    if (total)
+        return (ssize_t)total;
+    return s->eof ? 0 : -EAGAIN;
+}
+
+static ssize_t fake_write(struct usernet_stream *s, const struct iovec *iov, int n)
+{
+    size_t total = 0, i;
+    int k;
+
+    ENSURE(s->conn && s->connected && !s->shut);
+    if (s->broken)
+        return -EPIPE;
+    for (k = 0; k < n; k++)
+        for (i = 0; i < iov[k].iov_len && s->writable; i++, total++, s->writable--) {
+            uint8_t want = stream_byte(s->next_seq++);
+
+            ENSURE(((const uint8_t *)iov[k].iov_base)[i] == want || tcp_in_fragments);
+        }
+    return total ? (ssize_t)total : -EAGAIN;
+}
+
+static void fake_shutdown(struct usernet_stream *s)
+{
+    ENSURE(s->conn && s->connected && !s->shut);
+    s->shut = true;
+}
+
+static void fake_hangup(struct usernet_stream *s, bool reset)
+{
+    (void)reset;
+    ENSURE(s->conn);
+    s->conn = NULL;
+}
+
 static uint32_t fake_resolver(void *opaque)
 {
     (void)opaque;
@@ -146,10 +243,10 @@ static uint16_t sum16(const uint8_t *p, size_t len)
     return sum16_from(0, p, len);
 }
 
-/* ip 是没有选项的 IPv4 首部，p 是里面的 UDP 包，连同伪首部一起算 */
-static uint16_t sum_udp(const uint8_t *ip, const uint8_t *p, size_t len)
+/* ip 是没有选项的 IPv4 首部，p 是里面的 UDP 包或 TCP 段，连同伪首部一起算 */
+static uint16_t sum_pseudo(const uint8_t *ip, const uint8_t *p, size_t len)
 {
-    return sum16_from((uint16_t)~sum16_from(17 + len, ip + 12, 8), p, len);
+    return sum16_from((uint16_t)~sum16_from(ip[9] + len, ip + 12, 8), p, len);
 }
 
 /* 协议栈的主机的两个地址 */
@@ -181,7 +278,7 @@ static void check_dhcp(const uint8_t *ip, const uint8_t *p, size_t len, bool bro
     uint8_t type = 0;
 
     ENSURE(rd16(p) == 67 && rd16(p + 2) == 68 && len >= 308 && rd16(p + 4) == len);
-    ENSURE(rd16(p + 6) != 0 && sum_udp(ip, p, len) == 0);
+    ENSURE(rd16(p + 6) != 0 && sum_pseudo(ip, p, len) == 0);
     ENSURE(!memcmp(ip + 12, gateway_ip, 4) && m[0] == 2);
     for (opt = m + 240; *opt != 255; opt += 2 + opt[1]) {
         ENSURE(opt + 2 < end && opt + 2 + opt[1] < end);
@@ -205,6 +302,95 @@ static void check_icmp(const uint8_t *ip, const uint8_t *p, size_t len)
     ENSURE(p[8] >> 4 == 4 && !memcmp(p + 8 + 12, ip + 16, 4));
 }
 
+/* 从协议栈发出的段里看到的一条连接 */
+struct tcp_model {
+    uint8_t  key[12];                   /* 协议栈的地址、guest 的地址、两个端口 */
+    bool     used;
+    uint32_t iss, next;                 /* 协议栈的初始序号，下一个段应该从哪里开始 */
+    uint32_t acked, edge;               /* 它的确认号，窗口的右边界 */
+    uint8_t  shift;
+};
+
+static struct tcp_model models[MAX_SOCKETS];
+static unsigned nr_models;
+
+static uint32_t rd32(const uint8_t *p)
+{
+    return (uint32_t)rd16(p) << 16 | rd16(p + 2);
+}
+
+static struct tcp_model *find_model(const uint8_t key[12])
+{
+    size_t i;
+
+    for (i = 0; i < MAX_SOCKETS; i++)
+        if (models[i].used && !memcmp(models[i].key, key, 12))
+            return &models[i];
+    return NULL;
+}
+
+/* SYN,ACK：一条新的连接。装不下时最早的让位，它之后的段就不检查了 */
+static void check_syn_ack(const uint8_t key[12], const uint8_t *p, size_t hdr, size_t len)
+{
+    struct tcp_model *m = find_model(key);
+    size_t i;
+
+    ENSURE(len == hdr && hdr >= 24 && p[20] == 2 && p[21] == 4 && rd16(p + 22) == 1460);
+    if (flags & F_REFUSE)
+        return;
+    if (!m)
+        m = &models[nr_models++ % MAX_SOCKETS];
+    *m = (struct tcp_model){
+        .used = true, .iss = rd32(p + 4), .next = rd32(p + 4) + 1,
+        .acked = rd32(p + 8), .edge = rd32(p + 8) + rd16(p + 14),
+    };
+    memcpy(m->key, key, 12);
+    for (i = 24; i + 2 < hdr; i++)
+        if (p[i] == 3 && p[i + 1] == 3) {
+            m->shift = p[i + 2];
+            break;
+        }
+}
+
+static void check_tcp(const uint8_t *ip, const uint8_t *p, size_t len)
+{
+    size_t hdr = (p[12] >> 4) * 4u, i;
+    uint32_t seq = rd32(p + 4), edge;
+    struct tcp_model *m;
+    uint8_t key[12];
+
+    ENSURE(len >= 20 && hdr >= 20 && hdr <= len && sum_pseudo(ip, p, len) == 0);
+    memcpy(key, ip + 12, 8);
+    memcpy(key + 8, p, 4);
+    m = find_model(key);
+    if (p[13] & 4) {                    /* RST */
+        ENSURE(!(p[13] & 3) && len == hdr);
+        if (m && !(flags & F_REFUSE))
+            m->used = false;
+        return;
+    }
+    ENSURE(p[13] & 16);
+    if (p[13] & 2) {
+        check_syn_ack(key, p, hdr, len);
+        return;
+    }
+    ENSURE(hdr == 20);
+    if (!m)
+        return;
+    ENSURE(seq == m->next);
+    for (i = hdr; i < len; i++)
+        ENSURE(p[i] == stream_byte(seq + (uint32_t)(i - hdr) - m->iss - 1));
+    edge = rd32(p + 8) + ((uint32_t)rd16(p + 14) << m->shift);
+    ENSURE((int32_t)(rd32(p + 8) - m->acked) >= 0);
+    /* 首部里的窗口以 2^shift 字节为单位，去掉的零头会让右边界看上去退回一点（RFC 7323 2.4） */
+    ENSURE((int32_t)(edge - m->edge) > -(1 << m->shift));
+    if (flags & F_REFUSE)
+        return;
+    m->next = seq + (uint32_t)(len - hdr) + (p[13] & 1);
+    m->acked = rd32(p + 8);
+    m->edge = edge;
+}
+
 /* 分片单独看不出上层对不对，只检查它的位置。返回是不是一个包的第一片 */
 static bool check_fragment(const uint8_t *ip, size_t len)
 {
@@ -219,11 +405,14 @@ static void check_upper(const uint8_t *ip, const uint8_t *p, size_t len, bool br
 {
     if (ip[9] == 1) {
         check_icmp(ip, p, len);
+    } else if (ip[9] == 6) {
+        ENSURE(!broadcast);
+        check_tcp(ip, p, len);
     } else if (ip[9] == 17 && !memcmp(ip + 12, gateway_ip, 4) && rd16(p) == DHCP_PORT) {
         check_dhcp(ip, p, len, broadcast);
     } else {
         ENSURE(ip[9] == 17 && !broadcast && len >= 8 && rd16(p + 4) == len);
-        ENSURE(rd16(p + 6) != 0 && sum_udp(ip, p, len) == 0);
+        ENSURE(rd16(p + 6) != 0 && sum_pseudo(ip, p, len) == 0);
     }
 }
 
@@ -250,13 +439,14 @@ static bool check_output(void *opaque, const uint8_t *f, size_t len)
     ENSURE(rd16(f + 12) == ETH_P_IP);
     total = rd16(p + 2);
     ENSURE(p[0] == 0x45 && total > 20 && total <= len - 14);
-    ENSURE(sum16(p, 20) == 0 && p[8] > 0 && (p[9] == 1 || p[9] == 17));
+    ENSURE(sum16(p, 20) == 0 && p[8] > 0 && (p[9] == 1 || p[9] == 6 || p[9] == 17));
     ENSURE(is_local(p + 12) || is_outside((uint32_t)rd16(p + 12) << 16 | rd16(p + 14)));
     if (f[0] & 1)
         ENSURE(p[9] == 17 && !memcmp(f, everybody, 6) && !memcmp(p + 16, everybody, 4));
     else
         check_peer(p + 16, false);
     if (rd16(p + 6) & 0x3fff) {
+        ENSURE(p[9] != 6);
         outputs += check_fragment(p, total - 20);
     } else {
         outputs++;
@@ -277,6 +467,39 @@ static void put_sum(uint8_t *field, uint16_t sum)
     field[1] = (uint8_t)sum;
 }
 
+static void add32(uint8_t *field, uint32_t n)
+{
+    n += rd32(field);
+    field[0] = (uint8_t)(n >> 24);
+    field[1] = (uint8_t)(n >> 16);
+    field[2] = (uint8_t)(n >> 8);
+    field[3] = (uint8_t)n;
+}
+
+/* 把 guest 的一个段变成它此刻真的可能发出的：序号按 F_RELATIVE 换算，内容按位置填好 */
+static void fix_tcp(const uint8_t *ip, uint8_t *p, size_t len)
+{
+    size_t hdr = (p[12] >> 4) * 4u, i;
+    struct tcp_model *m;
+    uint8_t key[12];
+
+    if (hdr < 20 || hdr > len)
+        return;
+    memcpy(key, ip + 16, 4);
+    memcpy(key + 4, ip + 12, 4);
+    memcpy(key + 8, p + 2, 2);
+    memcpy(key + 10, p, 2);
+    m = find_model(key);
+    if (m && (flags & F_RELATIVE)) {
+        add32(p + 4, m->acked);
+        add32(p + 8, m->next);
+    }
+    syn_seq = rd32(p + 4);
+    /* SYN 自己占一个序号，内容排在它后面 */
+    for (i = hdr; i < len; i++)
+        p[i] = stream_byte(syn_seq + (p[13] >> 1 & 1) + (uint32_t)(i - hdr));
+}
+
 /* 首部说自己有多长就算多长，但不超出这一帧 */
 static void fix_checksums(uint8_t *f, size_t len)
 {
@@ -291,12 +514,19 @@ static void fix_checksums(uint8_t *f, size_t len)
         return;
     p = f + 14 + hdr;
     n = total - hdr;
+    if (f[14 + 9] == 6 && (rd16(f + 14 + 6) & 0x3fff))
+        tcp_in_fragments = true;
+    else if (f[14 + 9] == 6 && n >= 20)
+        fix_tcp(f + 14, p, n);
     if ((flags & F_FIX_UPPER) && f[14 + 9] == 17 && n >= 8) {
         /* 长度字段对不上的包到不了校验和那一步 */
         if (rd16(p + 4) >= 8 && rd16(p + 4) < n)
             n = rd16(p + 4);
         put_sum(p + 6, 0);
-        put_sum(p + 6, sum_udp(f + 14, p, n));
+        put_sum(p + 6, sum_pseudo(f + 14, p, n));
+    } else if ((flags & F_FIX_UPPER) && f[14 + 9] == 6 && n >= 20) {
+        put_sum(p + 16, 0);
+        put_sum(p + 16, sum_pseudo(f + 14, p, n));
     } else if ((flags & F_FIX_UPPER) && n >= 4) {
         put_sum(p + 2, 0);
         put_sum(p + 2, sum16(p, n));
@@ -307,14 +537,53 @@ static void fix_checksums(uint8_t *f, size_t len)
     }
 }
 
+enum { S_CONNECTED = 0x80, S_FAILED, S_READABLE, S_WRITABLE, S_EOF, S_BROKEN };
+
+/* 一个流 socket 的变化：[0] 哪个，[1] 是上面的一种，[2..3] 多少字节，或者是哪一种错误 */
+static void stream_event(struct usernet *un, const uint8_t *p)
+{
+    static const int errors[] = { -ECONNREFUSED, -ENETUNREACH, -EHOSTUNREACH, -ETIMEDOUT, -EPERM };
+    struct usernet_stream *s = &streams[p[0]];
+
+    if (!s->conn || s->connected != (p[1] != S_CONNECTED && p[1] != S_FAILED))
+        return;
+    switch (p[1]) {
+    case S_CONNECTED:
+        s->connected = true;
+        s->readable = s->writable = rd16(p + 2);
+        usernet_conn_connected(un, s->conn, 0);
+        return;
+    case S_FAILED:
+        usernet_conn_connected(un, s->conn, errors[p[2] % 5]);
+        return;
+    case S_READABLE:
+        s->readable += s->eof ? 0 : rd16(p + 2);
+        break;
+    case S_WRITABLE:
+        s->writable += rd16(p + 2);
+        break;
+    case S_EOF:
+        s->eof = true;
+        break;
+    case S_BROKEN:
+        s->broken = true;
+        break;
+    }
+    usernet_conn_ready(un, s->conn);
+}
+
 /* 一个 socket 收到的东西：[0] 哪个 socket，[1] 是 0 表示数据报，否则是差错的 ICMP 类型，[2] 代码，
- * [3..6] 地址，[7..8] 端口，[9..12] 报告差错的人，之后是数据 */
+ * [3..6] 地址，[7..8] 端口，[9..12] 报告差错的人，之后是数据。[1] 从 S_CONNECTED 起是流的变化 */
 static void host_input(struct usernet *un, const uint8_t *p, size_t len)
 {
     struct usernet_socket *s;
     struct usernet_dgram d;
     uint8_t *mem;
 
+    if (len >= 4 && p[1] >= S_CONNECTED && p[1] <= S_BROKEN) {
+        stream_event(un, p);
+        return;
+    }
     if (len < 13 || !sockets[p[0]].flow)
         return;
     /* 它会变成 10.0.2.2 的 67 端口发来的，检查输出时和 DHCP 服务器分不开 */
@@ -357,16 +626,25 @@ static void guest_input(struct usernet *un, const uint8_t *data, size_t len)
 int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
 {
     static const struct usernet_ops ops = {
-        check_output, fake_open, fake_send, fake_close, fake_resolver,
+        .output = check_output,
+        .open = fake_open, .send = fake_send, .close = fake_close,
+        .connect = fake_connect, .read = fake_read, .write = fake_write,
+        .shutdown = fake_shutdown, .hangup = fake_hangup,
+        .resolver = fake_resolver,
     };
     struct usernet *un = usernet_create("fuzz", &ops, NULL);
     uint64_t now = 1;
     size_t i;
 
     ENSURE(un);
+    memset(models, 0, sizeof(models));
+    nr_models = 0;
+    tcp_in_fragments = false;
     while (size >= 3) {
         flags = data[0];
         input_len = data[1] | (size_t)data[2] << 8;
+        flags |= input_len & F_RELATIVE;
+        input_len &= F_RELATIVE - 1;
         data += 3; size -= 3;
         if (input_len > size)
             input_len = size;
@@ -381,10 +659,11 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         else
             guest_input(un, data, input_len);
         ENSURE(outputs <= 3);
+        usernet_flush(un);
         data += input_len; size -= input_len;
     }
     usernet_destroy(un);
     for (i = 0; i < MAX_SOCKETS; i++)
-        ENSURE(!sockets[i].flow);
+        ENSURE(!sockets[i].flow && !streams[i].conn);
     return 0;
 }

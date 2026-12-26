@@ -192,6 +192,33 @@ def un_host(sock, data, kind=0, code=0, addr=(192, 0, 2, 7), port=9, reporter=(1
                      bytes(reporter) + data)
 
 
+TH_FIN, TH_SYN, TH_RST, TH_ACK = 1, 2, 4, 16
+UN_CONNECTED, UN_FAILED, UN_READABLE, UN_WRITABLE, UN_EOF, UN_BROKEN = range(0x80, 0x86)
+
+
+def un_tcp(kind, seq=0, ack=0, data=0, options=b"", wnd=0xffff, sport=40000,
+           dst=(192, 0, 2, 7), relative=True, flags=UN_FIX):
+    """guest 的一个段。relative 时序号从连接现在的位置算起，内容由 harness 填。"""
+    options = options.ljust(-(-len(options) // 4) * 4, b"\x01")
+    tcp = struct.pack(">HHIIBBHHH", sport, 80, seq & 0xffffffff, ack & 0xffffffff,
+                      (20 + len(options)) // 4 << 4, kind, wnd, 0, 0) + options + bytes(data)
+    ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(tcp), 0, 0x4000, 64, 6, 0,
+                     10, 0, 2, 15, *dst)
+    frame = UN_GATEWAY_MAC + un_guest_mac(15) + b"\x08\x00" + ip + tcp
+    return struct.pack("<BH", flags, len(frame) | (0x8000 if relative else 0)) + frame
+
+
+def un_stream(event, n=0, index=0, flags=0):
+    """host 的第 index 个流 socket 的变化，n 是字节数或者哪一种错误。"""
+    return un_record(UN_HOST | flags, bytes([index, event]) + struct.pack(">H", n))
+
+
+def un_connect(seq=1000, options=b"\x02\x04\x05\xb4\x01\x03\x03\x07", room=0xffff, **kw):
+    """一条走完握手的连接，两个方向都有 room 字节可以传。"""
+    return (un_tcp(TH_SYN, seq=seq, options=options, relative=False, **kw) +
+            un_stream(UN_CONNECTED, room) + un_tcp(TH_ACK, **kw))
+
+
 def un_dhcp(kind, options=b"", ciaddr=None, host=15, bcast=False, flags=UN_FIX, fields=b""):
     """一条 DHCP 消息。有 ciaddr 时单播，fields 从 sname 开始放。"""
     here = (10, 0, 2, ciaddr) if ciaddr else (0, 0, 0, 0)
@@ -349,6 +376,29 @@ def main():
     seeds[os.path.join(un_dir, "ping_away")] = (
         un_arp(1) + un_ping(dst=away) +
         un_host(0, struct.pack(">BBHHH", 0, 0, 0, 1, 1) + b"ping", port=0))
+    fin = TH_FIN | TH_ACK
+    seeds[os.path.join(un_dir, "tcp_transfer")] = (
+        un_arp(1) + un_connect(seq=0xfffffff0) + un_tcp(TH_ACK, data=1460) +
+        un_tcp(TH_ACK, data=700) + un_tcp(TH_ACK, seq=-300, data=600) +
+        un_tcp(TH_ACK, seq=100, data=100) + un_stream(UN_READABLE, 5000) + un_tcp(TH_ACK) +
+        un_tcp(fin) + un_stream(UN_EOF) + un_tcp(TH_ACK) + un_tcp(TH_SYN, seq=99999))
+    seeds[os.path.join(un_dir, "tcp_guest_waits")] = (
+        un_arp(1) + un_connect(options=b"", room=3000) + un_stream(UN_EOF) + un_tcp(TH_ACK) +
+        un_tcp(TH_ACK, data=9) + un_tcp(fin, ack=-1) + un_tcp(TH_ACK) +
+        un_tcp(TH_ACK, flags=UN_FIX | UN_LATER | UN_MUCH))
+    seeds[os.path.join(un_dir, "tcp_no_room")] = (
+        un_arp(1) + un_connect(room=100, wnd=1) + un_tcp(TH_ACK, data=1000, wnd=0) +
+        un_stream(UN_READABLE, 0xffff) + un_tcp(TH_ACK, wnd=3, flags=UN_FIX | UN_REFUSE) +
+        un_tcp(TH_ACK, wnd=3, flags=UN_FIX | UN_LATER) + un_stream(UN_WRITABLE, 0xffff))
+    # 比缓冲还多，让它绕过末尾
+    seeds[os.path.join(un_dir, "tcp_long_answer")] = un_arp(1) + un_connect() + (
+        un_tcp(TH_ACK) + un_stream(UN_READABLE, 0xffff)) * 4 + un_stream(UN_EOF) + un_tcp(TH_ACK)
+    seeds[os.path.join(un_dir, "tcp_broken")] = (
+        un_arp(1) + un_connect() + un_connect(sport=40001) + un_tcp(TH_RST) +
+        un_stream(UN_BROKEN, index=1) + un_tcp(TH_ACK, data=5, sport=40001) +
+        un_tcp(TH_SYN, sport=40002, flags=UN_FIX | UN_SEND_FAIL) +
+        un_tcp(TH_SYN, sport=40003, relative=False) + un_stream(UN_FAILED, 0x100) +
+        un_tcp(TH_SYN, sport=40004, dst=(10, 0, 2, 2)) + un_stream(UN_FAILED, 0))
     seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异

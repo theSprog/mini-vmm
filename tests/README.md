@@ -32,6 +32,7 @@ tests/
 ├── lib.sh          各 suite 共用：启动 guest、断言、入口 suite_main，被 source，不直接执行
 ├── guest_shell.py  启动 VMM，等 guest shell 提示符逐条送命令
 ├── mutate.py  mutants/   源码层 mutant 的运行器和清单，一个里程碑一个文件
+├── internet.sh     在 namespace 里搭一个有两台路由器的小互联网，被 source，不直接执行
 ├── *_peer.py  *_client.py  *_guest.sh  fs_share.sh   个别 suite 用的 host 一侧对端和共用步骤
 ├── blk_fio.py  net_iperf.py  guest_fs_bench.sh       性能对比，手动运行，不是测试
 ├── TEST_DESIGN.md  验证设计与批准记录

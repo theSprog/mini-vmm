@@ -10,11 +10,12 @@
  *   10.0.2.15 起    由 DHCP 分给 guest
  *
  * 发往别处的 UDP 和 ping 由网关转发，像家里的路由器那样做地址转换：guest 的每个（地址，端口）
- * 对应一条流，每条流占用 host 的一个 socket，外面的主机看到的是 host 自己在通信。两个地址有特别
- * 的含义：发给网关而它自己不处理的，送到 host 的 127.0.0.1；发给 10.0.2.3 的 DNS 查询，送到 host
- * 正在用的 DNS 服务器。
+ * 对应一条流，每条流占用 host 的一个 socket，外面的主机看到的是 host 自己在通信。TCP 连接在协议栈
+ * 里终结：guest 和它之间是一条连接，host 的一个流 socket 和外面的主机之间是另一条，中间只传字节，
+ * 所以丢包、窗口这些事两段各管各的。两个地址有特别的含义：发给网关而它自己不处理的，送到 host 的
+ * 127.0.0.1；发给 10.0.2.3 的 DNS 查询，送到 host 正在用的 DNS 服务器。
  *
- * 协议栈是纯粹的计算：输入一帧或者外面来的一个数据报，经回调输出，不碰 fd、不看时钟、不开线程。
+ * 协议栈是纯粹的计算：输入一帧或者外面来的内容，经回调输出，不碰 fd、不看时钟、不开线程。
  * 时间和 socket 都由调用者提供（struct usernet_ops），所以单元测试和 fuzz 直接喂字节就行，超时
  * 不必真的等，“host 报告不可达”这样的事也能随意制造。
  *
@@ -27,6 +28,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
+#include <sys/uio.h>
 #include <linux/if_ether.h>
 
 /* 收发的帧最长这么多字节，不含 FCS：1500 字节的 MTU 加以太网头 */
@@ -40,7 +43,7 @@
 #define USERNET_COUNTERS(X)                                                             \
     X(EVENT, ETH_RX,              "eth.rx")     /* 收到的帧，好坏都算 */                \
     X(EVENT, ETH_TX,              "eth.tx")     /* 生成的帧 */                          \
-    X(DROP,  ETH_TX_DROPPED,      "eth.tx_dropped") /* 对方收不下，丢了 */              \
+    X(DROP,  ETH_TX_REFUSED,      "eth.tx_refused") /* 对方收不下。TCP 会再发，别的丢了 */ \
     X(DROP,  ETH_BAD_LENGTH,      "eth.bad_length") /* 短于以太网头，或长于 MTU 允许的 */ \
     X(DROP,  ETH_BAD_SOURCE,      "eth.bad_source") /* 源地址是组播或广播 */            \
     X(DROP,  ETH_NOT_FOR_US,      "eth.not_for_us")                                     \
@@ -76,6 +79,22 @@
     X(DROP,  UDP_BAD_LENGTH,      "udp.bad_length")                                     \
     X(DROP,  UDP_BAD_CHECKSUM,    "udp.bad_checksum")                                   \
     X(DROP,  UDP_NO_LISTENER,     "udp.no_listener") /* 端口上没有服务 */               \
+    X(EVENT, TCP_RX,              "tcp.rx")     /* 合格的段 */                          \
+    X(EVENT, TCP_TX,              "tcp.tx")     /* 生成的段 */                          \
+    X(DROP,  TCP_BAD_HEADER,      "tcp.bad_header") /* 首部的长度不可能 */              \
+    X(DROP,  TCP_BAD_CHECKSUM,    "tcp.bad_checksum")                                   \
+    X(DROP,  TCP_BROADCAST,       "tcp.broadcast")                                      \
+    X(DROP,  TCP_NO_CONNECTION,   "tcp.no_connection") /* 不属于任何连接，回 RST */     \
+    X(DROP,  TCP_TABLE_FULL,      "tcp.table_full")                                     \
+    X(DROP,  TCP_UNACCEPTABLE,    "tcp.unacceptable") /* 序号或确认号在窗口之外 */      \
+    X(DROP,  TCP_OUT_OF_ORDER,    "tcp.out_of_order") /* 前面缺了一段 */                \
+    X(EVENT, TCP_OPENED,          "tcp.opened") /* guest 要连接外面 */                  \
+    X(EVENT, TCP_CONNECT_FAILED,  "tcp.connect_failed") /* host 连不上 */               \
+    X(EVENT, TCP_CONNECTED,       "tcp.connected") /* 和 guest 握手完成 */              \
+    X(EVENT, TCP_RST_RX,          "tcp.rst_rx") /* guest 断开了连接 */                  \
+    X(EVENT, TCP_ABORTED,         "tcp.aborted") /* 没有走完四次挥手就结束，原因都算 */ \
+    X(EVENT, TCP_EXPIRED,         "tcp.expired") /* 太久没有动静 */                     \
+    X(EVENT, TCP_CLOSED,          "tcp.closed") /* 释放了，opened 减它是还在的 */       \
     X(EVENT, FLOW_OPENED,         "flow.opened")                                        \
     X(EVENT, FLOW_EXPIRED,        "flow.expired") /* 太久没有包经过 */                  \
     X(EVENT, FLOW_EVICTED,        "flow.evicted") /* 流太多，最久没用的让位 */          \
@@ -105,6 +124,8 @@ enum usernet_counter {
 struct usernet;
 struct usernet_flow;            /* 协议栈的一条流 */
 struct usernet_socket;          /* 替一条流和外面通信的 socket，由调用者定义 */
+struct usernet_conn;            /* 协议栈的一条 TCP 连接 */
+struct usernet_stream;          /* 替一条连接和外面通信的流 socket，由调用者定义 */
 
 /* 一个数据报，地址和端口是外面那一端的，主机字节序。协议是 ICMP 时 data 从 ICMP 首部开始，没有
  * 端口；协议是 UDP 时 data 不含首部 */
@@ -127,7 +148,8 @@ struct usernet_error {
 
 /* 协议栈要调用者做的事。都在调用协议栈的函数期间被调用，不能在里面再调用协议栈 */
 struct usernet_ops {
-    /* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了 */
+    /* 送出一帧，frame 只在调用期间有效。返回 false 表示对方现在收不下，这一帧就丢了；等到又能收时
+     * 调用一次 usernet_flush，TCP 会接着发 */
     bool (*output)(void *opaque, const uint8_t *frame, size_t len);
     /* 为 flow 开一个数据报 socket，protocol 是 IPPROTO_UDP 或 IPPROTO_ICMP。之后这个 socket 上
      * 来的东西带着 flow 交给 usernet_flow_input 和 usernet_flow_error。开不了时返回 NULL */
@@ -136,6 +158,21 @@ struct usernet_ops {
     int (*send)(struct usernet_socket *s, const struct usernet_dgram *d, uint16_t *mtu);
     /* 返回之后不会再有这条流的输入 */
     void (*close)(struct usernet_socket *s);
+
+    /* 开始连接外面的一台主机，立即返回，结果之后用 usernet_conn_connected 报告。这时就能断定失败的
+     * 返回 NULL，在 *err 里给出负的 errno */
+    struct usernet_stream *(*connect)(void *opaque, uint32_t addr, uint16_t port,
+                                      struct usernet_conn *c, int *err);
+    /* 从连上的 socket 读、往里写，不阻塞。返回字节数，读到头是 0；现在不行是 -EAGAIN，之后又可以时
+     * 用 usernet_conn_ready 通知；其他负的 errno 表示连接断了 */
+    ssize_t (*read)(struct usernet_stream *s, const struct iovec *iov, int n);
+    ssize_t (*write)(struct usernet_stream *s, const struct iovec *iov, int n);
+    /* 不再写了，写过的送完之后让外面读到头。还可以继续读 */
+    void (*shutdown)(struct usernet_stream *s);
+    /* 关闭，没有连上的也可以。返回之后不会再有这条连接的通知。reset 时丢掉没有送完的，让外面知道
+     * 连接是断掉的，不是正常结束的 */
+    void (*hangup)(struct usernet_stream *s, bool reset);
+
     /* host 现在用的 DNS 服务器，没有时返回 0 */
     uint32_t (*resolver)(void *opaque);
 };
@@ -152,10 +189,14 @@ void usernet_set_time(struct usernet *un, uint64_t now_ms);
 /* 到这个时刻要调用 usernet_expire，没有要等的事时是 UINT64_MAX。输入之后可能提前，调用者要重新
  * 问；晚一点调用没有害处，早了什么也不会发生 */
 uint64_t usernet_deadline(const struct usernet *un);
-/* 处理已经到时限的事：收回空闲的流，放弃没有到齐的分片 */
+/* 处理已经到时限的事：收回空闲的流和连接，放弃没有到齐的分片 */
 void usernet_expire(struct usernet *un);
 
-/* guest 发来一帧。回应在返回之前就经 output 送出 */
+/* 一批输入（帧，或者连接的通知）都交进来之后调用一次。TCP 的数据和确认在这里才收发：一批里的几个段
+ * 只需要一个确认、一次读写 */
+void usernet_flush(struct usernet *un);
+
+/* guest 发来一帧。TCP 以外的回应在返回之前就经 output 送出 */
 void usernet_input(struct usernet *un, const uint8_t *frame, size_t len);
 
 /* flow 的 socket 收到了一个数据报，或者一条差错消息 */
@@ -163,6 +204,12 @@ void usernet_flow_input(struct usernet *un, struct usernet_flow *flow,
                         const struct usernet_dgram *d);
 void usernet_flow_error(struct usernet *un, struct usernet_flow *flow,
                         const struct usernet_error *e);
+
+/* c 的 socket 连上了（err 是 0），或者连不上，err 是负的 errno */
+void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err);
+/* c 的 socket 可能又能读或者能写了。只在 read 或 write 返回过 -EAGAIN 之后才必须通知，多通知没有
+ * 害处 */
+void usernet_conn_ready(struct usernet *un, struct usernet_conn *c);
 
 uint64_t    usernet_counter(const struct usernet *un, enum usernet_counter c);
 const char *usernet_counter_name(enum usernet_counter c);

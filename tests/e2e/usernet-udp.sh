@@ -1,10 +1,7 @@
 #!/usr/bin/env bash
 # tests/e2e/usernet-udp.sh — --netdev user 的 guest 经 host 的 socket 访问外面：UDP、DNS、ping、traceroute、路径 MTU、分片，以及外面报告的各种 ICMP 错误
 #
-#   在 namespace 里搭一个小互联网，VMM 以普通进程的身份待在最左边：
-#
-#     guest ─ VMM 192.0.2.2 ─ r1 192.0.2.1 | 198.51.100.1 ─ r2 198.51.100.2 | 203.0.113.1 ─ far 203.0.113.2, .3
-#                                                                      MTU 1300
+#   网络的样子见 tests/internet.sh。
 #
 # 用法：
 #   ./tests/e2e/usernet-udp.sh       全部
@@ -21,20 +18,8 @@
 
 set -u
 source "$(dirname "${BASH_SOURCE[0]}")/../lib.sh"
+source "$(dirname "${BASH_SOURCE[0]}")/../internet.sh"
 
-GUEST_IP=10.0.2.15
-GATEWAY=10.0.2.2
-DNS=10.0.2.3
-VMM_IP=192.0.2.2
-R1=192.0.2.1
-R2=198.51.100.2
-FAR=203.0.113.2
-FAR2=203.0.113.3
-NOBODY=203.0.113.99
-# r1 的路由表里标成禁止的，和 VMM 所在的 namespace 没有路由的
-FORBIDDEN=198.18.0.1
-NO_ROUTE=100.64.0.1
-FAR_MTU=1300
 ECHO_PORT=7000
 WHO_PORT=7001
 WHO2_PORT=7002
@@ -47,50 +32,6 @@ FLOWS=256
 GUEST_ERRORS='awk "/^(Ip|Icmp|Udp):/ { if (!(\$1 in h)) { h[\$1] = \$0 } else { split(h[\$1], n); for (i = 2; i <= NF; i++) if (n[i] ~ /^(InHdrErrors|InTruncatedPkts|InCsumErrors|ReasmFails)\$/) s += \$i } } END { print \"ERRORS-\" s + 0 }" /proc/net/snmp'
 
 # ------------------------------------------------------------------ namespace 里
-# 两端各在一个 namespace 的线：link NS1 名字 地址 NS2 名字 地址
-link() {
-    ip link add "$2" netns "$1" type veth peer name "$5" netns "$4" &&
-        ip -n "$1" addr add "$3/24" dev "$2" && ip -n "$1" link set "$2" up &&
-        ip -n "$4" addr add "$6/24" dev "$5" && ip -n "$4" link set "$5" up
-}
-
-build_internet() {
-    local ns
-    mount -t tmpfs tmpfs /run && mkdir /run/netns || return 1
-    for ns in vmm r1 r2 far; do
-        ip netns add $ns && ip -n $ns link set lo up || return 1
-    done
-    link vmm v0 $VMM_IP r1 v0 $R1 && link r1 v1 198.51.100.1 r2 v1 $R2 &&
-        link r2 v2 203.0.113.1 far v2 $FAR || return 1
-    ip -n r2 link set v2 mtu $FAR_MTU && ip -n far link set v2 mtu $FAR_MTU &&
-        ip -n far addr add $FAR2/24 dev v2 &&
-        ip -n vmm route add 198.51.100.0/24 via $R1 && ip -n vmm route add 203.0.113.0/24 via $R1 &&
-        ip -n vmm route add $FORBIDDEN via $R1 && ip -n r1 route add prohibit $FORBIDDEN &&
-        ip -n r1 route add 203.0.113.0/24 via $R2 && ip -n r2 route add 192.0.2.0/24 via 198.51.100.1 &&
-        ip -n far route add default via 203.0.113.1 || return 1
-    # 路由器默认限制每个目标每秒收到的 ICMP 错误，traceroute 会缺几行
-    for ns in r1 r2 far; do
-        ip netns exec $ns sysctl -qw net.ipv4.ip_forward=1 net.ipv4.icmp_ratelimit=0 || return 1
-    done
-    printf 'nameserver %s\n' $FAR > "$WORK/resolv.conf" &&
-        mount --bind "$WORK/resolv.conf" /etc/resolv.conf
-}
-
-# 在 namespace $1 里起一个 udp_peer.py，绑定好端口才返回
-start_peer() {
-    local ns="$1" fifo="$WORK/peer.$1" line; shift
-    mkfifo "$fifo"
-    ip netns exec "$ns" python3 "$TESTS_DIR/udp_peer.py" "$@" > "$fifo" &
-    read -r line < "$fifo" && [ "$line" = ready ]
-}
-
-# 只回答 far.test 的域名服务器，监听 $1，把它解析成 $2。dnsmasq 绑定好端口才转入后台，命令返回就说
-# 明能用了。--local 让它对 AAAA 回答“没有这种记录”，否则是“拒绝”，guest 会当作整个查询失败
-start_dns() {
-    ip netns exec far dnsmasq --conf-file=/dev/null --no-resolv --no-hosts --user=root --group= \
-        --pid-file= --bind-interfaces --listen-address="$1" --except-interface=lo --local=/far.test/ --address="/far.test/$2"
-}
-
 # 新的 namespace 不许任何人打开 ping socket，所以第一步是被拒绝的样子
 boot_guest() {
     ip netns exec vmm python3 "$GUEST_SHELL" --timeout 150 \
@@ -117,8 +58,8 @@ boot_guest() {
 }
 
 in_netns() {
-    build_internet && start_peer far $ECHO_PORT $WHO_PORT=who $WHO2_PORT=who &&
-        start_peer vmm 127.0.0.1:$LOCAL_PORT && start_dns $FAR $FAR && start_dns $FAR2 $FAR2 || {
+    build_internet && start_peer far udp_peer.py $ECHO_PORT $WHO_PORT=who $WHO2_PORT=who &&
+        start_peer vmm udp_peer.py 127.0.0.1:$LOCAL_PORT && start_dns $FAR $FAR && start_dns $FAR2 $FAR2 || {
         echo "NETNS-SETUP-FAILED"
         return 1
     }
@@ -126,14 +67,6 @@ in_netns() {
 }
 
 # ------------------------------------------------------------------
-# 输出里从 $1 所在的行到下一个提示符，成为当前用例的输出
-section() {
-    CUR_OUT="$(printf '%s\n' "$BOOT_OUT" | tr -d '\r' | awk -v s="$1" '
-        /^\[guest / { on = 0 }
-        /^\[guest / && index($0, s) { on = 1 }
-        on')"
-}
-
 flow_cases() {
 check_case "UDP 往返，回答的来源和 guest 发往的地址一致"
 expect_rc 0
@@ -250,16 +183,8 @@ end_case
 
 auto_tests() {
 guest_ready || return
-command -v dnsmasq > /dev/null || {
-    skip_case "usernet-udp" "dnsmasq is not installed"
-    return
-}
-# 自己的 pid namespace：里面的服务随第一个进程一起结束
-unshare -Urnmpf --mount-proc --kill-child true 2>/dev/null || {
-    skip_case "usernet-udp" "unprivileged user namespaces are disabled (sysctl kernel.unprivileged_userns_clone / user.max_user_namespaces)"
-    return
-}
-BOOT_OUT="$(unshare -Urnmpf --mount-proc --kill-child bash "$0" --in-netns "$WORK" 2>&1 < /dev/null)"
+internet_ready usernet-udp || return
+BOOT_OUT="$(run_in_internet "$0" --in-netns "$WORK")"
 BOOT_RC=$?
 case "$BOOT_OUT" in *NETNS-SETUP-FAILED*)
     check_case "搭好测试用的网络"

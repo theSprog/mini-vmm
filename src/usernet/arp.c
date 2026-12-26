@@ -183,19 +183,23 @@ static void arp_wait(struct usernet *un, struct arp_entry *e, const struct tx_pk
     e->has_waiting = true;
 }
 
-void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst)
+/* 找到 dst 的表项，没有就加一个，并且看看它的 MAC 还能不能用：问了很久没有回答的不能 */
+static struct arp_entry *arp_lookup(struct usernet *un, uint32_t dst)
 {
-    static const uint8_t unknown_mac[ETH_ALEN];
     struct arp_entry *e = arp_find(un, dst);
 
     if (!e)
         e = arp_new(un, dst);
     if (e->resolved && e->requested && un->now_ms - e->asked_ms >= ARP_GIVE_UP_MS)
         e->resolved = false;
-    if (e->resolved)
-        un_eth_output(un, p, e->mac, ETH_P_IP);
-    else
-        arp_wait(un, e, p);
+    return e;
+}
+
+/* 不知道 MAC，或者知道得太久了，就问一次。太频繁的话等下一次 */
+static void arp_refresh(struct usernet *un, struct arp_entry *e)
+{
+    static const uint8_t unknown_mac[ETH_ALEN];
+
     if (e->resolved && un->now_ms - e->updated_ms < ARP_LIFETIME_MS)
         return;
     if (e->requested && un->now_ms - e->requested_ms < ARP_REQUEST_EVERY_MS)
@@ -204,5 +208,27 @@ void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst)
         e->asked_ms = un->now_ms;
     e->requested = true;
     e->requested_ms = un->now_ms;
-    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, dst);
+    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, e->ip);
+}
+
+bool un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst)
+{
+    struct arp_entry *e = arp_lookup(un, dst);
+    bool sent = false;
+
+    if (e->resolved)
+        sent = un_eth_output(un, p, e->mac, ETH_P_IP);
+    else
+        arp_wait(un, e, p);
+    arp_refresh(un, e);
+    return sent;
+}
+
+bool un_arp_ready(struct usernet *un, uint32_t dst)
+{
+    struct arp_entry *e = arp_lookup(un, dst);
+
+    if (!e->resolved)
+        arp_refresh(un, e);
+    return e->resolved;
 }

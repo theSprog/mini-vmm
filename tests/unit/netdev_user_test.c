@@ -1,10 +1,10 @@
-/* tests/unit/netdev_user_test.c — --netdev user 怎样替协议栈计时（src/net/user.c）
+/* tests/unit/netdev_user_test.c — --netdev user 怎样替协议栈计时，怎样让它等网线（src/net/user.c）
  *
  * 协议栈是替身，它想等到什么时候由测试指定，所以不必真的等上几分钟；测试定义的 usernet_* 代替库
  * 里的。真的协议栈接在同一个位置上，由 netdev_test 和 e2e 验证。
  *
  * 判据来源：include/usernet/usernet.h 对 usernet_deadline 和 usernet_expire 的约定：到了时刻一定
- * 调用，输入之后时刻可能提前。
+ * 调用，输入之后时刻可能提前；对 output 的约定：拒绝过一帧之后，又能收时调用 usernet_flush。
  */
 #define _GNU_SOURCE
 #include <errno.h>
@@ -48,10 +48,18 @@ static uint64_t g_expired_at;
 static unsigned g_expired;
 static bool g_got_frame;                /* 收到了帧，还没有被问过时刻 */
 static sem_t g_asked, g_expire;
+static const struct usernet_ops *g_ops;
+static void *g_opaque;
+/* 还想发给 guest 多少帧，每次 flush 都发到发不出去为止 */
+static _Atomic unsigned g_backlog;
+static _Atomic unsigned g_refused;
+static sem_t g_sent_all;
 
 struct usernet *usernet_create(const char *name, const struct usernet_ops *ops, void *opaque)
 {
-    (void)name; (void)ops; (void)opaque;
+    (void)name;
+    g_ops = ops;
+    g_opaque = opaque;
     return &g_stack;
 }
 
@@ -94,6 +102,31 @@ void usernet_input(struct usernet *un, const uint8_t *frame, size_t len)
     (void)frame; (void)len;
     g_deadline = g_expected = un->now_ms + atomic_load(&g_next_in_ms);
     g_got_frame = true;
+}
+
+void usernet_flush(struct usernet *un)
+{
+    static const uint8_t frame[1000];
+
+    (void)un;
+    while (atomic_load(&g_backlog)) {
+        if (!g_ops->output(g_opaque, frame, sizeof(frame))) {
+            atomic_fetch_add(&g_refused, 1);
+            return;
+        }
+        if (atomic_fetch_sub(&g_backlog, 1) == 1)
+            sem_post(&g_sent_all);
+    }
+}
+
+void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
+{
+    (void)un; (void)c; (void)err;
+}
+
+void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
+{
+    (void)un; (void)c;
 }
 
 void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct usernet_dgram *d)
@@ -167,6 +200,7 @@ int main(int argc, char **argv)
     T_HANG_GUARD(60);
     sem_init(&g_asked, 0, 0);
     sem_init(&g_expire, 0, 0);
+    sem_init(&g_sent_all, 0, 0);
 
     T_CASE("timer: the stack is called when the moment it waits for has come");
     CHECK_U64(netdev_parse("user,id=n0", &nd), VMM_OK, "parse");
@@ -190,6 +224,13 @@ int main(int argc, char **argv)
     atomic_store(&g_put_off_ms, 30);
     send_frame(nd, 30);
     expect_expired("the later one");
+
+    /* 这么多帧远远超出一对 socket 装得下的 */
+    T_CASE("link: a stack whose frame was refused is called again when there is room");
+    atomic_store(&g_backlog, 20000);
+    send_frame(nd, 3600 * 1000);
+    wait_for(&g_sent_all, "the last frame");
+    CHECK(atomic_load(&g_refused) > 0, "no frame was ever refused");
     evl_stop(&loop);
     CHECK_U64(g_expired, 3, "calls after a deadline");
     netdev_close(nd);

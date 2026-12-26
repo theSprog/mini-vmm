@@ -512,10 +512,10 @@ static void case_output_full(void)
     T_CASE("a frame the guest has no room for is dropped and counted");
     fresh();
     INPUT(arp_request);
-    g_out_full = true;
+    g_out_room = 0;
     INPUT(ping);
-    expect_dropped(USERNET_ETH_TX_DROPPED, "full");
-    g_out_full = false;
+    expect_dropped(USERNET_ETH_TX_REFUSED, "full");
+    g_out_room = UINT_MAX;
     INPUT(ping);
     EXPECT_ONE(pong, "room again");
 }

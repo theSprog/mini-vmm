@@ -1,4 +1,5 @@
 /* src/usernet/icmp.c — 回答和转发 ping，生成差错消息（RFC 792、RFC 1122 3.2.2、RFC 1191） */
+#include <errno.h>
 #include <string.h>
 #include <arpa/inet.h>
 #include <linux/icmp.h>
@@ -58,6 +59,27 @@ void un_icmp_error(struct usernet *un, const struct ipv4_info *ip, uint8_t type,
      * 冒充目的主机 */
     un_icmp_error_output(un, un_is_outside(ip->dst) ? UN_GATEWAY : ip->dst, ip->src, type, code,
                          mtu, &ip->packet);
+}
+
+void un_icmp_error_errno(struct usernet *un, const struct ipv4_info *ip, int err, uint16_t mtu)
+{
+    switch (err) {
+    case -EMSGSIZE:
+        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_FRAG_NEEDED, mtu);
+        break;
+    case -ENETUNREACH:
+        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_NET_UNREACH, 0);
+        break;
+    case -EHOSTUNREACH:
+        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_HOST_UNREACH, 0);
+        break;
+    case -EACCES:               /* 广播地址，或者路由表里写着 prohibit */
+    case -EPERM:                /* 被防火墙拦下 */
+        un_icmp_error(un, ip, ICMP_DEST_UNREACH, ICMP_PKT_FILTERED, 0);
+        break;
+    default:                    /* 例如发送缓冲满了：和路上丢了一样，不报告 */
+        break;
+    }
 }
 
 /* ------------------------------------------------------------------ */

@@ -6,7 +6,7 @@
  *   发  应用 → un_udp_header → un_ipv4_output → un_eth_output  每层在前面加上自己的头
  *
  * “应用”是 DHCP 服务器、回答 ping 的代码，或者一条流：它把内容交给 host 的 socket，外面来的内容
- * 再从它这里往下走。
+ * 再从它这里往下走。TCP 代替图里的 UDP 时，“应用”是 host 的一个流 socket。
  *
  * 两种动作对应下面的两个类型：struct rx_pkt 只会变短，struct tx_pkt 只会变长。IP 地址在函数
  * 之间一律用主机字节序的 uint32_t 传，只有读写包里的字段时才转换。
@@ -185,6 +185,9 @@ struct usernet_flow {
     uint32_t               resolver;
 };
 
+/* 同时有多少条 TCP 连接，包括 TIME-WAIT 里的。满了之后的处理见 tcp.c */
+#define TCP_TABLE_SIZE  256
+
 /* 同时重组多少个 IP 包，每个最多占用 64 KiB */
 #define REASM_TABLE_SIZE  8
 
@@ -201,6 +204,9 @@ struct usernet {
     struct usernet_flow       flows[FLOW_TABLE_SIZE];
     struct reasm             *reasm[REASM_TABLE_SIZE];  /* NULL 表示空项 */
     uint16_t                  next_ip_id;               /* 下一个要分片的包的标识 */
+    struct usernet_conn      *conns[TCP_TABLE_SIZE];    /* 见 tcp.h。NULL 表示空项 */
+    size_t                    next_conn;                /* usernet_flush 从这一项开始 */
+    bool                      link_full;                /* 最近的一帧对方收不下 */
 };
 
 /* 记下一帧为什么丢掉。计数总是有，细节只在 debug 日志里：内容由 guest 决定，它可以一直发 */
@@ -216,13 +222,16 @@ struct usernet {
 /* ------------------------------------------------------------------ */
 
 void un_eth_input(struct usernet *un, struct rx_pkt p);
-/* 加上以太网头，补到以太网的最短长度，送出去 */
-void un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
+/* 加上以太网头，补到以太网的最短长度，送出去。下面几层的输出函数和它一样，返回包交出去了没有 */
+bool un_eth_output(struct usernet *un, struct tx_pkt *p, const uint8_t dst[ETH_ALEN],
                    uint16_t type);
 
 void un_arp_input(struct usernet *un, struct rx_pkt p);
-/* 把一个 IP 包送给同一网络里的 dst。不知道它的 MAC 时发出 ARP 请求，包先留着，等到回答再送 */
-void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst);
+/* 把一个 IP 包送给同一网络里的 dst。不知道它的 MAC 时发出 ARP 请求，包先留着，等到回答再送，但是只
+ * 留得住最新的一个 */
+bool un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst);
+/* 现在知不知道 dst 的 MAC。不知道时发出请求 */
+bool un_arp_ready(struct usernet *un, uint32_t dst);
 
 /* 上层看到的 IP 包，已经重组好。src 是一台主机，或者（只在 dst 是广播时）是 0，表示发送者还没有
  * 地址。dst 是这台主机的地址、广播，或者外面的一台主机 */
@@ -242,7 +251,7 @@ void un_ipv4_deliver(struct usernet *un, struct rx_pkt p, const struct ipv4_info
 /* 在 p 前面加上 IP 首部。这个包不许分片 */
 void un_ipv4_header(struct tx_pkt *p, uint32_t src, uint32_t dst, uint8_t protocol);
 /* 从 src 发给 dst。p 里是上层协议的内容，不超过 UN_MTU 减 IP 首部 */
-void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
+bool un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
                     uint8_t protocol);
 /* 同上，但是不问 dst 的 MAC，直接送到 mac */
 void un_ipv4_output_to(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
@@ -265,6 +274,9 @@ void un_icmp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *
  * （RFC 1122 3.2.2）什么也不做 */
 void un_icmp_error(struct usernet *un, const struct ipv4_info *ip, uint8_t type, uint8_t code,
                    uint16_t mtu);
+/* 同上，原因是 host 的内核在转交这个包时给出的 err，一个负的 errno。host 的内核在这里扮演第一台
+ * 路由器，它给的理由翻译成路由器会发的消息，guest 的程序就得到同样的错误。mtu 只用于 -EMSGSIZE */
+void un_icmp_error_errno(struct usernet *un, const struct ipv4_info *ip, int err, uint16_t mtu);
 /* 从 src 发给 dst 一条差错消息，packet 是出错的包，从 IP 首部开始 */
 void un_icmp_error_output(struct usernet *un, uint32_t src, uint32_t dst, uint8_t type,
                           uint8_t code, uint16_t mtu, const struct rx_pkt *packet);
@@ -278,12 +290,22 @@ void un_udp_header(struct tx_pkt *p, uint32_t src, uint16_t sport, uint32_t dst,
 void un_udp_from_host(struct usernet *un, const struct usernet_flow *f, uint32_t src,
                       const struct usernet_dgram *d);
 
+/* guest 发往 dst 的内容，host 应该发给谁：10.0.2.2 是 host 自己，10.0.2.3 是 host 正在用的 DNS
+ * 服务器（没有时返回 0），别的不变 */
+uint32_t un_host_address(struct usernet *un, uint32_t dst);
+
 /* 把 guest 的包 ip 里的内容交给它的流。id 是 guest 一端的端口或 ping 的标识，port 是另一端的 */
 void un_flow_output(struct usernet *un, const struct ipv4_info *ip, uint16_t id, uint16_t port,
                     const struct rx_pkt *data);
 uint64_t un_flow_deadline(const struct usernet *un);
 void un_flow_expire(struct usernet *un);
 void un_flow_destroy(struct usernet *un);
+
+/* TCP，见 tcp.h */
+void un_tcp_input(struct usernet *un, struct rx_pkt p, const struct ipv4_info *ip);
+uint64_t un_tcp_deadline(const struct usernet *un);
+void un_tcp_expire(struct usernet *un);
+void un_tcp_destroy(struct usernet *un);
 
 #define DHCP_SERVER_PORT 67
 #define DNS_PORT         53
