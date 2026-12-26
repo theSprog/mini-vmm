@@ -55,10 +55,13 @@ wait_rss() {
     echo "$RSS for i in \$(seq 150); do [ \$(rss) -lt $2 ] && break; sleep 0.1; done; echo $1-\$(rss)"
 }
 
-# 把目标设成 $2 MiB，等驱动做到。驱动 4 KiB 一页地要，内存紧张时会停下再试
-set_size() {
-    echo "$CLIENT $1 \"balloon $2\"; for i in \$(seq 200); do $CLIENT $1 'info balloon' > $WORK/info; grep -q \"actual $2 MiB\" $WORK/info && break; sleep 0.1; done; cat $WORK/info"
+# 等驱动达到 $2 MiB 的目标。驱动 4 KiB 一页地要，内存紧张时会停下再试
+wait_size() {
+    echo "for i in \$(seq 200); do $CLIENT $1 'info balloon' > $WORK/info; grep -q \"actual $2 MiB\" $WORK/info && break; sleep 0.1; done; cat $WORK/info"
 }
+
+# 把目标设成 $2 MiB，等驱动做到
+set_size() { echo "$CLIENT $1 \"balloon $2\"; $(wait_size "$1" "$2")"; }
 
 # ---- guest 一侧 ----
 TOTAL='t() { awk "/^MemTotal/{print int(\$2 / 1024)}" /proc/meminfo; }; '
@@ -105,8 +108,8 @@ boot --cmd "dmesg -n 1; $TOTAL head -c 20971520 /dev/urandom > /tmp/keep; echo K
      --host "for s in 160 400 160 400 200; do $(set_size "$m" '$s') > /dev/null; done; cat $WORK/info" \
      --cmd "until [ -e /tmp/iodone ]; do usleep 10000; done; echo IO-\$(sort /tmp/io | uniq -c | tr -s ' ' -); echo KEEP3-\$(sha256sum < /tmp/keep | cut -c1-64)" \
      --cmd "reboot -f" \
-     --cmd "dmesg -n 1; $TOTAL for i in \$(seq 200); do [ \$(t) -lt 220 ] && break; usleep 100000; done; echo TOTAL3-\$(t)" \
-     --host "$(set_size "$m" 200)" \
+     --host "$(wait_size "$m" 200)" \
+     --cmd "dmesg -n 1; $TOTAL echo TOTAL3-\$(t)" \
      --stop "poweroff -f" \
      -- "$VMM" --mode linux --smp 2 --mem 512M --mem-backend "$back" --monitor "$m" \
         --drive id=d,file="$img",readonly=on --device virtio-blk-pci,drive=d \
