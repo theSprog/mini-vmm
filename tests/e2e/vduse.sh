@@ -49,6 +49,7 @@ BLK="$LD --library-path /programs/lib /programs/vduse-blk --name=disk0 --blk-fil
 # 起一个服务进程，等到它说在服务。PID 在 S，日志在 LOG
 serve() {
     N=$((N + 1)); LOG=/tmp/server.$N
+    : > $LOG        # 后台的 shell 打开它之前，下面的 grep 就可能来读
     $BLK "$@" > $LOG 2>&1 &
     S=$!
     until grep -q serving $LOG; do
