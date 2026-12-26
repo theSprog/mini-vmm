@@ -118,6 +118,14 @@ host 侧：`arch/x86/kvm/x86.c:3`。
 **Linux 1.0（guest）**
 
 - `drivers/foo/bar.c`：`alpha()`、`no_such_function()`
+
+**Linux（guest）**
+
+- `drivers/foo/bar.c`：`alpha()`、`also_no_such_function()`
+
+**Linux man-pages**
+
+- `not_a_kernel_function(2)`
 EOF
 run_case "refs reports drift, missing files and identifiers, stale version headers" \
     "$KB" refs --tree "$W/new" "$W/refs.md"
@@ -127,6 +135,9 @@ expect_has "refs.md:3: PASTEOF drivers/foo/bar.c:9999"
 expect_has "refs.md:4: MISSING drivers/foo/gone.c"
 expect_has "refs.md:8: VERSION header names Linux 1.0, tree is 1.1"
 expect_has "refs.md:10: IDENT no_such_function"
+expect_not "refs.md:12: VERSION"
+expect_has "refs.md:14: IDENT also_no_such_function"
+expect_not "not_a_kernel_function"
 expect_not "refs.md:1:"
 expect_not "vm.c"
 expect_not "x86.c"

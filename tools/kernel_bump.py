@@ -2,11 +2,11 @@
 """tools/kernel_bump.py — 换 guest 内核（或换 host KVM 参照版本）时核对文档和测试里对内核的引用
 
 blog、learning-note 和源码注释里有大量对内核源码的引用（`arch/x86/kernel/tsc.c:1234`、
-附录里按版本分组的函数名清单），还有大段 guest 日志原文和 e2e 里匹配内核消息的
+附录里的函数名清单），还有大段 guest 日志原文和 e2e 里匹配内核消息的
 expect_not。换内核版本后它们会悄悄过期：行号漂到别的函数里、函数被改名、日志措辞变了，
 文档照样能读，测试照样通过，没有任何信号。这个脚本把可以机械判断的部分查出来：
 
-  refs        引用的文件、行号、版本分组里的标识符在新树里是否还成立
+  refs        引用的文件、行号、附录清单里的标识符在新树里是否还成立
   remap       把仍指向旧树的 file:line 换算到新树（默认只打印，--apply 才改文件）
   logs        文档里引用的日志原文能否在新抓的日志里找到
   expect-not  e2e 里的 expect_not 字符串能否在内核源码里找到出处
@@ -73,8 +73,9 @@ TICK_RE = re.compile(r"`([^`]+)`")
 IDENT_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]{3,}")
 WORD_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]{3,})\(")
-# 附录里按版本分组的引用清单的标题，例如 **Linux 7.4-rc2（guest）**、**Linux 6.6（host KVM）**
-BLOCK_HEAD_RE = re.compile(r"^\*\*[^*]*\bLinux (\d+\.\d+(?:\.\d+)?(?:-rc\d+)?)[^*]*\*\*\s*$")
+# 附录里引用清单的标题，例如 **Linux（guest）**、**Linux 6.6（host KVM）**。写不写版本都行：不写
+# 就是说清单对任何版本都该成立，写了还要和 --tree 的版本对上
+BLOCK_HEAD_RE = re.compile(r"^\*\*[^*]*\bLinux(?: (\d+\.\d+(?:\.\d+)?(?:-rc\d+)?))?(?:[（），]| `)[^*]*\*\*\s*$")
 EXPECT_NOT_RE = re.compile(r"""^\s*expect_not\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')""")
 CLAUSE_END = ("。", "；", "|")
 FUNC_DEF_RE = re.compile(r"^[A-Za-z_].*?\b([A-Za-z_]\w*)\s*\(")
@@ -448,7 +449,7 @@ def cmd_refs(args: argparse.Namespace) -> Exit:
 
 def collect_block_idents(doc: str, lines: list[str], side: str, tree_version: str, rep: Report,
                          out: dict[str, list[tuple[str, int]]]) -> None:
-    """附录里 **Linux X（guest|host KVM）** 下面列出的标识符，和标题里的版本号。"""
+    """附录里 **Linux [X]（guest|host KVM）** 下面列出的标识符，和标题里的版本号（写了的话）。"""
     i = 0
     while i < len(lines):
         m = BLOCK_HEAD_RE.match(lines[i])
@@ -456,7 +457,7 @@ def collect_block_idents(doc: str, lines: list[str], side: str, tree_version: st
             i += 1
             continue
         head_side = "host" if "host" in lines[i] else "guest"
-        if head_side == side and not version_matches(m.group(1), tree_version):
+        if head_side == side and m.group(1) and not version_matches(m.group(1), tree_version):
             rep.add(doc, i + 1, "VERSION", f"header names Linux {m.group(1)}, tree is {tree_version}")
         i += 1
         while i < len(lines) and not lines[i].startswith(("**", "#")):
@@ -850,7 +851,7 @@ kernel (or the host KVM reference version) changes.
 
 subcommands:
   remap       move file:line references from --old to --new (dry run unless --apply)
-  refs        files, line numbers and versioned identifier lists still valid in --tree
+  refs        files, line numbers and the identifier lists of appendices still valid in --tree
   logs        log text quoted in docs still appears in freshly captured logs
   expect-not  every e2e expect_not string still has a source in the kernel
 
