@@ -1,5 +1,6 @@
 /* src/usernet/ipv4.c — IPv4 首部的检查和生成（RFC 791、RFC 1122 3.2.1） */
 #include <arpa/inet.h>
+#include <linux/icmp.h>
 #include <linux/ip.h>
 
 #include "usernet/stack.h"
@@ -48,13 +49,29 @@ static const struct iphdr *ipv4_pull_header(struct usernet *un, struct rx_pkt *p
     return ip;
 }
 
-/* 发给网关自己，或者发给这个网络里的所有主机 */
-static bool ipv4_is_for_us(uint32_t dst)
+/* 源地址和目的地址说得通吗。保证 struct ipv4_info 的约定 */
+static bool ipv4_check_addresses(struct usernet *un, const struct ipv4_info *ip, bool broadcast)
 {
-    return dst == UN_GATEWAY || dst == UN_BROADCAST || dst == INADDR_BROADCAST;
+    /* 0 只能用在得到地址之前，这时只能广播（RFC 1122 3.2.1.3 (a)）。除此以外必须是一台主机，
+     * 因为回应要送回去：是广播地址的话一个包能引来一群回应，是这台主机自己的话回应送给了自己 */
+    if (!un_is_peer(ip->src) && !(ip->src == INADDR_ANY && ip->dst == INADDR_BROADCAST)) {
+        un_drop(un, IPV4_BAD_SOURCE, IPV4_FMT, IPV4_ARG(ip->src));
+        return false;
+    }
+    if (!un_is_local(ip->dst) && !un_is_broadcast(ip->dst)) {
+        un_drop(un, IPV4_NOT_FOR_US, "to " IPV4_FMT, IPV4_ARG(ip->dst));
+        return false;
+    }
+    /* 每台主机都会收到这一帧，地址却只写了一台，多半是发错了。RFC 1122 3.3.6 要求丢掉，否则
+     * 上层看到单播地址就会回应 */
+    if (broadcast && !un_is_broadcast(ip->dst)) {
+        un_drop(un, IPV4_LINK_BROADCAST, "to " IPV4_FMT, IPV4_ARG(ip->dst));
+        return false;
+    }
+    return true;
 }
 
-void un_ipv4_input(struct usernet *un, struct rx_pkt p)
+void un_ipv4_input(struct usernet *un, struct rx_pkt p, bool broadcast)
 {
     const struct iphdr *ip = ipv4_pull_header(un, &p);
     struct ipv4_info info;
@@ -63,16 +80,9 @@ void un_ipv4_input(struct usernet *un, struct rx_pkt p)
         return;
     info.src = ntohl(ip->saddr);
     info.dst = ntohl(ip->daddr);
-    /* 回应要送回源地址。它必须是一台主机：是广播地址的话一个包能引来一群回应，是网关自己的话
-     * 回应送给了自己 */
-    if (!un_is_peer(info.src)) {
-        un_drop(un, IPV4_BAD_SOURCE, IPV4_FMT, IPV4_ARG(info.src));
+    info.packet = (struct rx_pkt){ .data = (const uint8_t *)ip, .len = ntohs(ip->tot_len) };
+    if (!ipv4_check_addresses(un, &info, broadcast))
         return;
-    }
-    if (!ipv4_is_for_us(info.dst)) {
-        un_drop(un, IPV4_NOT_FOR_US, "to " IPV4_FMT, IPV4_ARG(info.dst));
-        return;
-    }
     /* 分片单独看是不完整的，除了第一片连上层的首部都没有，不能往上交 */
     if (ntohs(ip->frag_off) & (IP_MF | IP_OFFSET)) {
         un_drop(un, IPV4_FRAGMENT, "from " IPV4_FMT, IPV4_ARG(info.src));
@@ -83,12 +93,16 @@ void un_ipv4_input(struct usernet *un, struct rx_pkt p)
     case IPPROTO_ICMP:
         un_icmp_input(un, p, &info);
         break;
+    case IPPROTO_UDP:
+        un_udp_input(un, p, &info);
+        break;
     default:
         un_drop(un, IPV4_UNKNOWN_PROTO, "%u", ip->protocol);
+        un_icmp_unreachable(un, &info, ICMP_PROT_UNREACH);
     }
 }
 
-void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t dst, uint8_t protocol)
+static void ipv4_push_header(struct tx_pkt *p, uint32_t src, uint32_t dst, uint8_t protocol)
 {
     struct iphdr *ip = tx_push(p, sizeof(*ip));
 
@@ -100,9 +114,22 @@ void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t dst, uint8_t 
         .frag_off = htons(IP_DF),
         .ttl = DEFAULT_TTL,
         .protocol = protocol,
-        .saddr = htonl(UN_GATEWAY),
+        .saddr = htonl(src),
         .daddr = htonl(dst),
     };
     ip->check = un_checksum(ip, sizeof(*ip));
+}
+
+void un_ipv4_output(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
+                    uint8_t protocol)
+{
+    ipv4_push_header(p, src, dst, protocol);
     un_arp_output(un, p, dst);
+}
+
+void un_ipv4_output_to(struct usernet *un, struct tx_pkt *p, uint32_t src, uint32_t dst,
+                       uint8_t protocol, const uint8_t mac[ETH_ALEN])
+{
+    ipv4_push_header(p, src, dst, protocol);
+    un_eth_output(un, p, mac, ETH_P_IP);
 }

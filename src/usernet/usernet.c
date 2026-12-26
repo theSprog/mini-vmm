@@ -1,6 +1,7 @@
 /* src/usernet/usernet.c — 协议栈的实例、计数和包缓冲，约定见 include/usernet/usernet.h */
 #include <stdlib.h>
 #include <string.h>
+#include <arpa/inet.h>
 
 #include "usernet/stack.h"
 
@@ -72,10 +73,9 @@ void *tx_push(struct tx_pkt *p, size_t n)
 /* 按本机字节序读每个 16 位字也能得到正确的结果（RFC 1071 第 2 节 (B)）：交换每个字的两个字节，
  * 和的两个字节也只是跟着交换，所以算出来的值按本机字节序写回去就是网络字节序。进位先攒在高
  * 16 位，最后一起折回来 */
-uint16_t un_checksum(const void *data, size_t len)
+static uint16_t checksum_add(uint32_t sum, const void *data, size_t len)
 {
     const uint8_t *p = data;
-    uint32_t sum = 0;
     uint16_t word;
 
     for (; len >= 2; p += 2, len -= 2) {
@@ -90,4 +90,21 @@ uint16_t un_checksum(const void *data, size_t len)
     while (sum >> 16)
         sum = (sum & 0xffff) + (sum >> 16);
     return (uint16_t)~sum;
+}
+
+uint16_t un_checksum(const void *data, size_t len)
+{
+    return checksum_add(0, data, len);
+}
+
+uint16_t un_checksum_pseudo(uint32_t src, uint32_t dst, uint8_t protocol, const void *data,
+                            size_t len)
+{
+    uint32_t sum = (src >> 16) + (src & 0xffff) + (dst >> 16) + (dst & 0xffff) + protocol +
+                   (uint32_t)len;
+
+    /* 伪首部的各个字加起来不到 19 位。折成 16 位再换字节序，才能和按本机字节序读的字相加 */
+    while (sum >> 16)
+        sum = (sum & 0xffff) + (sum >> 16);
+    return checksum_add(htons((uint16_t)sum), data, len);
 }

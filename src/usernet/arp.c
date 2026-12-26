@@ -1,6 +1,6 @@
 /* src/usernet/arp.c — 从 IPv4 地址找到 MAC 地址（RFC 826）
  *
- * 两个方向都要：guest 问网关的 MAC，这里回答；这里要给 guest 发 IP 包时，查表或者去问。guest
+ * 两个方向都要：guest 问这台主机的 MAC，这里回答；这里要给 guest 发 IP 包时，查表或者去问。guest
  * 发第一个 IP 包之前一定先问过网关的地址，从那个请求里就学到了它的，所以主动去问很少见：
  * guest 手工写死了网关的 MAC，或者表项过期。
  *
@@ -95,9 +95,9 @@ static void arp_learn(struct usernet *un, struct arp_entry *e, const uint8_t mac
 /* 收发 ARP 包                                                         */
 /* ------------------------------------------------------------------ */
 
-/* 网关发出一个 ARP 包。target_mac 在请求里没有意义，填 0 */
+/* 从这台主机的地址 sender_ip 发出一个 ARP 包。target_mac 在请求里没有意义，填 0 */
 static void arp_send(struct usernet *un, uint16_t op, const uint8_t dst[ETH_ALEN],
-                     const uint8_t target_mac[ETH_ALEN], uint32_t target_ip)
+                     uint32_t sender_ip, const uint8_t target_mac[ETH_ALEN], uint32_t target_ip)
 {
     struct tx_pkt p;
     struct arp_ipv4 *a;
@@ -110,7 +110,7 @@ static void arp_send(struct usernet *un, uint16_t op, const uint8_t dst[ETH_ALEN
     a->hdr.ar_pln = 4;
     a->hdr.ar_op = htons(op);
     memcpy(a->sender_mac, un_gateway_mac, ETH_ALEN);
-    put_ip(a->sender_ip, UN_GATEWAY);
+    put_ip(a->sender_ip, sender_ip);
     memcpy(a->target_mac, target_mac, ETH_ALEN);
     put_ip(a->target_ip, target_ip);
     un_eth_output(un, &p, dst, ETH_P_ARP);
@@ -124,8 +124,8 @@ static bool arp_check_sender(struct usernet *un, const struct arp_ipv4 *a, uint3
         un_drop(un, ARP_BAD_SENDER, IPV4_FMT " claims a group MAC address", IPV4_ARG(sender));
         return false;
     }
-    if (sender == UN_GATEWAY) {
-        un_drop(un, ARP_CONFLICT, "somebody else uses the address of the gateway");
+    if (un_is_local(sender)) {
+        un_drop(un, ARP_CONFLICT, "somebody else uses " IPV4_FMT, IPV4_ARG(sender));
         return false;
     }
     if (sender && !un_is_peer(sender)) {
@@ -157,13 +157,13 @@ void un_arp_input(struct usernet *un, struct rx_pkt p)
     e = sender ? arp_find(un, sender) : NULL;
     if (e)
         arp_learn(un, e, a->sender_mac);
-    if (target != UN_GATEWAY)
+    if (!un_is_local(target))
         return;
-    /* 不认识的只在它找网关时才记，它接下来多半要和网关通信 */
+    /* 不认识的只在它找这台主机时才记，它接下来多半要和这台主机通信 */
     if (sender && !e)
         arp_learn(un, arp_new(un, sender), a->sender_mac);
     if (ntohs(a->hdr.ar_op) == ARPOP_REQUEST)
-        arp_send(un, ARPOP_REPLY, a->sender_mac, a->sender_mac, sender);
+        arp_send(un, ARPOP_REPLY, a->sender_mac, target, a->sender_mac, sender);
 }
 
 /* ------------------------------------------------------------------ */
@@ -196,5 +196,5 @@ void un_arp_output(struct usernet *un, struct tx_pkt *p, uint32_t dst)
         return;
     e->requested = true;
     e->requested_ms = un->now_ms;
-    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, unknown_mac, dst);
+    arp_send(un, ARPOP_REQUEST, un_broadcast_mac, UN_GATEWAY, unknown_mac, dst);
 }

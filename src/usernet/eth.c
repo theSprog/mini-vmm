@@ -40,7 +40,7 @@ void un_eth_input(struct usernet *un, struct rx_pkt p)
         un_arp_input(un, p);
         break;
     case ETH_P_IP:
-        un_ipv4_input(un, p);
+        un_ipv4_input(un, p, is_multicast(eth->h_dest));
         break;
     default:
         un_drop(un, ETH_UNKNOWN_TYPE, "0x%04x", ntohs(eth->h_proto));

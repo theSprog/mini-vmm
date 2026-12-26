@@ -125,7 +125,7 @@ static int user_open(struct netdev *nd, int *fds)
     }
     nd->user_stack = u;
     fds[0] = sv[0];
-    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2", nd->id);
+    vmm_info("netdev %s: user network 10.0.2.0/24, gateway 10.0.2.2, DHCP from 10.0.2.15", nd->id);
     return VMM_OK;
 fail:
     usernet_destroy(u->stack);
@@ -166,8 +166,8 @@ static void user_close(struct netdev *nd)
 
 const struct netdev_ops netdev_user_ops = {
     .type  = "user",
-    .help  = "a gateway inside this process at 10.0.2.2, no privileges and no host "
-             "interface needed; properties: id",
+    .help  = "a gateway and DHCP server inside this process at 10.0.2.2, no privileges and "
+             "no host interface needed; properties: id",
     .props = user_props,
     .parse = user_parse,
     .open  = user_open,

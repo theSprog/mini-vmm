@@ -29,7 +29,7 @@
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
-| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp · vtd-emu · amd-vi-emu · ovmf-uefi |
+| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery · usernet-hostfwd · usernet-ipv6 · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 用户态网络协议栈（从 usernet-dhcp 起，按文档顺序）
+1. 用户态网络协议栈（从 usernet-udp 起，按文档顺序）
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -852,9 +852,9 @@ TAP 后端把以太网帧交给 host 内核，ARP、路由、TCP 都由内核处
 
 依赖: usernet-link · 参考: RFC 768（UDP）、RFC 2131、RFC 2132（DHCP）、RFC 1122
 
-- [ ] UDP 的收发、伪首部校验和，端口没有人监听时回 ICMP port unreachable
-- [ ] DHCP 服务端完成 DISCOVER/OFFER/REQUEST/ACK，给出地址、网关、DNS 和租期；续租、请求别人的地址（NAK）、释放都按规范处理
-- [ ] 两个独立的客户端（BusyBox `udhcpc` 和发行版自带的）都能零配置得到地址
+- [x] UDP 的收发、伪首部校验和，端口没有人监听时回 ICMP port unreachable
+- [x] DHCP 服务端完成 DISCOVER/OFFER/REQUEST/ACK，给出地址、网关、DNS 和租期；续租、请求别人的地址（NAK）、释放都按规范处理
+- [x] 两个独立的客户端（BusyBox `udhcpc` 和发行版自带的）都能零配置得到地址
 
 ### usernet-udp — UDP、ICMP 转发与 DNS
 

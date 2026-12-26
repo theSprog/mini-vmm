@@ -9,47 +9,15 @@
  *   - ARP 的时限和等待的包：RFC 1122 2.3.2.1、2.3.2.2。
  *   - 校验和：RFC 1071 第 3 节的例子。
  *
- * 坏帧由好帧改一处得到。改在 IP 首部里时，除了专门测校验和的，都重新填好校验和，否则每种错误
- * 都会先被校验和挡住，看不出要测的那条检查在不在。每个坏帧要求恰好一个丢弃计数加一、没有任何
- * 输出：只看“没有回应”的话，被别的检查挡住的也算通过。
- *
- * 输入放在大小正好的堆内存里，多读一个字节 ASan 就会报告。
+ * 改在 IP 首部里时，除了专门测校验和的，都重新填好校验和，否则每种错误都会先被校验和挡住，看不
+ * 出要测的那条检查在不在。
  */
-#include <stdarg.h>
-#include <stdio.h>
-#include <stdlib.h>
-#include <string.h>
-
-#include "vmm.h"
-#include "usernet/stack.h"
-#include "harness.h"
-
-int vmm_log_level = -1;
-
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)file; (void)line;
-    if (level > vmm_log_level)
-        return;
-    va_start(ap, fmt);
-    fprintf(stderr, "       [log] ");
-    vfprintf(stderr, fmt, ap);
-    fputc('\n', stderr);
-    va_end(ap);
-}
+#include "usernet_harness.h"
 
 /* ------------------------------------------------------------------ */
 /* 参考帧。guest 是 10.0.2.15、52:54:00:12:34:56                       */
 /* ------------------------------------------------------------------ */
 
-static const uint8_t arp_request[] = {
-    0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x52, 0x54, 0x00, 0x12, 0x34, 0x56,
-    0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x01, 0x52, 0x54,
-    0x00, 0x12, 0x34, 0x56, 0x0a, 0x00, 0x02, 0x0f, 0x00, 0x00, 0x00, 0x00,
-    0x00, 0x00, 0x0a, 0x00, 0x02, 0x02,
-};
 static const uint8_t arp_reply[] = {
     0x52, 0x54, 0x00, 0x12, 0x34, 0x56, 0x52, 0x55, 0x0a, 0x00, 0x02, 0x02,
     0x08, 0x06, 0x00, 0x01, 0x08, 0x00, 0x06, 0x04, 0x00, 0x02, 0x52, 0x55,
@@ -108,166 +76,6 @@ static const uint8_t options_ping[] = {
     0x74, 0x73,
 };
 
-/* 各字段在帧里的位置 */
-enum {
-    ETH_DST = 0, ETH_SRC = 6, ETH_TYPE = 12,
-    ARP_HRD = 14, ARP_PRO = 16, ARP_HLN = 18, ARP_PLN = 19, ARP_OP = 20, ARP_SMAC = 22,
-    ARP_SIP = 28, ARP_TIP = 38,
-    IP_HDR = 14, IP_LEN = 16, IP_FRAG = 20, IP_PROTO = 23, IP_CSUM = 24, IP_SRC = 26, IP_DST = 30,
-    ICMP_HDR = 34, ICMP_CSUM = 36, ICMP_SEQ = 40,
-};
-
-/* ------------------------------------------------------------------ */
-/* 替身：记下输出                                                      */
-/* ------------------------------------------------------------------ */
-
-#define MAX_OUT  8
-
-static struct {
-    size_t  len;
-    uint8_t data[USERNET_FRAME_MAX];
-} g_out[MAX_OUT];
-static unsigned g_nr_out;
-static bool g_out_full;             /* 假装 guest 收不下 */
-static struct usernet *g_un;
-static uint64_t g_before[USERNET_NR_COUNTERS];
-
-static bool record_output(void *opaque, const uint8_t *frame, size_t len)
-{
-    CHECK_PTR(opaque, g_out, "opaque");
-    if (g_out_full)
-        return false;
-    CHECK(len >= 60 && len <= USERNET_FRAME_MAX, "output of %zu bytes", len);
-    if (g_nr_out < MAX_OUT) {
-        memcpy(g_out[g_nr_out].data, frame, len);
-        g_out[g_nr_out].len = len;
-    }
-    g_nr_out++;
-    return true;
-}
-
-static void fresh(void)
-{
-    usernet_destroy(g_un);
-    g_un = usernet_create("test", record_output, g_out);
-    if (!g_un)
-        exit(2);
-    g_out_full = false;
-    usernet_set_time(g_un, 1000000);
-}
-
-/* 输入一帧。之前的输出和计数先清掉，所以后面的断言只说这一帧 */
-static void input(const uint8_t *frame, size_t len)
-{
-    uint8_t *mem = malloc(USERNET_FRAME_ALIGN + len);
-    int c;
-
-    if (!mem)
-        exit(2);
-    for (c = 0; c < USERNET_NR_COUNTERS; c++)
-        g_before[c] = usernet_counter(g_un, c);
-    g_nr_out = 0;
-    memcpy(mem + USERNET_FRAME_ALIGN, frame, len);
-    usernet_input(g_un, mem + USERNET_FRAME_ALIGN, len);
-    free(mem);
-}
-
-#define INPUT(f)  input(f, sizeof(f))
-
-static uint64_t delta(int c)
-{
-    return usernet_counter(g_un, c) - g_before[c];
-}
-
-static bool is_drop(int c)
-{
-    return c != USERNET_ETH_RX && c != USERNET_ETH_TX && c != USERNET_ARP_RX &&
-           c != USERNET_IPV4_RX && c != USERNET_ICMP_ECHO;
-}
-
-/* 上一帧恰好因为 want 丢掉；want 是 -1 表示没有任何东西被丢 */
-static void expect_drop(int want, const char *what)
-{
-    int c;
-
-    for (c = 0; c < USERNET_NR_COUNTERS; c++)
-        if (is_drop(c))
-            CHECK_U64(delta(c), c == want, "%s: %s", what, usernet_counter_name(c));
-}
-
-static void expect_dropped(int want, const char *what)
-{
-    expect_drop(want, what);
-    CHECK_U64(g_nr_out, 0, "%s: frames sent", what);
-}
-
-static void expect_out(unsigned i, const uint8_t *want, size_t len, const char *what)
-{
-    size_t k;
-
-    CHECK(i < g_nr_out, "%s: no output frame %u", what, i);
-    if (i >= g_nr_out)
-        return;
-    CHECK_U64(g_out[i].len, len, "%s: length", what);
-    for (k = 0; k < len && k < g_out[i].len && g_out[i].data[k] == want[k]; k++)
-        ;
-    CHECK(k >= len || k >= g_out[i].len, "%s: byte %zu is %02x, want %02x", what, k,
-          g_out[i].data[k], want[k]);
-}
-
-#define EXPECT_ONE(f, what)                                                     \
-    do {                                                                        \
-        CHECK_U64(g_nr_out, 1, "%s: frames sent", what);                        \
-        expect_out(0, f, sizeof(f), what);                                      \
-        expect_drop(-1, what);                                                  \
-    } while (0)
-
-/* ------------------------------------------------------------------ */
-/* 改帧                                                                */
-/* ------------------------------------------------------------------ */
-
-static uint8_t g_f[USERNET_FRAME_MAX + 1];
-static size_t g_len;
-
-static void base(const uint8_t *frame, size_t len)
-{
-    memcpy(g_f, frame, len);
-    g_len = len;
-}
-
-#define BASE(f)  base(f, sizeof(f))
-
-/* 和被测代码不同的写法：按大端读每个字，逐次折进位 */
-static uint16_t ref_checksum(const uint8_t *p, size_t len)
-{
-    uint32_t sum = 0;
-    size_t i;
-
-    for (i = 0; i < len; i++) {
-        sum += i & 1 ? p[i] : (uint32_t)p[i] << 8;
-        sum = (sum & 0xffff) + (sum >> 16);
-    }
-    return (uint16_t)~sum;
-}
-
-static void put16(size_t off, uint16_t v)
-{
-    g_f[off] = (uint8_t)(v >> 8);
-    g_f[off + 1] = (uint8_t)v;
-}
-
-static void fix_ip(void)
-{
-    put16(IP_CSUM, 0);
-    put16(IP_CSUM, ref_checksum(g_f + IP_HDR, (g_f[IP_HDR] & 15) * 4u));
-}
-
-static void fix_icmp(size_t len)
-{
-    put16(ICMP_CSUM, 0);
-    put16(ICMP_CSUM, ref_checksum(g_f + ICMP_HDR, len));
-}
-
 /* ------------------------------------------------------------------ */
 /* 用例                                                                */
 /* ------------------------------------------------------------------ */
@@ -302,13 +110,22 @@ static void case_arp_reply(void)
 
     T_CASE("ARP: only requests for the gateway are answered");
     BASE(arp_request);
-    g_f[ARP_TIP + 3] = 3;
+    g_f[ARP_TIP + 3] = 4;
     input(g_f, g_len);
-    CHECK_U64(g_nr_out, 0, "request for 10.0.2.3");
-    expect_drop(-1, "request for 10.0.2.3");
+    CHECK_U64(g_nr_out, 0, "request for 10.0.2.4");
+    expect_drop(-1, "request for 10.0.2.4");
     INPUT(arp_answer);
     CHECK_U64(g_nr_out, 0, "an answer is not answered");
     expect_drop(-1, "an answer");
+
+    T_CASE("ARP: the DNS server is the same machine, the answer names the address asked for");
+    BASE(arp_request);
+    g_f[ARP_TIP + 3] = 3;
+    input(g_f, g_len);
+    BASE(arp_reply);
+    g_f[ARP_SIP + 3] = 3;
+    CHECK_U64(g_nr_out, 1, "answered");
+    expect_out(0, g_f, g_len, "reply");
 
     T_CASE("ARP: a probe from 0.0.0.0 is answered, the conflict must be visible to the prober");
     BASE(arp_request);
@@ -331,6 +148,7 @@ static void case_arp_bad(void)
         { ARP_SIP + 3, 0, USERNET_ARP_BAD_SENDER, "network address" },
         { ARP_SIP + 3, 255, USERNET_ARP_BAD_SENDER, "broadcast address" },
         { ARP_SIP + 3, 2, USERNET_ARP_CONFLICT, "address of the gateway" },
+        { ARP_SIP + 3, 3, USERNET_ARP_CONFLICT, "address of the DNS server" },
     };
     size_t i;
 
@@ -360,6 +178,14 @@ static void case_echo(void)
     CHECK_U64(delta(USERNET_ICMP_ECHO), 1, "icmp.echo");
 
     /* 补齐的最后一个字节不是 0，算进了 ICMP 的话校验和就不对 */
+    T_CASE("ping: the answer comes from the address that was pinged");
+    BASE(ping);
+    g_f[IP_DST + 3] = 3;
+    fix_ip();
+    input(g_f, g_len);
+    CHECK_U64(g_nr_out, 1, "answered");
+    CHECK(!memcmp(g_out[0].data + IP_SRC, "\x0a\0\2\3\x0a\0\2\x0f", 8), "10.0.2.3 -> 10.0.2.15");
+
     T_CASE("ping: the padding of a short frame is not part of the packet");
     INPUT(short_ping);
     EXPECT_ONE(short_pong, "1 byte of data");
@@ -438,7 +264,8 @@ static void case_ipv4_bad(void)
         { IP_DST + 3, 9, USERNET_IPV4_NOT_FOR_US, "to another host" },
         { IP_FRAG, 0x20, USERNET_IPV4_FRAGMENT, "first fragment" },
         { IP_FRAG + 1, 0x01, USERNET_IPV4_FRAGMENT, "last fragment" },
-        { IP_PROTO, 17, USERNET_IPV4_UNKNOWN_PROTO, "UDP" },
+        { IP_SRC + 3, 3, USERNET_IPV4_BAD_SOURCE, "from the DNS server" },
+        { ETH_DST, 0xff, USERNET_IPV4_LINK_BROADCAST, "in a broadcast frame" },
     };
     size_t i;
 
@@ -450,10 +277,10 @@ static void case_ipv4_bad(void)
     g_f[IP_HDR] = 0x49;
     input(g_f, g_len);
     expect_dropped(USERNET_IPV4_BAD_HEADER_LEN, "header reaches into the padding");
-    /* 里面不是 ICMP，所以不检查长度的话会一直走到协议号，不会有人去读多出来的字节 */
+    /* 目的地址也不对，所以不检查长度的话会因为地址丢掉，不会有人去读多出来的字节 */
     BASE(ping);
     put16(IP_LEN, 54);
-    g_f[IP_PROTO] = 17;
+    g_f[IP_DST + 3] = 9;
     fix_ip();
     input(g_f, g_len);
     expect_dropped(USERNET_IPV4_BAD_LENGTH, "one byte more than received");
@@ -462,6 +289,8 @@ static void case_ipv4_bad(void)
     for (i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
         BASE(ping);
         g_f[bad[i].off] = bad[i].v;
+        if (bad[i].off == ETH_DST)
+            memset(g_f, 0xff, 6);
         if (bad[i].off != IP_HDR)
             fix_ip();
         input(g_f, g_len);
@@ -476,6 +305,29 @@ static void case_ipv4_bad(void)
         g_f[i] ^= 0x10;
         input(g_f, g_len);
         expect_dropped(USERNET_IPV4_BAD_CHECKSUM, "flipped bit");
+    }
+}
+
+/* 得到地址之前的客户端用 0.0.0.0，只能广播 */
+static void case_ipv4_no_source(void)
+{
+    static const struct { uint8_t dst[4]; int want; const char *what; } to[] = {
+        { { 255, 255, 255, 255 }, USERNET_ICMP_BROADCAST, "to everybody: taken" },
+        { { 10, 0, 2, 255 }, USERNET_IPV4_BAD_SOURCE, "to a network it cannot know" },
+        { { 10, 0, 2, 2 }, USERNET_IPV4_BAD_SOURCE, "to one host" },
+    };
+    size_t i;
+
+    T_CASE("IPv4: the source 0.0.0.0 is only good for a broadcast");
+    fresh();
+    for (i = 0; i < sizeof(to) / sizeof(to[0]); i++) {
+        BASE(ping);
+        memset(g_f, 0xff, 6);
+        memset(g_f + IP_SRC, 0, 4);
+        memcpy(g_f + IP_DST, to[i].dst, 4);
+        fix_ip();
+        input(g_f, g_len);
+        expect_dropped(to[i].want, to[i].what);
     }
 }
 
@@ -673,6 +525,7 @@ int main(int argc, char **argv)
     case_echo();
     case_eth_bad();
     case_ipv4_bad();
+    case_ipv4_no_source();
     case_icmp_bad();
     case_resolve();
     case_learn();

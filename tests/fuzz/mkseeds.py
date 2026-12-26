@@ -172,6 +172,27 @@ def un_ping(host=15, data=b"ping data", options=b"", pad=0, flags=UN_FIX):
                      b"\x00" * pad)
 
 
+def un_udp(dport, data, src=(10, 0, 2, 15), dst=(10, 0, 2, 2), host=15, flags=UN_FIX):
+    udp = struct.pack(">HHHH", 68, dport, 8 + len(data), 0) + data
+    ip = struct.pack(">BBHHHBBH4B4B", 0x45, 0, 20 + len(udp), 0, 0x4000, 64, 17, 0, *src, *dst)
+    mac = b"\xff" * 6 if dst[3] == 255 else UN_GATEWAY_MAC
+    return un_record(flags, mac + un_guest_mac(host) + b"\x08\x00" + ip + udp)
+
+
+def un_dhcp(kind, options=b"", ciaddr=None, host=15, bcast=False, flags=UN_FIX, fields=b""):
+    """一条 DHCP 消息。有 ciaddr 时单播，fields 从 sname 开始放。"""
+    here = (10, 0, 2, ciaddr) if ciaddr else (0, 0, 0, 0)
+    msg = (struct.pack(">BBBBIHH4B12x", 1, 1, 6, 0, 0x3903F326, 0, 0x8000 if bcast else 0, *here) +
+           un_guest_mac(host).ljust(16, b"\0") + fields.ljust(192, b"\0") + b"\x63\x82\x53\x63" +
+           bytes([53, 1, kind]) + options + b"\xff")
+    return un_udp(67, msg, src=here, dst=(10, 0, 2, 2) if ciaddr else (255,) * 4, host=host,
+                  flags=flags)
+
+
+def un_opt_ip(code, host):
+    return bytes([code, 4, 10, 0, 2, host])
+
+
 def main():
     if len(sys.argv) != 2:
         print(__doc__)
@@ -277,6 +298,20 @@ def main():
         un_arp(1) + un_ping(data=b"x", options=b"\x01\x01\x01\x00", pad=20))
     seeds[os.path.join(un_dir, "table_full")] = (
         b"".join(un_arp(1, host=h) for h in range(20, 38)) + un_ping(host=20))
+    select = un_opt_ip(54, 2) + un_opt_ip(50, 15)
+    seeds[os.path.join(un_dir, "port_unreachable")] = un_arp(1) + un_udp(53, b"question")
+    seeds[os.path.join(un_dir, "dhcp_lease")] = (
+        un_dhcp(1, b"\x37\x04\x01\x03\x06\x0f") + un_dhcp(3, select) +
+        un_dhcp(3, ciaddr=15, flags=UN_FIX | UN_LATER) + un_dhcp(7, un_opt_ip(54, 2), ciaddr=15))
+    seeds[os.path.join(un_dir, "dhcp_nak_broadcast")] = (
+        un_dhcp(1, bcast=True) + un_dhcp(3, un_opt_ip(50, 20)) + un_dhcp(4, select) +
+        un_dhcp(8, ciaddr=99))
+    seeds[os.path.join(un_dir, "dhcp_client_id")] = (
+        un_dhcp(1, b"\x3d\x04\xff\x01\x02\x03\x33\x04\x00\x00\x00\x3c") +
+        un_dhcp(1, un_opt_ip(50, 15), flags=UN_FIX | UN_LATER | UN_MUCH))
+    seeds[os.path.join(un_dir, "dhcp_overload")] = un_dhcp(
+        1, b"\x34\x01\x03", fields=b"\x33\x04\0\0\x01\0\xff".ljust(64, b"\0") +
+        un_opt_ip(50, 20) + b"\xff")
     seeds[os.path.join(un_dir, "refused")] = un_arp(1) + un_ping(flags=UN_FIX | UN_REFUSE)
 
     # 回归输入：真实找到过的缺陷的最小复现，让后续 fuzz 从这些点继续变异
