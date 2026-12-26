@@ -129,9 +129,9 @@ static void io_run(void)
 #define RINGS    0x10000u       /* 三个区域的 IOVA */
 #define DATA     0x40000u
 #define ROM      0x90000u
-#define REGION   0x8000u        /* 每个区域的长度 */
+#define REGION   0x8000u        /* 每个区域的长度，测试可以改短 */
 
-struct region { uint64_t start, offset; uint8_t perm; };
+struct region { uint64_t start, offset; uint8_t perm; uint64_t len; };
 
 static struct kernel {
     bool     exists, attached, broken;
@@ -259,10 +259,10 @@ static int iotlb_get_fd(struct vduse_iotlb_entry *e)
     for (i = 0; i < 3; i++) {
         const struct region *r = &g_k.region[i];
 
-        if (e->start > e->last || e->start >= r->start + REGION || e->last < r->start)
+        if (e->start > e->last || e->start >= r->start + r->len || e->last < r->start)
             continue;
         e->start  = r->start;
-        e->last   = r->start + REGION - 1;
+        e->last   = r->start + r->len - 1;
         e->offset = r->offset;
         e->perm   = r->perm;
         snprintf(path, sizeof(path), "/proc/self/fd/%d", g_ram_fd);
@@ -384,9 +384,9 @@ static void nothing(void)
     memset(&g_k, 0, sizeof(g_k));
     for (i = 0; i <= QUEUES; i++)
         g_k.kick[i] = -1;
-    g_k.region[0] = (struct region){ RINGS, 0x20000, VDUSE_ACCESS_RW };
-    g_k.region[1] = (struct region){ DATA,  0x08000, VDUSE_ACCESS_RW };
-    g_k.region[2] = (struct region){ ROM,   0x30000, VDUSE_ACCESS_RO };
+    g_k.region[0] = (struct region){ RINGS, 0x20000, VDUSE_ACCESS_RW, REGION };
+    g_k.region[1] = (struct region){ DATA,  0x08000, VDUSE_ACCESS_RW, REGION };
+    g_k.region[2] = (struct region){ ROM,   0x30000, VDUSE_ACCESS_RO, REGION };
     memset(g_ram, 0, RAM_SIZE);
 }
 
@@ -705,7 +705,10 @@ static void test_bad_request(void)
 {
     T_CASE("a buffer outside the regions stops the device and is reported");
     running();
-    post(0, 3, DATA + REGION - 256);        /* 后一半落在段外，别的都没有错 */
+    /* 段在一页的中间结束，后面仍然是映射着的内存：没有检查出来的越界由下面的断言发现，而不是看段
+     * 后面碰巧有没有别的映射 */
+    g_k.region[1].len = REGION - 256;
+    post(0, 3, DATA + REGION - 512);        /* 后一半落在段外，别的都没有错 */
     ((struct vring_desc *)iova(ring_iova(0, 0)))[2].addr = DATA;
     kick(0);
     CHECK_U64(used(0)[1], 0, "completions");
