@@ -51,6 +51,16 @@ bdf() {
 }
 selftest() { ./eductl selftest $1 | cut -d' ' -f1-4; }
 domain() { cat /sys/bus/pci/devices/$1/iommu_group/type; }
+# 关机前让设备 $1 离开它的驱动和 DMA-FQ 域。没有为端点建 device link 的内核先复位 virtio-iommu，然后
+# 才停网卡和磁盘（驱动里的修复叫 iommu/virtio: Add device links for endpoints），于是：
+#   驱动这时归还 DMA 映射全部失败，每个 buffer 一条 WARNING；
+#   DMA-FQ 域撤销映射时只把请求放进队列，由定时器稍后统一等回应，定时器在复位之后才到就永远等不到，
+#   guest 关不了机。
+# 换掉域时内核会等完队列里的请求，并且停掉旧域的定时器
+retire() {
+    echo $1 > /sys/bus/pci/devices/$1/driver/unbind
+    echo DMA > /sys/bus/pci/devices/$1/iommu_group/type || echo "the domain of $1 is still in use"
+}
 
 E=$(bdf 0x1234:0x0003)
 [ -n "$E" ] && BAR=$(cut -d' ' -f1 /sys/bus/pci/devices/$E/resource | head -n 1)
@@ -145,6 +155,7 @@ begin disk
 domain $(bdf 0x1234:0x0003)
 dd if=/dev/sda of=/dev/sda bs=1M count=8 seek=8 iflag=direct oflag=direct 2>/dev/null; echo "$?"
 dd if=/dev/sda bs=4k skip=2048 count=2048 2>/dev/null | sha256sum | cut -d' ' -f1
+retire $(bdf 0x1234:0x0003)
 faults
 begin end
 EOF
@@ -159,10 +170,7 @@ until [ "$(cat /sys/class/net/eth0/carrier)" = 1 ]; do sleep 0.05; done
 wget -q -O - http://$2:8080/blob | sha256sum | cut -d' ' -f1
 head -c 4194304 /dev/urandom > /run/up; sha256sum /run/up | cut -d' ' -f1
 nc $2 9000 < /run/up
-# 关机前自己停掉网卡：没有为端点建 device link 的内核先关 virtio-iommu 再关 e1000，e1000 那时归还
-# DMA 映射全部失败，每个 buffer 一条 WARNING（驱动里的修复叫 iommu/virtio: Add device links for
-# endpoints）
-ip link set eth0 down
+retire $(bdf 0x8086:0x100e)
 faults
 begin end
 EOF
