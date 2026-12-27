@@ -599,6 +599,26 @@ static void check_queue(unsigned qi)
     CHECK_U64(*evl_events(g_n.vd.queues[qi].kick_fd), 0, "the I/O thread leaves kick %u", qi);
 }
 
+static uint64_t eventfd_count(int fd)
+{
+    uint64_t n = 0;
+
+    return read(fd, &n, sizeof(n)) == sizeof(n) ? n : 0;
+}
+
+/* guest 写了一次 kick，I/O 线程手里正好有这个 fd 的旧事件 */
+static void late_event(int fd)
+{
+    static const uint64_t one = 1;
+    unsigned i;
+
+    eventfd_count(fd);
+    CHECK(write(fd, &one, sizeof(one)) == sizeof(one), "kick");
+    for (i = 0; i < g_nr_evl; i++)
+        if (g_evl[i].fd == fd)
+            g_evl[i].fn(g_evl[i].opaque, fd, EPOLLIN);
+}
+
 static void case_start_mq(void)
 {
     unsigned qi, p;
@@ -618,6 +638,12 @@ static void case_start_mq(void)
                   F(VIRTIO_NET_F_MRG_RXBUF), "negotiated ring features only");
     }
     CHECK_U64(*evl_events(g_n.vd.queues[4].kick_fd), EPOLLIN, "the control queue stays here");
+
+    /* 事件在交出去之前就从 epoll 里取出来了，处理它时队列已经不归这里。另一个进程用 epoll 等同
+     * 一个 eventfd，醒来时重新看计数，是 0 就当作没有事 */
+    T_CASE("a kick that this process reads after handing the queue over goes on to its new owner");
+    late_event(g_n.vd.queues[1].kick_fd);
+    CHECK_U64(eventfd_count(g_n.vd.queues[1].kick_fd), 1, "the kick is still there");
 
     T_CASE("reset: everything stops before the TAP changes, kicks come back");
     g_log[0] = 0;

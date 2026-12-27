@@ -486,9 +486,11 @@ static bool queue_run(struct virtio_queue *q)
     unsigned qi = (unsigned)(q - vd->queues);
     bool more;
 
-    /* 写 eventfd 之后、拿到锁之前，驱动可能已经复位或重新配置了设备，队列也
-     * 可能刚交给进程外。这时吃掉的计数不影响处理方：它靠 eventfd 的唤醒
-     * 得知 kick，不看计数 */
+    /* 写 eventfd 之后、拿到锁之前，驱动可能已经复位或重新配置了设备，队列也可能刚交给进程外。
+     * 交出去之后的 kick 是给处理方的，把读走的计数还回去：另一个进程用 epoll 等同一个 eventfd，
+     * 醒来时重新看计数，是 0 就当作没有事。多一次 kick 没有害处 */
+    if (q->offloaded)
+        queue_signal(q);
     if (!device_live(vd) || !q->enabled || q->offloaded)
         return false;
     /* 环是启用时映射的，Bus Master 之后被关掉时不能再用 */
