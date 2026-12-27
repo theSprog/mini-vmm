@@ -35,6 +35,8 @@ mount -t 9p -o trans=virtio,version=9p2000.L,cache=mmap workloads /workloads    
 
 平台之外还有一个独立的项目 `mini-pmd`：在用户态直接驱动网卡和 NVMe 盘，也就是 DPDK 和 SPDK 的做法。它排在 `mini-switch` 用上 AF_XDP 之后，因为 AF_XDP 是内核给的旁路，这里是完全绕开内核，前后对照才看得清各自省掉了什么；它的存储部分还要等 VMM 有 NVMe 控制器。
 
+另一个独立的项目是 `mini-rdma`：应用程序直接读写另一台机器的内存，不经过对方的 CPU。它用内核自带的软件 RoCE，不需要特殊的网卡，两台 guest 之间就能做。它和虚拟化的机制没有关系，单独列出是因为这是数据中心网络里自成一套的部分。
+
 `mini-fuse` 不必从零开始：FUSE 协议的服务端已经在 `src/fs/fuse_server.c`，它不知道请求从哪里来，现在由 virtio-fs 设备送进去。这里要做的是另一个来源，即打开 `/dev/fuse`、挂载、收发请求。
 
 平台自己就给出了判据：容器搬走之后连接不断，副本之间内容一致，断电之后 `fsync` 过的数据还在，删掉全部容器之后 mount、cgroup、网卡、内存都回到开始时的样子。

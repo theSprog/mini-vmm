@@ -32,10 +32,10 @@
 | 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
-| 15 | virtio-9p ✓ · af-xdp · iommufd-nesting |
+| 12 | virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · postcopy · vfio-migration |
+| 15 | virtio-9p ✓ · af-xdp · virtio-net-ff · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject ✓ |
 
@@ -575,6 +575,28 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 - [x] 控制队列的位置跟随协商结果（协商了 MQ 在 2N，没协商在 2）；复位后只用第一对队列，`VQ_PAIRS_SET` 改变对数时 TAP 队列跟着挂上或摘下
 - [x] guest 在某个发送队列上发出一条流之后，这条流的回包进入同号的接收队列；多条流同时传输时各队列都有中断
 
+### virtio-net-coal — 中断合并
+
+依赖: virtio-net-mq · 参考: OASIS VirtIO Spec（Network Device 的 Notifications Coalescing，`VIRTIO_NET_F_NOTF_COAL`、`VIRTIO_NET_F_VQ_NOTF_COAL`）、Linux `Documentation/networking/net_dim.rst`、`drivers/net/virtio_net.c`
+
+每来一帧就发一次中断，CPU 全花在进出中断上；攒太久才发，延迟又变高。网卡的办法是两个条件先到先算：攒够若干帧，或者第一帧等满若干微秒。event index 由驱动说“处理到第几个再叫我”，这里由设备按时间和数量决定，两者同时存在时要都满足规范。
+
+- [ ] guest 用 `ethtool -C` 设定帧数和时间，设备按两个条件里先到的一个发中断；只来了一帧时，它也在时限内送达，不会因为凑不够数而留在设备里
+- [ ] 每个队列可以单独设定；驱动的自适应模式（DIM）打开后，参数随负载变化，设备在流量不停的时候接受新的参数
+- [ ] 改参数、复位、解绑和计时器到期同时发生时，不丢中断，也不在队列停止之后再发
+- [ ] 对比几组参数下的中断次数、吞吐和往返时延，结论写进笔记
+
+### virtio-net-uso — UDP 和隧道的分段卸载
+
+依赖: virtio-net · 参考: OASIS VirtIO Spec（`VIRTIO_NET_F_HOST_USO`、`VIRTIO_NET_F_GUEST_USO4`/`USO6`、`VIRTIO_NET_F_HOST_UDP_TUNNEL_GSO`、`VIRTIO_NET_F_GUEST_UDP_TUNNEL_GSO`）、`linux/if_tun.h`（`TUN_F_USO4`、`TUN_F_UDP_TUNNEL_GSO`）、Linux `Documentation/networking/segmentation-offloads.rst`、RFC 7348
+
+TSO 只管 TCP。QUIC 在 UDP 上自己做可靠传输，虚拟网络把整个以太网帧装进 UDP（VXLAN），两者都不能用它，大包只好由 guest 自己切开。UDP 没有序号，切开之后每一段是一个独立的数据报；隧道的包有里外两层报头，网络头要说清两层各从哪里开始、哪一层的校验和还没有算。
+
+- [ ] guest 用 `UDP_SEGMENT` 发送的大包整个到达 TAP，对面收到的数据报的边界和内容正确；接收方向的 USO 同样
+- [ ] guest 里 VXLAN 设备上的 TCP 流不在 guest 里切段，外层和内层的校验和在线上都正确
+- [ ] TAP 不支持其中一种时不向 guest 提供，guest 自己切开之后结果相同；不能用这些卸载的后端照常工作
+- [ ] 对比打开和关闭时的吞吐和 CPU 时间，结论写进笔记
+
 ### virtio-mmio — 第二种 transport
 
 依赖: virtio-blk · 参考: OASIS VirtIO Spec（MMIO transport）、`linux/virtio_mmio.h`
@@ -1072,6 +1094,28 @@ SR-IOV 之后，PF 的驱动要能管它的 VF：查询能力、代 VF 访问 le
 - [ ] legacy 访问命令（`LEGACY_COMMON_CFG_*`、`LEGACY_DEV_CFG_*`、`LEGACY_NOTIFY_INFO`）可用，guest 把 VF 绑到 `virtio_vfio_pci` 后，VF 能以 legacy virtio 设备的身份交给下一层
 - [ ] `DEV_MODE_SET` 能停住 VF，`DEV_PARTS_METADATA_GET`、`DEV_PARTS_GET`、`DEV_PARTS_SET` 取出和写回 VF 的状态，写回到另一个 VF 之后它从停下的位置继续收发
 
+### virtio-net-ff — 网卡里的流过滤规则
+
+依赖: virtio-admin-vq, virtio-net-rss · 参考: OASIS VirtIO 1.4（Network Device 的 Flow filter、Basic Facilities 的 Device and driver capabilities 与 Device resource objects）
+
+前提: guest 内核的 `virtio_net` 驱动支持 flow filter，用 `grep VIRTIO_NET_FF include/uapi/linux/ -r` 检查。没有时等它合入，不为此自己写一份驱动。
+
+RSS 按哈希把流摊开，说不出“这个地址来的 TCP 进队列 3，那个端口的包丢掉”。流过滤把这样的规则交给网卡：驱动先查询设备支持匹配哪些字段，再经 admin 命令创建匹配模板和规则，规则按优先级逐条比较。
+
+- [ ] guest 用 `ethtool -N` 增加规则后，命中的流进指定的队列或被丢弃，没有命中的仍按 RSS 分流
+- [ ] 按优先级决定先后；重叠的规则、超出设备能力的规则、删除正在使用的模板都得到规范定义的错误
+- [ ] 流量不停的时候增删规则，不影响没有匹配到的流
+
+### switchdev — 网卡内置交换机
+
+依赖: sriov-pf-driver · 参考: Linux `Documentation/networking/switchdev.rst`、`Documentation/networking/representors.rst`、`Documentation/networking/devlink/devlink-eswitch-attr.rst`；实现参考 `drivers/net/netdevsim/`
+
+一块网卡分出很多 VF 之后，VF 之间、VF 与外面之间的转发发生在网卡里，host 的网桥看不见。智能网卡的做法是给每个 VF 在 host 上配一个代表它的网络接口（representor）：第一个包没有规则可用，从这个接口交给 host 的交换软件；软件算出去向，再把规则下发给网卡，后面的包就不经过 CPU 了。Open vSwitch 的硬件卸载就是这样。这里用自己的教学设备和自己的 PF 驱动把它走一遍。
+
+- [ ] `devlink dev eswitch set ... mode switchdev` 之后，每个 VF 有一个 representor；VF 发出的、网卡没有规则处理的包从对应的 representor 出来，写进 representor 的包到达这个 VF
+- [ ] representor 加进 guest 内核的网桥，或者用 `tc flower` 下发规则之后，匹配的流由设备直接转发，representor 上的包数不再增加，内容仍然正确
+- [ ] 规则过期、MAC 换到别的端口、VF 被删除时，设备里的表项随之撤掉，不会把包送错地方
+
 ### igb-sriov — 带 SR-IOV 的真实网卡模型（可选）
 
 依赖: sriov-emu, emu-net · 参考: Intel 82576 Gigabit Ethernet Controller Datasheet、Linux `drivers/net/ethernet/intel/igb/`、`igbvf/`、`tools/testing/selftests/vfio/lib/drivers/igb`
@@ -1151,6 +1195,7 @@ vfio-pci 让 VMM 用 IOMMU 的一套页表把 GPA 翻译成 HPA，guest 想要�
 
 - [ ] 本机两个进程之间，预拷贝迭代传输脏页，停机阶段传送剩余页和设备状态，目标进程接着运行 guest
 - [ ] 迁移期间 guest 内的网络连接不断，迁移后磁盘内容一致，停机时间可以测量
+- [ ] 虚拟机换了位置之后，交换机还按旧的端口转发：目标进程经 `VIRTIO_NET_F_GUEST_ANNOUNCE` 请 guest 发出免费 ARP 和主动的邻居通告，外面主动发来的包不用等地址表过期就能送到新的位置
 - [ ] 迁移后 guest 的 TSC 不回退，墙钟和 host 的偏差不超过停机时间
 
 ### postcopy — 后拷贝热迁移
