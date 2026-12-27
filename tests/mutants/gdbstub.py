@@ -1,7 +1,7 @@
 # tests/mutants/gdbstub.py — 里程碑 gdbstub 的源码变异体，由 tests/mutate.py 读取
 #
 # 每一项把 src/gdb/ 里的一段文字（old）换成故意写错的版本（new），然后构建
-# gdb_test，要求它因为断言失败而退出非零。name 说的是“坏在哪”，breaks 说的
+# gdb_test 或 gdbstub_threads_test，要求它因为断言失败而退出非零。name 说的是“坏在哪”，breaks 说的
 # 是它违反哪一条规范或契约，判据见 tests/TEST_DESIGN.md 的 E28。
 #
 # 错误点大多在 static 函数（send_packet、reply_stop、handle_vcont 等）或
@@ -13,7 +13,9 @@
 
 RSP = "src/gdb/rsp.c"
 X86 = "src/gdb/x86.c"
+STUB = "src/gdb/gdbstub.c"
 T = ["gdb_test"]
+TS = ["gdbstub_threads_test"]
 
 MUTANTS = [
     # ---- 组包与解包：附录 E.1 Overview ----
@@ -279,5 +281,23 @@ MUTANTS = [
         old="if (b->hw_used[i] && (ex->dr6 & (1u << i)))",
         new="if (ex->dr6 & (1u << i))",
         tests=T,
+    ),
+    # ---- VM 结束 ----
+    dict(
+        name="leave-before-exit-report",
+        breaks="gdb manual E.3: gdb that waits for a stop reply is told with W that the target is gone",
+        file=STUB,
+        old="    leave = g->shutdown;\n",
+        new="    leave = g->shutdown;\n    if (leave) {\n"
+            "        pthread_mutex_unlock(&g->lock);\n        return true;\n    }\n",
+        tests=TS,
+    ),
+    dict(
+        name="exit-report-unasked",
+        breaks="gdb manual E.3: W is a stop reply, it is sent only while gdb waits for one",
+        file=STUB,
+        old="        if (g->rsp.running) {\n            st.kind = RSP_STOP_EXITED;",
+        new="        if (1) {\n            st.kind = RSP_STOP_EXITED;",
+        tests=TS,
     ),
 ]

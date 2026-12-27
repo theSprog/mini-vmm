@@ -559,27 +559,25 @@ static void conn_input(struct gdbstub *g)
 }
 
 /* eventfd 被写：有停止事件要报告，VM 在结束，或者要退出线程。
- * 返回 true 表示线程该退出了。 */
+ * 返回 true 表示线程该退出了。
+ * 几次唤醒可能合成一次，所以要退出时也先看 VM 是不是结束了，否则在等停止应答的 gdb 收不到 W。 */
 static bool handle_wake(struct gdbstub *g)
 {
     struct rsp_stop st;
     enum vm_run_state rs;
-    bool report, ending;
+    bool report, ending, leave;
 
     pthread_mutex_lock(&g->lock);
-    if (g->shutdown) {
-        pthread_mutex_unlock(&g->lock);
-        return true;
-    }
+    leave = g->shutdown;
     /* 复位期间的停止事件留到 gdbstub_reset_after() 再唤醒时报告，那时 vCPU
      * 线程已经重新起来，gdb 读到的是复位后的状态 */
     rs = vm_run_state(g->vm);
     if (rs == VM_RESETTING) {
         pthread_mutex_unlock(&g->lock);
-        return false;
+        return leave;
     }
     ending = rs != VM_RUNNING;
-    report = g->stopping && !ending;
+    report = g->stopping && !ending && !leave;
     if (report) {
         wait_all_stopped_locked(g);
         st = g->event;
@@ -588,7 +586,7 @@ static bool handle_wake(struct gdbstub *g)
     pthread_mutex_unlock(&g->lock);
 
     if (g->conn_fd < 0)
-        return false;
+        return leave;
     if (ending) {
         /* gdb 在等停止应答时报告 W，它会打印 inferior 已退出；已经停着的
          * 会话直接断开 */
@@ -599,7 +597,7 @@ static bool handle_wake(struct gdbstub *g)
             rsp_report_stop(&g->rsp, &st);
         }
         close_conn(g);
-        return false;
+        return leave;
     }
     if (report && g->rsp.running) {
         vmm_dbg("gdbstub: all vCPUs stopped, reporting stop on vCPU %d",
@@ -607,7 +605,7 @@ static bool handle_wake(struct gdbstub *g)
         if (rsp_report_stop(&g->rsp, &st) == RSP_IO_ERROR)
             drop_conn(g);
     }
-    return false;
+    return leave;
 }
 
 static void *gdbstub_thread(void *arg)
