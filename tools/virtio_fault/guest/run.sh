@@ -14,6 +14,7 @@
 DUT_SLOT=last                                   # 被测的是总线上第一个还是最后一个 virtio 设备
 OPS_KEEPING_LOAD="none suspend hibernate cpus"       # 做这些操作时负载不应该受影响
 before_op() { :; }                              # 注入开着、操作之前要做的事
+before_shutdown() { :; }                        # 所有的格都做完、正常关机之前要做的事
 
 HANG_SECONDS=30
 LOADS="blkcheck echocheck memcheck kvcheck"     # 负载程序的名字，收到 SIGTERM 就结束
@@ -197,4 +198,5 @@ while read -r id op; do
 done < "$plan"
 report_coverage
 ! kernel_damaged || stop_guest
+before_shutdown
 exit $failed
