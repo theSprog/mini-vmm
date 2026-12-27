@@ -87,19 +87,22 @@ static inline void log_clear(void)
     pthread_mutex_unlock(&g_mutex);
 }
 
-/* 等日志里出现 s，然后清空它 */
+/* 等日志里出现 s，然后去掉到这一行为止的内容。后面的留着：紧接着发生的事可能已经写在里面，
+ * 下一次等的就是它 */
 static inline void wait_log(const char *s)
 {
     struct timespec t = limit();
-    bool found;
+    const char *found, *rest;
 
     pthread_mutex_lock(&g_mutex);
-    while (!(found = strstr(g_log, s) != NULL) &&
+    while (!(found = strstr(g_log, s)) &&
            pthread_cond_timedwait(&g_changed, &g_mutex, &t) == 0)
         ;
     CHECK(found, "no '%s' in the log: %.300s", s, g_log);
-    g_log_len = 0;
-    g_log[0] = '\0';
+    rest = found ? strchr(found, '\n') : NULL;
+    rest = rest ? rest + 1 : g_log + g_log_len;
+    g_log_len -= (size_t)(rest - g_log);
+    memmove(g_log, rest, g_log_len + 1);
     pthread_mutex_unlock(&g_mutex);
 }
 
