@@ -226,8 +226,8 @@ MUTANTS = [
         name="rx-reports-queue-0",
         breaks="the frontend learns which TAP queue a frame came from",
         file=NETDEV,
-        old="nd->fe.receive(nd->opaque, q->index, q->rxbuf, len);\n",
-        new="nd->fe.receive(nd->opaque, 0, q->rxbuf, len);\n",
+        old="nd->fe.receive(nd->opaque, q->index, q->frame, len);\n",
+        new="nd->fe.receive(nd->opaque, 0, q->frame, len);\n",
         tests=TD,
     ),
     dict(

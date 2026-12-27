@@ -91,6 +91,8 @@ int pci_register_device(struct pci_bus *bus, struct pci_device *dev)
 static uint8_t  g_tx[MAX_FRAMES][16384];
 static uint32_t g_tx_len[MAX_FRAMES];
 static int      g_ntx;
+static int      g_tx_ends;          /* netdev_send_end 被调用了几次 */
+static int      g_tx_ended;         /* 上一次调用时的 g_ntx */
 static int      g_resumes;
 static enum netdev_rx_result (*g_rx_fn)(void *, unsigned, const uint8_t *, size_t);
 static void    *g_rx_opaque;
@@ -111,6 +113,13 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
     }
     g_tx_len[g_ntx++] = off;
     return VMM_OK;
+}
+
+void netdev_send_end(struct netdev *nd, unsigned qi)
+{
+    (void)nd; (void)qi;
+    g_tx_ends++;
+    g_tx_ended = g_ntx;
 }
 
 void netdev_rx_resume(struct netdev *nd, unsigned qi) { (void)nd; (void)qi; g_resumes++; }
@@ -145,6 +154,7 @@ static void fresh(void)
     g_irq = false;
     g_irq_edges = 0;
     g_ntx = 0;
+    g_tx_ends = g_tx_ended = 0;
     g_resumes = 0;
     if (opts_parse(&o, "--device", "e1000,netdev=n0,mac=52:54:00:ab:cd:ef", "driver") != VMM_OK ||
         e1000_device_type.create(&o, &dev) != VMM_OK) {
@@ -655,8 +665,11 @@ static void case_tso(void)
     ctxd(0, 14, 24, 33, 34, 50, payload, E1000_TUCMD_TCP | E1000_TUCMD_IP | E1000_TUCMD_TSE, 54, (uint16_t)mss);
     datad(1, BUF, len, E1000_TXD_CMD_TSE | E1000_TXD_CMD_EOP, E1000_TXD_POPTS_IXSM | E1000_TXD_POPTS_TXSM);
     legacy(2, BUF, 80, E1000_TXD_CMD_EOP, 0, 0);
+    g_tx_ends = 0;
     wr(E1000_TDT, 3);
     CHECK_U64(g_ntx, 4, "3 segments + 1 plain frame");
+    CHECK(g_tx_ends == 1 && g_tx_ended == 4, "%d ends of a batch, the last after %d frames",
+          g_tx_ends, g_tx_ended);
     CHECK_U64(g_tx_len[2], 54 + 500, "short last segment");
     CHECK_U64(be16(g_tx[2] + 16), 40 + 500, "its IP length");
     CHECK(l4_ok(g_tx[2] + 14, 6), "its TCP checksum");

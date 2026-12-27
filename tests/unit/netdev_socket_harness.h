@@ -170,6 +170,8 @@ static enum netdev_rx_result nic_receive(void *opaque, unsigned qi, const uint8_
         memcpy(&g_nic.tag[i], frame + hdr, sizeof(g_nic.tag[i]));
         g_nic.intact[i] = !memcmp(frame, no_offload, hdr) &&
                           frame_ok(frame + hdr, len - hdr, g_nic.tag[i]);
+        /* 收完的缓冲归后端，里面剩下什么都不算数：下一帧的网络头要重新写 */
+        memset((void *)frame, 0xEE, hdr);
         r = NETDEV_RX_DONE;
     }
     pthread_cond_broadcast(&g_changed);
@@ -381,7 +383,9 @@ static inline bool enter_netns(void)
     int s;
 
     snprintf(map, sizeof(map), "0 %u 1", (unsigned)uid);
-    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0 || !write_text("/proc/self/uid_map", map))
+    /* root 在 chroot 里建不了 user namespace，也用不着它 */
+    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0 ? uid || unshare(CLONE_NEWNET) < 0
+                                                  : !write_text("/proc/self/uid_map", map))
         return false;
     s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
     ifr.ifr_flags = IFF_UP;

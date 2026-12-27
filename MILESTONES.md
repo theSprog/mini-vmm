@@ -35,7 +35,7 @@
 | 12 | virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
 | 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · postcopy · vfio-migration |
-| 15 | virtio-9p ✓ · af-xdp · virtio-net-ff · iommufd-nesting |
+| 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject ✓ |
 
@@ -45,9 +45,10 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. af-xdp
-2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-3. pcie-ecam → sriov-emu → virtio-admin-vq
+1. 测试框架试点：命令和内核日志走不同的串口，用一个薄的 Python 库代替 bash 编排；先转 af-xdp、net-stream、virtio-net-rss 三个 suite，它们的变异体必须照样全部抓到，再决定要不要转其余的
+2. 全系统体检：找出偶然复杂度，每一处写明证据、改了能省什么、风险多大，由用户圈定重构的范围
+3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+4. pcie-ecam → sriov-emu → virtio-admin-vq
 
 `workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 
@@ -980,10 +981,10 @@ QEMU、passt 和很多虚拟交换机都会说同一种很小的协议：一条�
 
 前提: host 内核开启 `CONFIG_XDP_SOCKETS`。把 XDP 程序挂到网卡上要 CAP_NET_ADMIN 和 CAP_BPF，由有权限的一方代办。没有支持零拷贝的网卡时用 veth 和复制模式验证，机制相同，快多少另当别论。
 
-- [ ] `--netdev af-xdp` 用四个环和一块 UMEM 在一个网卡队列上收发，guest 能和网线另一端通信
-- [ ] VMM 自己不需要特权：程序由别的进程装好，把 fd 或 map 交过来
-- [ ] 环满、没有空闲的 UMEM 帧、网卡被删掉时行为有界并有诊断；UMEM 的每一块在任何时刻只属于一方
-- [ ] 和 TAP 对比每个包经过的系统调用和复制的次数，结论写进笔记
+- [x] `--netdev af-xdp` 用四个环和一块 UMEM 在一个网卡队列上收发，guest 能和网线另一端通信
+- [x] VMM 自己不需要特权：程序由别的进程装好，把 fd 或 map 交过来
+- [x] 环满、没有空闲的 UMEM 帧、网卡被删掉时行为有界并有诊断；UMEM 的每一块在任何时刻只属于一方
+- [x] 和 TAP 对比每个包经过的系统调用和复制的次数，结论写进笔记
 
 ---
 

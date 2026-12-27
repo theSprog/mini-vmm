@@ -1,12 +1,14 @@
 #!/usr/bin/env bash
-# 让测试不用 root 就能做两件内核只许特权进程做的事：装载 TAP 分流用的 eBPF 程序，把用户态的
-# VDUSE 设备接到 vDPA 总线上。只要运行一次，重启之后仍然有效。
+# 让测试不用 root 就能做三件内核只许特权进程做的事：装载 TAP 分流用的 eBPF 程序，装载 AF_XDP 用的
+# XDP 程序，把用户态的 VDUSE 设备接到 vDPA 总线上。只要运行一次，重启之后仍然有效。
 #
 # 装进系统的都是 root 所有的副本：直接用仓库里的文件，等于让能写仓库的任何进程拿到 root。
 set -euo pipefail
 
 readonly GROUP=kvm
 readonly BPF=/usr/local/libexec/minivmm-bpf
+readonly XDP=/usr/local/libexec/minivmm-xdp-load
+readonly XDP_BUILD=$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../build/xdp-load
 readonly VDUSE=/usr/local/sbin/minivmm-vduse
 readonly RULE=/etc/udev/rules.d/70-minivmm-vduse.rules
 readonly SUDOERS=/etc/sudoers.d/minivmm-vduse
@@ -15,14 +17,20 @@ usage() {
     cat <<END
 Usage: sudo $0 [--remove]
 
-Let the invoking user (\$SUDO_USER) run the virtio-net-rss and vduse tests
-without root. Run it once; it lasts across reboots.
+Let the invoking user (\$SUDO_USER) run the virtio-net-rss, af-xdp and vduse tests
+without root. Run make first, then this once; it lasts across reboots.
 
 Installs:
   $BPF
         a copy of setpriv with CAP_BPF, for group $GROUP only. It starts a command
         that may load eBPF programs but has no other privilege:
         $BPF --inh-caps +bpf --ambient-caps +bpf COMMAND
+  $XDP
+        a copy of build/xdp-load with CAP_BPF and CAP_NET_ADMIN, for group $GROUP
+        only. It loads the one XDP program built into it and hands it to a command
+        that gets no privilege. A process that has the program can put it on an
+        interface of its own network namespace, where it changes nothing until
+        somebody with CAP_NET_RAW opens an AF_XDP socket for it
   $RULE
         gives /dev/vduse/* to group $GROUP
   $VDUSE and $SUDOERS
@@ -100,7 +108,7 @@ END
 }
 
 remove() {
-    rm -f "$BPF" "$VDUSE" "$RULE" "$SUDOERS"
+    rm -f "$BPF" "$XDP" "$VDUSE" "$RULE" "$SUDOERS"
     udevadm control --reload
     if [[ -e /dev/vduse/control ]]; then
         chown root:root /dev/vduse/control
@@ -117,6 +125,8 @@ install_all() {
 
     install -D -o root -g "$GROUP" -m 0750 "$(command -v setpriv)" "$BPF"
     setcap cap_bpf=ep "$BPF"
+    install -D -o root -g "$GROUP" -m 0750 "$XDP_BUILD" "$XDP"
+    setcap cap_bpf,cap_net_admin=ep "$XDP"
 
     write_vduse_helper > "$tmp/helper"
     install -D -o root -g root -m 0755 "$tmp/helper" "$VDUSE"
@@ -141,6 +151,11 @@ check() {
         echo "ok   $SUDO_USER can start a command with CAP_BPF"
     else
         echo "FAIL $BPF does not give CAP_BPF"; bad=1
+    fi
+    if as_user "$XDP" prog grep -q '^CapEff:.*0000000000000000$' /proc/self/status; then
+        echo "ok   $SUDO_USER can start a command with the XDP program and no privilege"
+    else
+        echo "FAIL $XDP does not load the program"; bad=1
     fi
     if as_user test -r /dev/vduse/control -a -w /dev/vduse/control; then
         echo "ok   $SUDO_USER can open /dev/vduse/control"
@@ -169,5 +184,6 @@ fi
 members=$(getent group "$GROUP" | cut -d: -f4)
 [[ ",$members," == *",$SUDO_USER,"* ]] ||
     die "$SUDO_USER is not in group $GROUP"
+[[ -x $XDP_BUILD ]] || die "$XDP_BUILD is missing, run make first"
 install_all
 check

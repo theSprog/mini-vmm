@@ -439,6 +439,7 @@ static bool tx_run(struct virtio_net *n, unsigned k)
         vq_kick_disable(q);
         while (left && vq_pop(q, &e) == VQ_GOT && (r = tx_one(n, k, &e)) == TX_DONE)
             left--;
+        netdev_send_end(n->net, k);
         vq_flush(q);
         virtio_queue_notify(&n->vd, 2 * k + 1);
         /* 通知还关着就返回：下一轮由 virtio 层或者 virtio_net_tx_ready 触发 */

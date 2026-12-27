@@ -20,9 +20,10 @@ BUILD   := build
 # 除了 VMM 还有几个独立的小程序，和它用同一份代码。HELPERS 是程序名，MAIN_程序名 是它的 main 所
 # 在的文件；其余的文件是大家共用的
 VMM_MAIN := src/main.c
-HELPERS  := vhost-user-blk rss-load vduse-blk
+HELPERS  := vhost-user-blk rss-load xdp-load vduse-blk
 MAIN_vhost-user-blk := src/vhost/user_blk_main.c
 MAIN_rss-load       := src/net/rss_load_main.c
+MAIN_xdp-load       := src/net/xdp_load_main.c
 MAIN_vduse-blk      := src/vduse/blk_main.c
 
 ALL_SRCS := $(shell find src -name '*.c' | LC_ALL=C sort)

@@ -179,6 +179,8 @@ static const struct virtio_transport_ops t_ops = {
 static uint8_t  g_tx[TX_KEEP][70000];
 static size_t   g_tx_len[TX_KEEP];
 static unsigned g_ntx;
+static unsigned g_tx_ends;          /* netdev_send_end 被调用了几次 */
+static unsigned g_tx_ended;         /* 上一次调用时的 g_ntx */
 static unsigned g_tun_flags = ~0u;  /* 最后一次 TUNSETOFFLOAD 的值 */
 static unsigned g_offload_calls;
 static bool     g_offload_fail;
@@ -230,6 +232,13 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
         g_tx_len[g_ntx] = off;
     g_ntx++;
     return VMM_OK;
+}
+
+void netdev_send_end(struct netdev *nd, unsigned qi)
+{
+    (void)nd; (void)qi;
+    g_tx_ends++;
+    g_tx_ended = g_ntx;
 }
 
 /* 改设备状态的命令执行时，各对收发队列都不能在收发：本线程要拿着全部的锁 */
@@ -783,13 +792,17 @@ static void case_tx_batch(void)
         put(&c, HDR, g_frame, 60);
         post(TXQ, &c);
     }
+    g_tx_ends = 0;
     virtio_kick(&g_n.vd, TXQ);
     io_run();
     CHECK_U64(g_ntx, VIRTIO_NET_TX_BATCH, "one batch");
+    CHECK_U64(g_tx_ends, 1, "ends of a batch");
+    CHECK_U64(g_tx_ended, VIRTIO_NET_TX_BATCH, "frames before the end of the batch");
     CHECK_U64(used(TXQ)[1], VIRTIO_NET_TX_BATCH, "published");
     CHECK_U64(g_notify[TXQ], 1, "one notification");
     io_drain();
     CHECK_U64(g_ntx, 70, "the rest");
+    CHECK_U64(g_tx_ended, 70, "frames before the end of the last batch");
     CHECK_U64(g_notify[TXQ], 2, "and its notification");
 }
 
@@ -816,6 +829,7 @@ static void case_tx_full(void)
     kick(TXQ);
     CHECK_U64(g_ntx, 3, "frames taken");
     CHECK_U64(g_tx_full, 1, "attempts after the back end was full");
+    CHECK_U64(g_tx_ended, 3, "frames before the end of the batch");
     CHECK_U64(used(TXQ)[1], 3, "buffers returned");
     CHECK(g_notify[TXQ] > 0, "the driver is told about the frames that were sent");
 

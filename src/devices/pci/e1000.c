@@ -632,6 +632,7 @@ static void tx_process(struct e1000 *s)
         head = (head + 1) % n;
         *reg(s, E1000_TDH) = head;
     }
+    netdev_send_end(s->net, 0);
     if (head == tail)
         cause |= E1000_ICR_TXQE;
     if (cause)

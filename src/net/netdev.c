@@ -21,6 +21,7 @@ static const struct netdev_ops *const netdev_types[] = {
     &netdev_stream_ops,
     &netdev_dgram_ops,
     &netdev_vhost_user_ops,
+    &netdev_af_xdp_ops,
 };
 
 #define NR_TYPES  (sizeof(netdev_types) / sizeof(netdev_types[0]))
@@ -80,14 +81,15 @@ static int parse_pcap(struct netdev *nd, const struct opts *o)
     return VMM_OK;
 }
 
-/* 坏线路的每一帧都要是线上真实的一帧：交给别的处理方的帧不经过本进程，多个队列就不是一条线了 */
+/* 坏线路的每一帧都要是线上真实的一帧：交给别的处理方的帧不经过本进程，多个队列就不是一条线了。它
+ * 接在网卡和后端的 fd 之间，所以帧还得能从 fd 里读出来 */
 static int parse_link(struct netdev *nd, const struct opts *o)
 {
     if (link_parse(o, &nd->link, &nd->has_link) != VMM_OK)
         return VMM_ERR_INVAL;
-    if (nd->has_link && (netdev_is_outside(nd) || nd->nr_queues > 1)) {
-        vmm_err("--netdev %s: the properties of a bad link work neither with vhost=on or "
-                "vhost-user nor with several queues", nd->arg);
+    if (nd->has_link && (netdev_is_outside(nd) || nd->nr_queues > 1 || nd->ops->recv)) {
+        vmm_err("--netdev %s: the properties of a bad link work neither with vhost=on, "
+                "vhost-user or af-xdp nor with several queues", nd->arg);
         return VMM_ERR_INVAL;
     }
     return VMM_OK;
@@ -202,12 +204,12 @@ static bool hdr_is_gso(uint8_t gso_type)
     return (gso_type & ~VIRTIO_NET_HDR_GSO_ECN) != VIRTIO_NET_HDR_GSO_NONE;
 }
 
-/* 把 q->rxbuf 里挂着的那一帧交给前端。前端没空间时返回 false，帧继续挂着 */
+/* 把 q->frame 上挂着的那一帧交给前端。前端没空间时返回 false，帧继续挂着 */
 static bool rx_deliver(struct netdev_queue *q)
 {
     struct netdev *nd = q->nd;
     size_t len = q->pending_len;
-    enum netdev_rx_result r = nd->fe.receive(nd->opaque, q->index, q->rxbuf, len);
+    enum netdev_rx_result r = nd->fe.receive(nd->opaque, q->index, q->frame, len);
 
     if (r == NETDEV_RX_FULL)
         return false;
@@ -219,7 +221,7 @@ static bool rx_deliver(struct netdev_queue *q)
     q->stats.rx_frames++;
     q->stats.rx_bytes += len;
     if (nd->fe.vnet_hdr &&
-        hdr_is_gso(((const struct virtio_net_hdr_v1 *)q->rxbuf)->gso_type))
+        hdr_is_gso(((const struct virtio_net_hdr_v1 *)q->frame)->gso_type))
         q->stats.rx_gso++;
     q->rx_unflushed = true;
     return true;
@@ -303,6 +305,14 @@ static bool rx_frame_ok(struct netdev_queue *q, ssize_t n)
     return true;
 }
 
+static ssize_t read_frame(struct netdev_queue *q)
+{
+    if (q->nd->ops->recv)
+        return q->nd->ops->recv(q->nd, q->index, &q->frame);
+    q->frame = q->rxbuf;
+    return read(q->fd, q->rxbuf, sizeof(q->rxbuf));
+}
+
 /* 读一批帧交给前端。返回之前由调用方调 rx_batch_end */
 static void rx_read_batch(struct netdev_queue *q)
 {
@@ -311,7 +321,7 @@ static void rx_read_batch(struct netdev_queue *q)
 
     for (i = 0; i < NETDEV_RX_BATCH; i++) {
         if (!q->pending_len) {
-            ssize_t n = read(q->fd, q->rxbuf, sizeof(q->rxbuf));
+            ssize_t n = read_frame(q);
 
             if (n < 0) {
                 if (errno == EAGAIN || errno == EINTR)
@@ -330,7 +340,8 @@ static void rx_read_batch(struct netdev_queue *q)
                 continue;
             q->pending_len = (size_t)n;
             if (nd->pcap_path[0])
-                pcap_frame(&nd->pcap, &(struct iovec){ q->rxbuf, (size_t)n }, 1, hdr_len(nd));
+                pcap_frame(&nd->pcap, &(struct iovec){ (void *)q->frame, (size_t)n }, 1,
+                           hdr_len(nd));
         }
         if (!rx_deliver(q)) {
             rx_pause(q);
@@ -339,15 +350,28 @@ static void rx_read_batch(struct netdev_queue *q)
     }
 }
 
+void netdev_send_end(struct netdev *nd, unsigned qi)
+{
+    if (nd->ops->send_end && nd->ops->send_end(nd, qi))
+        set_polling(&nd->q[qi], EPOLLOUT, true);
+}
+
+void netdev_retry_send(struct netdev *nd, unsigned qi)
+{
+    /* 先关再通知：前端马上接着发，再次装不下时会重新打开 */
+    set_polling(&nd->q[qi], EPOLLOUT, false);
+    netdev_send_end(nd, qi);
+    if (nd->fe.tx_ready)
+        nd->fe.tx_ready(nd->opaque, qi);
+}
+
 static void netdev_on_queue(void *opaque, int fd, uint32_t events)
 {
     struct netdev_queue *q = opaque;
 
     (void)fd;
     if (events & EPOLLOUT) {
-        /* 先关再通知：前端马上接着发，再次装不下时会重新打开 */
-        set_polling(q, EPOLLOUT, false);
-        q->nd->fe.tx_ready(q->nd->opaque, q->index);
+        netdev_retry_send(q->nd, q->index);
     }
     if (events & ~(uint32_t)EPOLLOUT) {
         rx_read_batch(q);
@@ -553,17 +577,25 @@ static bool is_refusal(const struct netdev *nd, ssize_t written)
     return written < 0 && errno == EAGAIN && nd->fe.tx_ready;
 }
 
+static ssize_t do_write(struct netdev_queue *q, const struct iovec *iov, int iovcnt)
+{
+    if (q->nd->ops->send)
+        return q->nd->ops->send(q->nd, q->index, iov, iovcnt);
+    return writev(q->fd, iov, iovcnt);
+}
+
 /* 一次 write 就是一帧，不存在“写了一半再补”。被退回的帧不记进 pcap，它再来的时候才记；前端也可能不再
  * 发它（例如驱动复位了网卡），下一帧就是另一帧 */
-static ssize_t write_frame(struct netdev *nd, int fd, const struct iovec *iov, int iovcnt)
+static ssize_t write_frame(struct netdev_queue *q, const struct iovec *iov, int iovcnt)
 {
+    struct netdev *nd = q->nd;
     ssize_t n;
     int err;
 
     if (!nd->pcap_path[0])
-        return writev(fd, iov, iovcnt);
+        return do_write(q, iov, iovcnt);
     pthread_mutex_lock(&nd->pcap.lock);
-    n = writev(fd, iov, iovcnt);
+    n = do_write(q, iov, iovcnt);
     err = errno;
     if (!is_refusal(nd, n))
         pcap_frame_locked(&nd->pcap, iov, iovcnt, hdr_len(nd));
@@ -581,7 +613,7 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
 
     for (i = 0; i < iovcnt; i++)
         want += iov[i].iov_len;
-    n = write_frame(nd, q->fd, iov, iovcnt);
+    n = write_frame(q, iov, iovcnt);
     if (is_refusal(nd, n)) {
         q->stats.tx_pauses++;
         set_polling(q, EPOLLOUT, true);

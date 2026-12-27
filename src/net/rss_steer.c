@@ -2,11 +2,10 @@
 #include <errno.h>
 #include <string.h>
 #include <unistd.h>
-#include <linux/bpf.h>
 #include <sys/mman.h>
-#include <sys/syscall.h>
 
 #include "vmm.h"
+#include "net/bpf_sys.h"
 #include "net/rss_steer.h"
 
 static const uint64_t insns[] = {
@@ -14,11 +13,6 @@ static const uint64_t insns[] = {
 };
 
 _Static_assert(sizeof(struct bpf_insn) == sizeof(insns[0]), "one instruction per element");
-
-static int sys_bpf(enum bpf_cmd cmd, union bpf_attr *attr)
-{
-    return (int)syscall(SYS_bpf, cmd, attr, sizeof(*attr));
-}
 
 static int create_map(void)
 {

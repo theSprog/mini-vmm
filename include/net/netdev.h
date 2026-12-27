@@ -4,7 +4,8 @@
  * 打交道；后端负责把以太网帧送进、送出 host。前端不碰后端
  * fd，后端不认识任何寄存器，两者之间只有三个动作，都带队列号 qi：
  *
- *   TX  前端调用 netdev_send()，一次一整帧，可以是多段 iovec
+ *   TX  前端调用 netdev_send()，一次一整帧，可以是多段 iovec；发完一批之后调用一次
+ *       netdev_send_end()，后端可以攒到这时才一起发出去
  *   RX  后端在这个队列的 I/O 线程上调用前端注册的 receive()，一次一整帧；从同一个
  *       队列读完一批之后再调一次 rx_batch_end()，前端可以把这一批的完成
  *       一次发布、一次通知
@@ -162,7 +163,7 @@ struct netdev_queue {
 
     /* RX 流控，见 netdev.c 里 rx_pause 的注释 */
     bool        rx_blocked;         /* 原子访问：I/O 线程置位，任意线程清零 */
-    size_t      pending_len;        /* >0 表示 rxbuf 里有一帧还没被前端接受；
+    size_t      pending_len;        /* >0 表示 frame 指着的一帧还没被前端接受；
                                        只有 I/O 线程访问 */
 
     /* 事件循环关心 fd 的哪些事件。收由 I/O 线程开关，发由发送的线程打开，所以要一把锁 */
@@ -170,6 +171,7 @@ struct netdev_queue {
     uint32_t    events;
 
     struct netdev_stats stats;
+    const uint8_t *frame;           /* 指向 rxbuf，或者后端自己的内存 */
     uint8_t     rxbuf[NETDEV_RX_BUF];
 };
 
@@ -260,6 +262,10 @@ int  netdev_set_queues(struct netdev *nd, unsigned n);
  * tx_errors；以太网本来就允许丢帧，调用方通常只需要继续处理下一帧。登记了 tx_ready 的前端还
  * 可能得到 NETDEV_TX_FULL。 */
 int  netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iovcnt);
+
+/* 前端在队列 qi 上发完了一批，包括停在 NETDEV_TX_FULL 的时候。不调用的话，最后几帧可能一直留在
+ * 后端里 */
+void netdev_send_end(struct netdev *nd, unsigned qi);
 
 /* 帧能不能带着没做完的校验和与分段来往。不能时，前端不能让 guest 发出这样的帧 */
 bool netdev_has_offload(const struct netdev *nd);
