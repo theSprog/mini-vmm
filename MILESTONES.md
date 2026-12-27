@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
 | 12 | virtio-net-mq ✓ · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
-| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
+| 13 | virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · vfio-pci · postcopy · vfio-migration |
 | 15 | virtio-9p ✓ · af-xdp · iommufd-nesting |
 | 16 | vf-migration · guest-runner ✓ |
@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. af-xdp；vhost-user-net 只差 SPDK 那一条，装不装 SPDK 由用户决定
+1. af-xdp
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -764,6 +764,16 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 - [x] 后端进程崩溃时 VMM 能检测到并给出明确报错
 - [x] 自己的后端进程复用 virtio-blk 的设备代码，能被本 VMM 和 QEMU 使用，读写正确
 
+### spdk-blk — 一直轮询的磁盘后端
+
+依赖: vhost-user-blk · 参考: SPDK 文档（vhost Target、Block Device）；QEMU `docs/interop/vhost-user.rst`
+
+现有的磁盘后端都等通知：guest 每提交一批请求就要写一次 doorbell，把后端叫醒。SPDK 用一个核不停地看队列，省下通知和唤醒，代价是没有 I/O 时这个核也占满。
+
+- [ ] `vhost-user=` 接上没有改过的 SPDK vhost target，guest 读写正确，重启之后重新协商、数据还在
+- [ ] 轮询时 guest 提交请求不产生 exit，用 exit 统计确认
+- [ ] 与 `build/vhost-user-blk` 和 VMM 自己的 virtio-blk 对比不同队列深度下的时延、IOPS 和 CPU 时间，说明轮询在什么负载下合算
+
 ### virtio-fs — 共享 host 目录
 
 依赖: vhost-user-blk · 参考: OASIS VirtIO Spec（File System Device）、virtiofsd 文档
@@ -939,7 +949,6 @@ QEMU、passt 和很多虚拟交换机都会说同一种很小的协议：一条�
 
 - [x] `--netdev vhost-user` 把 virtio-net 的收发队列交给 passt，控制队列仍由 VMM 处理，复用已有的 vhost-user 前端协议；校验和与分段的 offload 随网络头直接到达对方
 - [x] 对方支持多个队列时按 guest 用的对数启停，每对各自工作；用 DPDK 的 `testpmd`（`net_vhost`）当对方验证
-- [ ] 同一份前端协议接上 SPDK 的 vhost target 当磁盘，guest 读写正确：前端不能只在自己写的后端和 passt 上成立
 - [x] 对方进程崩溃时 VMM 给出明确的报错，guest 继续运行
 - [x] 和 `stream` 接同一个 passt、vhost-net、QEMU 加 passt 对比吞吐、CPU 和 exit 次数，结论写进笔记
 
