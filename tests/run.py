@@ -8,6 +8,7 @@
 import argparse
 import concurrent.futures
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -27,6 +28,7 @@ ROOT = TESTS.parent
 LOGS = ROOT / "build" / "test-logs"
 DURATIONS = LOGS / "durations.json"
 FAILURES = ROOT / "build" / "test-failures"
+VMM = ROOT / "build" / "vmm"
 KEEP_FAILURES = 10      # 每个 suite 留下最近几次失败
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
@@ -58,6 +60,9 @@ NOTE
 
   Nothing starts when the file system for temporary files (TMPDIR) or the one of build/
   is nearly full: guests would fail in ways that do not look like a full disk.
+
+  Building in the same tree during a run mixes two versions in one result. When build/vmm
+  is replaced, the suite that was running counts as failed and the others do not start.
 
   Runs on the same machine wait for each other: with one e2e suite the lock is shared,
   with several, or with one that judges by time, it is exclusive.
@@ -211,6 +216,14 @@ def report_line(s, r):
     return line
 
 
+def digest(path):
+    """None when there is no such file."""
+    try:
+        return hashlib.sha256(path.read_bytes()).digest()
+    except FileNotFoundError:
+        return None
+
+
 def load_durations():
     try:
         return json.loads(DURATIONS.read_text())
@@ -220,12 +233,18 @@ def load_durations():
 
 def run_all(suites, jobs, hang_after):
     """The parallel ones first, the longest first, then the others one by one."""
+    tested = digest(VMM)
     known = load_durations()
     live = len(suites) == 1
     results = {}
 
     def one(s):
-        r = run_suite(s, hang_after, live)
+        if digest(VMM) != tested:
+            r = Result("FAIL", note=f"not started: {VMM.name} was replaced during this run")
+        else:
+            r = run_suite(s, hang_after, live)
+            if digest(VMM) != tested:
+                r = Result("FAIL", r.seconds, r.text, f"{VMM.name} was replaced while it ran")
         results[s.name] = r
         if not live:
             say(report_line(s, r))

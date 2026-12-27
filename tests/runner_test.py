@@ -160,7 +160,8 @@ class Runner(Dir):
     def setUp(self):
         super().setUp()
         for name, value in (("LOGS", self.dir), ("DURATIONS", self.dir / "durations.json"),
-                            ("FAILURES", self.dir / "failures"), ("ROOT", self.dir)):
+                            ("FAILURES", self.dir / "failures"), ("ROOT", self.dir),
+                            ("VMM", self.dir / "vmm")):
             self.addCleanup(setattr, run, name, getattr(run, name))
             setattr(run, name, value)
 
@@ -234,6 +235,16 @@ class Runner(Dir):
         # negctl 这样的 suite 会再启动别的 suite，它们的失败不属于这一次运行
         self.run_all(self.suites(outer=('run_case "env" env; expect_has "nowhere"; end_case', False)))
         self.assertNotIn("TEST_FAIL_DIR", (self.kept("outer")[0] / "01.txt").read_text())
+
+    def test_a_build_during_the_run_spoils_it(self):
+        (self.dir / "vmm").write_text("old")
+        builds = 'echo {} > vmm; run_case "one" true; expect_rc 0; end_case'
+        rc, status, out = self.run_all(self.suites(
+            same=("printf old > vmm", False), builds=(builds.format("new"), False), later=(builds.format("old"), False)),
+            jobs=1)
+        self.assertEqual((rc, status), (1, {"same": "PASS", "builds": "FAIL", "later": "FAIL"}))
+        self.assertRegex(out, r"builds .*vmm was replaced while it ran")
+        self.assertRegex(out, r"later .*not started: vmm was replaced during this run")
 
     def test_not_enough_space(self):
         self.assertIsNone(run.missing_space([(self.dir, 0)]))
