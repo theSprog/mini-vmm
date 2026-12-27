@@ -979,6 +979,24 @@ static void check_com1(const struct platform *acpi)
           "COM1: DSDT has no IO(0x3f8, len 8) + IRQ(4)");
 }
 
+/* --device isa-serial 加上的第二个串口：0x2f8，IRQ 3。没挂时不能出现，否则 guest 会去驱动一个没人
+ * 响应的端口 */
+static void check_com2(const struct platform *acpi, bool want)
+{
+    static const uint8_t crs[] = {
+        0x47, 0x01, 0xf8, 0x02, 0xff, 0x02, 0x01, 0x08,
+        0x22, 0x08, 0x00,
+        0x79, 0x00,
+    };
+
+    if (!acpi->dsdt_aml)
+        return;
+    CHECK((memmem(acpi->dsdt_aml, acpi->dsdt_aml_len, "COM2", 4) != NULL) == want,
+          "COM2: device in the DSDT: %d, want %d", !want, want);
+    CHECK((memmem(acpi->dsdt_aml, acpi->dsdt_aml_len, crs, sizeof(crs)) != NULL) == want,
+          "COM2: IO(0x2f8, len 8) + IRQ(3) in the DSDT: %d, want %d", !want, want);
+}
+
 int main(int argc, char **argv)
 {
     static const int cpu_counts[] = { 1, 2, 4, VMM_MAX_VCPUS };
@@ -1013,6 +1031,7 @@ int main(int argc, char **argv)
         /* 1 个 CPU 的那轮不挂 pvpanic，其余挂上；--dump 取 4 个 CPU 那轮，
          * iasl 往返检查因此也覆盖 pvpanic 和 virtio-mmio 的 Device */
         g_acpi.pvpanic = n > 1;
+        g_acpi.com2 = n > 1;
         /* 同样只在挂了设备的轮次登记两个 virtio-mmio：一个经 ACPI、一个经命令行 */
         g_acpi.nr_virtio_mmio = n > 1 ? 2 : 0;
         g_acpi.virtio_mmio[0] = (struct boot_virtio_mmio){ 0xFEB00000, 0x1000, 20, false };
@@ -1024,6 +1043,7 @@ int main(int argc, char **argv)
         check_consistency(&mp, &acpi, n);
         check_pvpanic(&acpi, g_acpi.pvpanic);
         check_com1(&acpi);
+        check_com2(&acpi, g_acpi.com2);
         check_viot(&acpi, &g_acpi);
         check_virtio_mmio(&acpi, &g_acpi);
         check_boot_params(&vm, rsdp, cmdline);

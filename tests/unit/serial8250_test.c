@@ -1,5 +1,5 @@
 /* tests/unit/serial8250_test.c — 用 Linux 8250 的探测序列判定 UART 型号；
- * 接收 FIFO 对 host 输入的反压
+ * 接收 FIFO 对 host 输入的反压，发送缓冲对 guest 输出的反压
  *
  * 判据（oracle）：Linux drivers/tty/serial/8250/8250_port.c 里
  * autoconfig()、autoconfig_16550a()、size_fifo() 的寄存器访问顺序和判定条件，
@@ -75,11 +75,14 @@ static void serial_out(int off, unsigned v)
 #define UART_DLM  1
 
 #define UART_IER_ALL_INTR 0x0f
+#define UART_IER_THRI     0x02
 #define UART_IER_UUE      0x40
 #define UART_FCR_ENABLE_FIFO 0x01
 #define UART_FCR_CLEAR_RCVR  0x02
 #define UART_FCR_CLEAR_XMIT  0x04
 #define UART_FCR7_64BYTE     0x20
+#define UART_IIR_NO_INT              0x01
+#define UART_IIR_THRI                0x02
 #define UART_IIR_FIFO_ENABLED        0xc0
 #define UART_IIR_FIFO_ENABLED_8250   0x00
 #define UART_IIR_FIFO_ENABLED_16550  0x80
@@ -95,6 +98,8 @@ static void serial_out(int off, unsigned v)
 #define UART_MSR_DCD  0x80
 #define UART_MSR_CTS  0x10
 #define UART_LSR_DR   0x01
+#define UART_LSR_THRE 0x20
+#define UART_LSR_TEMT 0x40
 
 enum port_type {
     PORT_UNKNOWN, PORT_8250, PORT_16550, PORT_16550A, PORT_16650,
@@ -376,6 +381,80 @@ static void check_rx_backpressure(void)
     CHECK(!(serial_in(UART_LSR) & UART_LSR_DR), "FIFO not empty after reset");
 }
 
+static int g_pending_calls;
+
+static void count_pending(void *opaque)
+{
+    (void)opaque;
+    g_pending_calls++;
+}
+
+/* Linux 8250_port.c 的 serial8250_tx_chars：来一次 THRI 就写 16 个字节，中间不看 LSR。返回写了几轮 */
+static int guest_writes_while_thre(uint8_t *next)
+{
+    int rounds, i;
+
+    for (rounds = 0; rounds < 10000 && serial_in(UART_LSR) & UART_LSR_THRE; rounds++)
+        for (i = 0; i < 16; i++)
+            serial_out(UART_TX, (*next)++);
+    return rounds;
+}
+
+/* 发送一侧的契约（serial8250.h）：没有 out_fd 时字节等着被取走，满了就撤下 THRE，取走之后用
+ * THRI 中断把 guest 叫回来。guest 只按 THRE 写的话，一个字节也不能丢 */
+static void check_tx_backpressure(void)
+{
+    uint8_t out[SERIAL_TX_BUF + 64], next = 0, want = 0;
+    size_t i, n;
+    int bad = 0;
+
+    T_CASE("output waits to be taken; pending is reported once");
+    fresh_uart();
+    g_uart.tx_pending = count_pending;
+    g_pending_calls = 0;
+    serial_out(UART_MCR, UART_MCR_OUT2);
+    serial_out(UART_TX, 'a');
+    serial_out(UART_TX, 'b');
+    CHECK(g_pending_calls == 1, "reported %d times, want 1", g_pending_calls);
+    CHECK((serial_in(UART_LSR) & (UART_LSR_THRE | UART_LSR_TEMT)) == UART_LSR_THRE,
+          "LSR 0x%02x with two bytes on their way, want THRE without TEMT", serial_in(UART_LSR));
+    n = serial8250_take_output(&g_uart, out, sizeof(out));
+    CHECK(n == 2 && out[0] == 'a' && out[1] == 'b', "took %zu bytes, want the 2 written", n);
+    CHECK(serial_in(UART_LSR) & UART_LSR_TEMT, "TEMT still clear after everything was taken");
+    serial_out(UART_TX, 'c');
+    CHECK(g_pending_calls == 2, "output after an empty buffer was not reported");
+    serial8250_take_output(&g_uart, out, sizeof(out));
+
+    T_CASE("a full buffer clears THRE and holds the interrupt back until bytes are taken");
+    serial_out(UART_IER, UART_IER_THRI);
+    n = 16 * (size_t)guest_writes_while_thre(&next);
+    CHECK(n <= SERIAL_TX_BUF && n + 16 > SERIAL_TX_BUF, "stopped after %zu bytes of %d", n,
+          SERIAL_TX_BUF);
+    CHECK((serial_in(UART_IIR) & 0x0f) == UART_IIR_NO_INT, "THRI pending with a full buffer");
+    serial_out(UART_IER, 0);
+    serial_out(UART_IER, UART_IER_THRI);
+    CHECK((serial_in(UART_IIR) & 0x0f) == UART_IIR_NO_INT, "enabling THRI made a full buffer empty");
+    CHECK(serial8250_take_output(&g_uart, out, 16) == 16, "could not take 16 bytes");
+    CHECK((serial_in(UART_IIR) & 0x0f) == UART_IIR_THRI, "no THRI after room was made");
+    guest_writes_while_thre(&next);
+
+    T_CASE("everything written while THRE was set comes out in order");
+    for (i = 0; i < 16; i++)
+        if (out[i] != want++)
+            bad++;
+    while ((n = serial8250_take_output(&g_uart, out, 100)) > 0)
+        for (i = 0; i < n; i++)
+            if (out[i] != want++)
+                bad++;
+    CHECK(!bad && want == next, "%d wrong bytes, ended at 0x%02x, want 0x%02x", bad, want, next);
+
+    T_CASE("machine reset keeps what the guest has sent");
+    serial_out(UART_TX, 'x');
+    serial8250_reset(&g_uart);
+    n = serial8250_take_output(&g_uart, out, sizeof(out));
+    CHECK(n == 1 && out[0] == 'x', "took %zu bytes after the reset, want 1", n);
+}
+
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
@@ -411,6 +490,7 @@ int main(int argc, char **argv)
     CHECK(serial_in(UART_LCR) == 0, "LCR not restored: 0x%02x", serial_in(UART_LCR));
 
     check_rx_backpressure();
+    check_tx_backpressure();
 
     return T_SUMMARY();
 }

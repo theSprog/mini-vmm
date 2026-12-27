@@ -32,6 +32,7 @@ struct boot_viot {
 
 struct boot_devices {
     bool pvpanic;          /* --device pvpanic，见 devices/platform/pvpanic.h */
+    bool com2;             /* --device isa-serial，位置见 devices/platform/serial8250.h */
     struct boot_virtio_mmio virtio_mmio[BOOT_VIRTIO_MMIO_MAX];
     unsigned nr_virtio_mmio;
     struct boot_viot viot;

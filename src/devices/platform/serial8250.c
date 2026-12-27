@@ -74,6 +74,11 @@ static bool rx_empty(const struct serial8250 *s)
     return s->rx_head == s->rx_tail;
 }
 
+static bool tx_room(const struct serial8250 *s)
+{
+    return s->tx_len + SERIAL_TX_FIFO <= SERIAL_TX_BUF;
+}
+
 /* FIFO 腾出了空间，或者外部输入重新接上 */
 static void rx_notify(struct serial8250 *s)
 {
@@ -123,6 +128,15 @@ static void tx_byte(struct serial8250 *s, uint8_t c)
             s->rx_buf[s->rx_head] = c;
             s->rx_head = next;
         }
+        return;
+    }
+    if (s->out_fd < 0) {
+        /* 不看 THRE 就写的字节，真的 FIFO 满了也是丢掉 */
+        if (s->tx_len == SERIAL_TX_BUF)
+            return;
+        s->tx_buf[(s->tx_off + s->tx_len) % SERIAL_TX_BUF] = c;
+        if (s->tx_len++ == 0 && s->tx_pending)
+            s->tx_pending(s->tx_opaque);
         return;
     }
 
@@ -191,7 +205,7 @@ static int serial_read(void *opaque, uint64_t off, uint32_t size, void *data)
         v = s->mcr;
         break;
     case UART_LSR:
-        v = UART_LSR_THRE | UART_LSR_TEMT;
+        v = (tx_room(s) ? UART_LSR_THRE : 0) | (s->tx_len ? 0 : UART_LSR_TEMT);
         if (!rx_empty(s))
             v |= UART_LSR_DR;
         break;
@@ -225,8 +239,8 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
             s->dll = v;
         } else {
             tx_byte(s, v);
-            /* 我们是瞬间发完的，THR 立刻又空了 */
-            s->thri_pending = true;
+            /* 还放得下就算 THR 立刻又空了；放不下时等 serial8250_take_output */
+            s->thri_pending = tx_room(s);
         }
         break;
     case UART_IER:
@@ -236,7 +250,7 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
             /* 打开 THRI 的瞬间如果 THR 是空的，要马上来一次中断。
              * Linux 的 serial8250_start_tx 就是靠这个启动发送的。 */
             if (!(s->ier & UART_IER_THRI) && (v & UART_IER_THRI))
-                s->thri_pending = true;
+                s->thri_pending = tx_room(s);
             s->ier = v & 0x0f;
         }
         break;
@@ -267,14 +281,13 @@ static int serial_write(void *opaque, uint64_t off, uint32_t size,
     return VMM_OK;
 }
 
-/* 寄存器的上电值。接收 FIFO 一并清空：复位前敲进来、还没被读走的字节
- * 不该出现在下一次启动的 shell 里。还没送进 FIFO 的输入在串口之外（像线缆
+/* 寄存器的上电值。tx_buf 不动：里面的字节 guest 已经发出去了。接收 FIFO 一并清空：复位前敲进来、
+ * 还没被读走的字节不该出现在下一次启动的 shell 里。还没送进 FIFO 的输入在串口之外（像线缆
  * 另一端的终端），不归复位管 */
 static void serial_power_on(struct serial8250 *s)
 {
     s->ier = s->fcr = s->lcr = s->mcr = s->scr = s->dll = s->dlm = 0;
     s->iir = UART_IIR_NO_INT;
-    s->lsr = UART_LSR_THRE | UART_LSR_TEMT;
     /* modem 线常态：DCD/DSR/CTS 有效，像一根接好的线 */
     s->msr = UART_MSR_DCD | UART_MSR_DSR | UART_MSR_CTS;
     s->rx_head = s->rx_tail = 0;
@@ -333,6 +346,24 @@ size_t serial8250_receive(struct serial8250 *s, const uint8_t *buf, size_t len)
         s->rx_buf[s->rx_head] = buf[n++];
         s->rx_head = next;
     }
+    update_irq(s);
+    lock_release(&s->lock);
+    return n;
+}
+
+size_t serial8250_take_output(struct serial8250 *s, uint8_t *buf, size_t cap)
+{
+    size_t n = 0;
+    bool had_room;
+
+    lock_take(&s->lock);
+    had_room = tx_room(s);
+    for (; n < cap && s->tx_len; s->tx_len--) {
+        buf[n++] = s->tx_buf[s->tx_off];
+        s->tx_off = (s->tx_off + 1) % SERIAL_TX_BUF;
+    }
+    if (!had_room && tx_room(s))
+        s->thri_pending = true;
     update_irq(s);
     lock_release(&s->lock);
     return n;

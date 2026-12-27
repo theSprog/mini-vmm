@@ -404,7 +404,7 @@ static void build_pvpanic(struct aml *a)
     aml_close(a, dev);
 }
 
-/* COM1（devices/platform/serial8250.c）：
+/* 一个串口（devices/platform/serial8250.c），以 COM1 为例：
  *   Device (COM1) {
  *     Name (_HID, EisaId ("PNP0501"))
  *     Name (_UID, 0)
@@ -416,9 +416,8 @@ static void build_pvpanic(struct aml *a)
  * Linux 的 8250_pnp 驱动按 _HID 绑定，端口、范围和中断都从 _CRS 取。中断用
  * 2 字节的 IRQ 描述符：ACPICA 给这种描述符的缺省属性是边沿触发、高有效
  * （acpi_rs_get_irq），正是 ISA UART 的接线，也不需要像 Extended Interrupt
- * 那样手写 flags 位。IRQ 号必须是 VMM 真的接了线的那条，见
- * machine.c 里 com1.irq_set 的赋值。 */
-static void build_com1(struct aml *a)
+ * 那样手写 flags 位。IRQ 号必须是 VMM 真的接了线的那条。 */
+static void build_com(struct aml *a, const char *name, unsigned uid, uint16_t base, unsigned irq)
 {
     uint8_t buf[32];
     struct aml r;
@@ -427,20 +426,20 @@ static void build_com1(struct aml *a)
     aml_init(&r, buf, sizeof(buf));
     aml_byte(&r, RES_IO_PORT);
     aml_byte(&r, RES_IO_DECODE16);
-    aml_word(&r, SERIAL_COM1_BASE);
-    aml_word(&r, SERIAL_COM1_BASE + SERIAL_NR_REGS - 1);
+    aml_word(&r, base);
+    aml_word(&r, base + SERIAL_NR_REGS - 1);
     aml_byte(&r, 1);                        /* _ALN */
     aml_byte(&r, SERIAL_NR_REGS);           /* _LEN */
     aml_byte(&r, RES_IRQ);
-    aml_word(&r, 1u << SERIAL_COM1_IRQ);    /* 位图：IRQ 号即 bit 号 */
+    aml_word(&r, 1u << irq);                /* 位图：IRQ 号即 bit 号 */
     aml_byte(&r, RES_END_TAG);
     aml_byte(&r, 0);
 
-    dev = aml_device(a, "COM1");
+    dev = aml_device(a, name);
     aml_name_decl(a, "_HID");
     aml_int(a, aml_eisaid("PNP0501"));
     aml_name_decl(a, "_UID");
-    aml_int(a, 0);
+    aml_int(a, uid);
     aml_name_decl(a, "_CRS");
     aml_buffer(a, r.buf, r.len);
     aml_close(a, dev);
@@ -503,6 +502,7 @@ static void build_virtio_mmio(struct aml *a, unsigned n, const struct boot_virti
  *       Name (_PRT, Package () { ... })
  *     }
  *     Device (COM1) { ... }               ISA 串口
+ *     Device (COM2) { ... }               挂了 isa-serial 时才有
  *     Device (PEVT) { ... }               挂了 pvpanic 时才有
  *     Device (VRnn) { ... }               每个经 ACPI 描述的 virtio-mmio 设备
  *   }
@@ -536,7 +536,9 @@ static int build_dsdt_aml(const struct boot_devices *devs, uint8_t *out,
     build_pci0_crs(&a);
     build_pci0_prt(&a);
     aml_close(&a, dev);
-    build_com1(&a);
+    build_com(&a, "COM1", 0, SERIAL_COM1_BASE, SERIAL_COM1_IRQ);
+    if (devs->com2)
+        build_com(&a, "COM2", 1, SERIAL_COM2_BASE, SERIAL_COM2_IRQ);
     if (devs->pvpanic)
         build_pvpanic(&a);
     for (i = 0; i < devs->nr_virtio_mmio; i++)
