@@ -4,7 +4,6 @@
 # vCPU 工作队列、统计 fd、线程号、quit 这些只有真实 vCPU 线程才看得出来，
 # 是 e2e mutant（suite=），要跑它们：
 #   tests/mutate.py monitor
-# 判据见 tests/TEST_DESIGN.md 的 E32。
 
 MON = "src/monitor.c"
 CMDS = "src/monitor_cmds.c"

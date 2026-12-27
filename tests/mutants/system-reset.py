@@ -3,7 +3,7 @@
 # 整机复位的错误只有让 guest 真的重启一次才看得到，所以这里全是 e2e
 # mutant（suite=），默认的 negctl 只检查 old 文字有没有过期，要跑它们：
 #   tests/mutate.py system-reset
-# 每一项都要让对应 suite 的某个用例 FAIL，判据见 tests/TEST_DESIGN.md 的 E30。
+# 每一项都要让对应 suite 的某个用例 FAIL。
 #
 # 不收录的错误实现：不恢复 MSR、复位前不拉低中断线、串口复位后不重算中断线。
 # 它们让 system-reset suite 照样通过，原因见 TEST_DESIGN.md 的剩余风险，

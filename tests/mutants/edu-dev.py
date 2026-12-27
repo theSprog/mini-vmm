@@ -5,7 +5,6 @@
 # （tests=），默认的 negctl 会跑。中断闭环、DMA 方向和驱动的资源归还只有
 # 真实 guest 驱动看得出来，是 e2e mutant（suite=），要跑它们：
 #   tests/mutate.py edu-dev
-# 判据见 tests/TEST_DESIGN.md 的 E38。
 
 DEV = "src/devices/pci/edu.c"
 DRV = "tools/guest/edu/edu.c"

@@ -2,7 +2,7 @@
 #
 # 每一项把 src/gdb/ 里的一段文字（old）换成故意写错的版本（new），然后构建
 # gdb_test 或 gdbstub_threads_test，要求它因为断言失败而退出非零。name 说的是“坏在哪”，breaks 说的
-# 是它违反哪一条规范或契约，判据见 tests/TEST_DESIGN.md 的 E28。
+# 是它违反哪一条规范或契约。
 #
 # 错误点大多在 static 函数（send_packet、reply_stop、handle_vcont 等）或
 # 一条条件表达式里，所以用源码层而不是 tests/unit/*_mutants.c 的接口层。

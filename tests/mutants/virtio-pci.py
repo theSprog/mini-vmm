@@ -6,7 +6,6 @@
 # 有没有被拒绝、复位时设备是否真的停下、批与批之间是否让出锁）由裸 payload
 # 挡住，是 e2e mutant（suite=），要跑它们：
 #   tests/mutate.py virtio-pci
-# 判据见 tests/TEST_DESIGN.md 的 E41。
 
 VIO = "src/virtio/virtio.c"
 TRN = "src/virtio/pci_transport.c"

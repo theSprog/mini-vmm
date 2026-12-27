@@ -2,8 +2,7 @@
 #
 # 每一项把真实源码里的一段文字（old）换成故意写错的版本（new），然后构建
 # tests 里列出的单元测试，要求其中至少一个因为断言失败而退出非零。
-# name 说的是“坏在哪”，breaks 说的是它违反哪一条规范或契约，判据见
-# tests/TEST_DESIGN.md 的 E26。
+# name 说的是“坏在哪”，breaks 说的是它违反哪一条规范或契约。
 #
 # 这里的错误点在 static 函数内部（irq_sync、intx_output 等）或一条条件
 # 表达式里，换不掉整个对外函数，所以不能做成 tests/unit/*_mutants.c 那种

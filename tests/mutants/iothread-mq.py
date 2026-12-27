@@ -1,5 +1,4 @@
-# tests/mutants/iothread-mq.py — 里程碑 iothread-mq 的源码变异体，由 tests/mutate.py
-# 读取。判据见 tests/TEST_DESIGN.md 的 E63。
+# tests/mutants/iothread-mq.py — 里程碑 iothread-mq 的源码变异体，由 tests/mutate.py 读取
 
 LOCK = "src/lock.c"
 CORE = "src/virtio/virtio.c"

@@ -5,7 +5,6 @@
 # 会跑。端口语义和退出码只有真实 guest 驱动看得出来，是 e2e mutant
 # （suite=），要跑它们：
 #   tests/mutate.py pvpanic
-# 判据见 tests/TEST_DESIGN.md 的 E35。
 
 DEV = "src/devices/platform/pvpanic.c"
 ACPI = "src/boot/acpi.c"

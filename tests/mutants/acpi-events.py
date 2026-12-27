@@ -6,7 +6,6 @@
 # boot_tables_test 挡住。SCI 的接线和 guest 的处理只有真实 guest 看得出来，
 # 是 e2e mutant（suite=），要跑它们：
 #   tests/mutate.py acpi-events
-# 判据见 tests/TEST_DESIGN.md 的 E34。
 
 PM = "src/devices/platform/acpi_pm.c"
 POWER = "src/power.c"

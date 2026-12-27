@@ -6,7 +6,6 @@
 # EOI 退出、ExtINT 注入、IRQ0 的形状、补发策略）只有真实 guest 看得出来，
 # 是 e2e mutant（suite=），要跑它们：
 #   tests/mutate.py split-irqchip
-# 判据见 tests/TEST_DESIGN.md 的 E33。
 
 IOAPIC = "src/devices/platform/ioapic.c"
 PIC = "src/devices/platform/i8259.c"

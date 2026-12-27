@@ -6,7 +6,6 @@
 # pending 由 edu_test 挡住（tests=），默认的 negctl 会跑。屏蔽语义在真实
 # Linux guest 里能不能被观察到，由 e2e mutant（suite=）证明，要跑它们：
 #   tests/mutate.py pci-msix
-# 判据见 tests/TEST_DESIGN.md 的 E39。
 
 PCI = "src/pci/pci.c"
 MSI = "src/pci/msi.c"

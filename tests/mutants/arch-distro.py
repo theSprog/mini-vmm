@@ -5,7 +5,7 @@
 # build/ 下复制一份 1 GiB 以上的盘，副本树在 $TMPDIR 里，/tmp 是 tmpfs 时
 # 把 TMPDIR 指到磁盘上：
 #   TMPDIR=$PWD/build tests/mutate.py arch-distro
-# 每一项都要让 arch-distro 的某个用例 FAIL，判据见 tests/TEST_DESIGN.md 的 E31。
+# 每一项都要让 arch-distro 的某个用例 FAIL。
 #
 # 不收录“复位时不调设备的复位回调”：arch-distro 只用 AHCI 和 e1000，Linux
 # 的 ahci 驱动在 probe 时写 GHC.HR（libahci.c 的 ahci_reset_controller），
