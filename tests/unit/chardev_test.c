@@ -79,6 +79,7 @@ int evl_del(struct event_loop *l, int fd)
     int i = slot(fd);
 
     (void)l;
+    CHECK(i >= 0, "fd %d is removed from the event loop, but is not in it", fd);
     if (i < 0)
         return VMM_ERR_INVAL;
     g_evl[i].on = false;

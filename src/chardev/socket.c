@@ -251,10 +251,12 @@ static void socket_close(struct chardev *c)
 {
     struct chr_socket *s = sk(c);
 
+    /* 有客户端时不在监听，on_listen 已经摘掉了 listen_fd */
     if (s->fd >= 0)
         drop_client(c);
-    if (s->listen_fd >= 0) {
+    else if (s->listen_fd >= 0)
         evl_del(c->loop, s->listen_fd);
+    if (s->listen_fd >= 0) {
         close(s->listen_fd);
         s->listen_fd = -1;
     }
