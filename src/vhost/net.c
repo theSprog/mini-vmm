@@ -20,6 +20,11 @@
 #define VQ_FEATURES (BIT(VIRTIO_F_VERSION_1) | BIT(VIRTIO_RING_F_INDIRECT_DESC) |      \
                      BIT(VIRTIO_RING_F_EVENT_IDX) | BIT(VIRTIO_NET_F_MRG_RXBUF))
 
+static struct vhost_net *to_vn(struct virtio_net_handler *h)
+{
+    return (struct vhost_net *)h;
+}
+
 /* ------------------------------------------------------------------ */
 /* 启动与停止                                                          */
 /* ------------------------------------------------------------------ */
@@ -38,6 +43,29 @@ static int set_backend(struct vhost_net_vq *q, bool on)
         return VMM_ERR_SYS;
     q->running = on;
     return VMM_OK;
+}
+
+static int vn_set_rx(struct virtio_net_handler *h, unsigned rx_pairs)
+{
+    struct vhost_net *vn = to_vn(h);
+    unsigned p;
+
+    for (p = 0; p < vn->nr_pairs; p++)
+        if (vn->vq[2 * p].q.ready && set_backend(&vn->vq[2 * p], p < rx_pairs) != VMM_OK)
+            return VMM_ERR_SYS;
+    return VMM_OK;
+}
+
+static void vn_stop(struct virtio_net_handler *h)
+{
+    struct vhost_net *vn = to_vn(h);
+    unsigned qi;
+
+    for (qi = 0; qi < 2 * vn->nr_pairs; qi++) {
+        /* 停不下来时内核还会写 guest 内存，没有补救办法，日志已经记下 */
+        set_backend(&vn->vq[qi], false);
+        vhost_vq_take_back(&vn->vq[qi].q);
+    }
 }
 
 static int start_all(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
@@ -61,15 +89,16 @@ static int start_all(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
     for (qi = 1; qi < 2 * pairs; qi += 2)
         if (vn->vq[qi].q.ready && set_backend(&vn->vq[qi], true) != VMM_OK)
             return VMM_ERR_SYS;
-    return vhost_net_set_rx(vn, rx_pairs);
+    return vn_set_rx(&vn->h, rx_pairs);
 }
 
-int vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
+static int vn_start(struct virtio_net_handler *h, unsigned pairs, unsigned rx_pairs)
 {
+    struct vhost_net *vn = to_vn(h);
     int r = start_all(vn, pairs, rx_pairs);
 
     if (r != VMM_OK) {
-        vhost_net_stop(vn);
+        vn_stop(h);
         return r;
     }
     vmm_dbg("%s: vhost-net runs %u queue pairs, receiving on %u", vn->vd->name, pairs,
@@ -77,29 +106,9 @@ int vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
     return VMM_OK;
 }
 
-void vhost_net_stop(struct vhost_net *vn)
+static void vn_irq_routing_changed(struct virtio_net_handler *h)
 {
-    unsigned qi;
-
-    for (qi = 0; qi < 2 * vn->nr_pairs; qi++) {
-        /* 停不下来时内核还会写 guest 内存，没有补救办法，日志已经记下 */
-        set_backend(&vn->vq[qi], false);
-        vhost_vq_take_back(&vn->vq[qi].q);
-    }
-}
-
-int vhost_net_set_rx(struct vhost_net *vn, unsigned rx_pairs)
-{
-    unsigned p;
-
-    for (p = 0; p < vn->nr_pairs; p++)
-        if (vn->vq[2 * p].q.ready && set_backend(&vn->vq[2 * p], p < rx_pairs) != VMM_OK)
-            return VMM_ERR_SYS;
-    return VMM_OK;
-}
-
-void vhost_net_irq_routing_changed(struct vhost_net *vn)
-{
+    struct vhost_net *vn = to_vn(h);
     unsigned qi;
 
     for (qi = 0; qi < 2 * vn->nr_pairs; qi++)
@@ -118,7 +127,7 @@ static void on_vring_error(struct vhost_vq *q, unsigned avail_idx)
     vmm_guest_warn("%s: vhost-net cannot process queue %u at avail index %u "
                    "(invalid ring contents, or the TAP is gone)", vd->name, q->call.qi,
                    avail_idx);
-    vhost_net_stop(((struct vhost_net_vq *)q)->vn);
+    vn_stop(&((struct vhost_net_vq *)q)->vn->h);
     virtio_device_error(vd, "vhost-net reported an error");
 }
 
@@ -126,12 +135,34 @@ static void on_vring_error(struct vhost_vq *q, unsigned avail_idx)
 /* 打开与关闭                                                          */
 /* ------------------------------------------------------------------ */
 
+static void vn_close(struct virtio_net_handler *h)
+{
+    struct vhost_net *vn = to_vn(h);
+    unsigned p;
+
+    /* 关闭 fd 就停下：vhost_net_release 先摘后端、等线程做完手上的事 */
+    for (p = 0; p < vn->nr_pairs; p++) {
+        close(vn->in[p].fd);
+        vn->in[p].fd = -1;
+    }
+    vn->nr_pairs = 0;
+}
+
+static const struct virtio_net_handler_ops vn_ops = {
+    .start               = vn_start,
+    .stop                = vn_stop,
+    .set_rx              = vn_set_rx,
+    .irq_routing_changed = vn_irq_routing_changed,
+    .close               = vn_close,
+};
+
 int vhost_net_init(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *nd,
                    const int *fds, struct vmm_vm *vm, struct event_loop *loop)
 {
     unsigned p, i;
     int r = VMM_OK;
 
+    vn->h.ops = &vn_ops;
     vn->vd = vd;
     vn->nd = nd;
     vn->nr_pairs = nd->nr_queues;
@@ -169,16 +200,4 @@ int vhost_net_open(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *n
     while (r != VMM_OK && n--)
         close(fds[n]);
     return r;
-}
-
-void vhost_net_close(struct vhost_net *vn)
-{
-    unsigned p;
-
-    /* 关闭 fd 就停下：vhost_net_release 先摘后端、等线程做完手上的事 */
-    for (p = 0; p < vn->nr_pairs; p++) {
-        close(vn->in[p].fd);
-        vn->in[p].fd = -1;
-    }
-    vn->nr_pairs = 0;
 }

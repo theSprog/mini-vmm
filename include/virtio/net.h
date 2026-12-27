@@ -25,7 +25,7 @@
  * hash=on 提供 VIRTIO_NET_F_HASH_REPORT：网络头多出 8 字节，带上这一帧的哈希值和类型，guest 就
  * 不用自己算。TAP 没有这个字段，由本进程按同样的规则算出来，所以它不能和 vhost=on 一起用。
  *
- * 收发队列有两种处理方，guest 看到的设备完全一样：
+ * 收发队列有三种处理方，后两种在本进程之外，经 virtio/net_handler.h 使唤：
  *   本进程（默认）  每对收发队列是一组（virtio/virtio.h 的“线程模型”），和同号的
  *                  TAP 队列在同一个事件循环上，持自己的锁收发。用户给了 iothreads=
  *                  时各对分到几个线程上，没有给时都在主循环上。控制队列的命令改的是
@@ -33,7 +33,9 @@
  *                  没有哪一对还按旧的设置收发。
  *   vhost-net      netdev 的 vhost=on。每对队列一个内核线程，在 DRIVER_OK 时交
  *                  出去、复位时收回（vhost/net.h）。控制队列始终留在本进程，
- *                  因为 vhost-net 只搬运帧，不认识命令。
+ *                  因为 vhost-net 只搬运帧，不认识命令。guest 看到的设备和上一种完全一样。
+ *   vhost-user     netdev 的类型是 vhost-user。交给另一个进程，时机和 vhost-net 相同；提供
+ *                  哪些 feature 随对方的能力变，见 vhost/user_net.h。
  * 下面“发送”“接收”“接收缓冲”三段只适用于本进程处理；交给 vhost-net 之后本设备
  * 看不到帧，控制命令改用别的办法达到同样的效果：
  *   对数    VQ_PAIRS_SET 减少时先停多出来的接收，再摘 TAP 队列，见 set_pairs。
@@ -41,7 +43,7 @@
  *   过滤    把 MAC 表设成 TAP 的过滤器，见 tap_filter。内核的精确匹配位置放不下
  *           时放行得更宽，规范的 Setting MAC Address Filtering 一节允许这样。
  *
- * 后端是 net/netdev.h 的 TAP，带 virtio 网络头打开。校验和与 TSO 的元数据在
+ * 本进程和 vhost-net 用的后端是 net/netdev.h 的 TAP，带 virtio 网络头打开。校验和与 TSO 的元数据在
  * guest 和 host 内核之间原样传递，设备不做分段：
  *   发送  guest 写的网络头复制一份、检查过再交给 TAP（不直接用 guest 内存里
  *        的那份，guest 可以在检查之后改它）。要求的 offload 没有协商时整帧
@@ -78,6 +80,7 @@
 #include "devices/device.h"
 #include "net/netdev.h"
 #include "net/rss_config.h"
+#include "virtio/net_handler.h"
 #include "virtio/virtio.h"
 
 /* 第一对收发队列；没协商 MQ 时控制队列紧跟其后 */
@@ -120,8 +123,6 @@
     ((1ULL << VIRTIO_NET_F_GUEST_CSUM) | (1ULL << VIRTIO_NET_F_GUEST_TSO4) |  \
      (1ULL << VIRTIO_NET_F_GUEST_TSO6))
 
-struct vhost_net;
-
 /* 交给 guest 的网络头，没协商 HASH_REPORT 时只有前 12 字节。没用头文件里的 struct
  * virtio_net_hdr_v1_hash，它的成员在不同版本里不一样 */
 struct virtio_net_rx_hdr {
@@ -160,7 +161,7 @@ struct virtio_net_pair {
 struct virtio_net {
     struct virtio_dev        vd;
     struct netdev           *net;
-    struct vhost_net        *vhost;         /* NULL 时收发由本进程处理 */
+    struct virtio_net_handler *handler;     /* NULL 时收发由本进程处理 */
     struct virtio_net_config cfg;
     uint8_t                  perm_mac[6];   /* mac= 的值，复位时恢复 */
 
@@ -202,6 +203,9 @@ void virtio_net_tx_ready(void *opaque, unsigned qi);
 
 /* netdev 关闭时的回调（struct netdev_frontend 的 close） */
 void virtio_net_backend_close(void *opaque);
+
+/* 配置空间里的链路状态变成断开，直到进程结束。持 io_lock */
+void virtio_net_link_down(struct virtio_net *n);
 
 extern const struct vmm_device_type virtio_net_pci_device_type;
 extern const struct vmm_device_type virtio_net_mmio_device_type;

@@ -30,6 +30,7 @@
 #include "virtio/net.h"
 #include "virtio/bind.h"
 #include "vhost/net.h"
+#include "vhost/user_net.h"
 #include "vhost/vdpa.h"
 #include "net/rss.h"
 #include "harness.h"
@@ -136,15 +137,14 @@ int  vhost_net_open(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *
     return VMM_ERR_SYS;
 }
 /* 收发都在本进程处理（vhost=off），下面这些不该被调用 */
-int  vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs)
+bool netdev_is_outside(const struct netdev *nd) { return nd->vhost; }
+const char *netdev_vhost_user_path(const struct netdev *nd) { (void)nd; abort(); }
+int  vhost_user_net_open(struct vhost_user_net *u, const char *path, struct virtio_net *n,
+                         struct vmm_vm *vm, struct event_loop *loop)
 {
-    (void)vn; (void)pairs; (void)rx_pairs;
+    (void)u; (void)path; (void)n; (void)vm; (void)loop;
     abort();
 }
-void vhost_net_stop(struct vhost_net *vn) { (void)vn; abort(); }
-int  vhost_net_set_rx(struct vhost_net *vn, unsigned n) { (void)vn; (void)n; abort(); }
-void vhost_net_irq_routing_changed(struct vhost_net *vn) { (void)vn; abort(); }
-void vhost_net_close(struct vhost_net *vn) { (void)vn; abort(); }
 int  netdev_rx_drain(struct netdev *nd) { (void)nd; abort(); }
 int  netdev_set_rx_filter(struct netdev *nd, bool allmulti, const uint8_t (*addrs)[6],
                           unsigned n)
@@ -1921,7 +1921,7 @@ static void case_device_opts(void)
         CHECK(g_tap_loops == loops && g_nr_tap_loops == 1, "the TAP queues stay behind");
         nd.vhost = true;
         CHECK_U64(virtio_net_pci_device_type.attach(&d, &ctx), VMM_ERR_INVAL, "vhost=on");
-        CHECK(strstr(g_last_log, "the kernel processes"), "log: %s", g_last_log);
+        CHECK(strstr(g_last_log, "does not process the queues"), "log: %s", g_last_log);
         free(dev);
     }
 

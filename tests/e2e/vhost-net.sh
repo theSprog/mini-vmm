@@ -254,7 +254,7 @@ run_case "vhost=on 和 packed=on 不能一起用" \
     "$VMM" --mode linux --mem 256M --netdev tap,id=n0,ifname=t0,vhost=on \
     --device virtio-net-pci,netdev=n0,packed=on --initrd "$INITRD" "$VMLINUX"
 expect_rc 1
-expect_has "only implements split virtqueues"
+expect_has "handed over as split virtqueues"
 end_case
 
 run_case "e1000 不能用 vhost=on 的 netdev" \

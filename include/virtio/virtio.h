@@ -190,6 +190,9 @@ struct virtio_dev {
     /* 提供 VIRTIO_F_RING_PACKED。设备代码不用管它，ring 格式只有 virtqueue
      * 知道；offloaded 时 ring 格式由进程外的处理方决定，这里不起作用 */
     bool                         ring_packed;
+    /* 本层提供的 feature 里这台设备不能有的：有队列交给了不支持它们的处理方，而协商结果对所有
+     * 队列都一样。在 virtio_init 之前填写 */
+    uint64_t                     core_features_off;
     /* 队列的分组，queues[].group 指向其中的前 nr_groups 个 */
     struct virtio_queue_group    groups[VIRTIO_MAX_QUEUES];
     unsigned                     nr_groups;

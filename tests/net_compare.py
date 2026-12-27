@@ -10,6 +10,7 @@ host is not touched.
   tap           this VMM, --netdev tap: the TCP stack of the host kernel
   tap-vhost     the same with the data path in the kernel (vhost=on)
   passt         this VMM and the separate process passt, --netdev stream
+  passt-vu      the same, passt works on the virtqueues, --netdev vhost-user
   qemu-slirp    QEMU, -netdev user: libslirp inside the process
   qemu-tap      QEMU, -netdev tap
   qemu-passt    QEMU and passt, connected by a socket
@@ -83,6 +84,8 @@ def backends(work: Path) -> dict[str, Backend]:
         "tap": Backend("mini", ["--netdev", "tap,id=n0,ifname=tap0"], tap=True),
         "tap-vhost": Backend("mini", ["--netdev", "tap,id=n0,ifname=tap0,vhost=on"], tap=True),
         "passt": Backend("mini", ["--netdev", stream], helper=passt, mtu=65520),
+        "passt-vu": Backend("mini", ["--mem-backend", "memfd", "--netdev", f"vhost-user,id=n0,path={sock}"],
+                            helper=[*passt, "--vhost-user"], mtu=65520),
         "qemu-slirp": Backend("qemu", ["-netdev", "user,id=n0", "-device", nic]),
         "qemu-tap": Backend("qemu", ["-netdev", "tap,id=n0,ifname=tap0,script=no,downscript=no",
                                      "-device", nic], tap=True),

@@ -99,7 +99,7 @@ MUTANTS = [
          "    rss_hash_frame(&n->rss, data, len, &v);\n", TN),
     # ---- 命令行和接线 ----
     unit("hash-with-vhost", "vhost-net does not fill in the hash",
-         NET, "    if (dev->net->vhost && d->hash) {", "    if (0) {", TN),
+         NET, "    if (outside && d->hash) {", "    if (0) {", TN),
     e2e("rss-fds-dropped", "rss-fds= lets a VMM without privileges use the program",
         TAP, "    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);\n",
         "    int fds[2];\n    nd->tap.rss_fds[0] = nd->tap.rss_fds[1] = -1;\n"

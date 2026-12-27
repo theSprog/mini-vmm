@@ -22,7 +22,7 @@
  *   - 减少队列对数：命令归还之后不能再往多出来的接收队列放包，vhost 手里可能
  *     还有预取的帧，所以先停接收，再从 TAP 上摘下队列。
  *   - 减少 guest 接受的 offload：TAP 里排着的帧是按旧设置来的，见
- *     vhost_net_set_rx 和 netdev_rx_drain 的调用方。
+ *     set_rx 和 netdev_rx_drain 的调用方。
  * 停止不丢位置：vhost 记着自己取到 avail ring 的第几项，再设上后端就接着取。
  *
  * 出错：环里有无法处理的内容时 vhost 写 VRING_ERR eventfd，然后等下一次 kick。
@@ -35,7 +35,7 @@
  * vhost-net 不检查的东西，本进程也看不到：发送帧的网络头有没有用到没协商的
  * offload（TAP 仍检查它是否合法）；PCI 的 Bus Master 在运行中被清掉。
  *
- * 除 vhost_net_open、vhost_net_init 和 vhost_net_close 外都在持 io_lock 时调用。
+ * 打开之后由网卡经 virtio/net_handler.h 的操作表使用。
  *
  * 参考：linux/vhost.h，内核 drivers/vhost/net.c、drivers/vhost/vhost.c。
  */
@@ -46,6 +46,7 @@
 
 #include "net/netdev.h"
 #include "vhost/vhost.h"
+#include "virtio/net_handler.h"
 
 struct event_loop;
 struct vmm_vm;
@@ -59,6 +60,7 @@ struct vhost_net_vq {
 };
 
 struct vhost_net {
+    struct virtio_net_handler h;    /* 必须是第一个成员 */
     struct virtio_dev  *vd;
     struct netdev      *nd;
     unsigned            nr_pairs;
@@ -66,30 +68,13 @@ struct vhost_net {
     struct vhost_net_vq vq[2 * NETDEV_MAX_QUEUES];   /* 下标就是 virtio 队列号 */
 };
 
-/* 按 nd 的队列数打开那么多个 /dev/vhost-net，交出内存表。在事件循环启动之前
- * 调用。失败时已打印原因 */
+/* 按 nd 的队列数打开那么多个 /dev/vhost-net，交出内存表。之前排在 TAP 里的帧在 DRIVER_OK 时丢
+ * 掉。在事件循环启动之前调用。失败时已打印原因 */
 int  vhost_net_open(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *nd,
                     struct vmm_vm *vm, struct event_loop *loop);
 
 /* 同上，实例已经打开成 fds[0..nr_queues)。失败时 fd 由调用方关闭 */
 int  vhost_net_init(struct vhost_net *vn, struct virtio_dev *vd, struct netdev *nd,
                     const int *fds, struct vmm_vm *vm, struct event_loop *loop);
-
-/* DRIVER_OK 时调用：前 pairs 对队列交给 vhost，发送全部开始，接收只开始前
- * rx_pairs 对。之前排在 TAP 里的帧丢掉。失败时全部停下并返回错误 */
-int  vhost_net_start(struct vhost_net *vn, unsigned pairs, unsigned rx_pairs);
-
-/* 停下所有队列、收回 kick；返回时内核不再访问 guest 内存。没启动时什么都不做 */
-void vhost_net_stop(struct vhost_net *vn);
-
-/* 让前 rx_pairs 对在接收、其余的不接收，只涉及启动时交出去的队列。没启动时
- * 什么都不做 */
-int  vhost_net_set_rx(struct vhost_net *vn, unsigned rx_pairs);
-
-/* transport 的中断路由变了 */
-void vhost_net_irq_routing_changed(struct vhost_net *vn);
-
-/* 进程退出时调用，事件循环已经停止：停下并关闭所有实例 */
-void vhost_net_close(struct vhost_net *vn);
 
 #endif /* VMM_VHOST_NET_H */

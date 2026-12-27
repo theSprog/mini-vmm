@@ -26,10 +26,16 @@
  * 程序执行，这时内核不再记流表。装载程序要 CAP_BPF，没有时由 rss-fds=PROG:MAP 给出别的进程
  * 装好的，见 net/rss_steer.h。
  *
+ * 帧不经过本进程的后端（netdev_is_outside）有两种，这时上面三个动作都不发生，也没有逐帧的计数，
+ * 只有登记时声明 outside 的前端能用。
+ *
  * vhost=on：收发由内核的 vhost-net 直接在 TAP 队列和 guest 的 virtqueue 之间
- * 进行，前端把队列 fd 交给它（vhost/net.h）。这时后端不读 TAP、上面三个动作都
- * 不发生，也没有逐帧的计数；挂几个队列、offload、接收过滤仍由前端经本接口设在
- * TAP 上。只有登记时声明 vhost 的前端能用。
+ * 进行，前端把队列 fd 交给它（vhost/net.h）。挂几个队列、offload、
+ * 接收过滤仍由前端经本接口设在 TAP 上。
+ *
+ * vhost-user：收发由另一个进程直接在 guest 的 virtqueue 上进行（vhost/user_net.h），host 上没有
+ * 对应的接口，也就没有 fd。本接口只记下连接它的路径和队列数，设置队列数和 offload 都没有动作：
+ * 对方从 feature 协商和环的启停得知。
  *
  * 生命周期分两个阶段，和 --device 一致（见 devices/device.h）：
  *   解析阶段  netdev_parse 检查参数，只分配对象，不打开任何 fd；所有
@@ -123,7 +129,7 @@ struct netdev_frontend {
     /* 可选。netdev_close 关闭队列 fd 之前调用，I/O 线程已经停止。前端在这里
      * 停掉别的使用者（vhost-net） */
     void (*close)(void *opaque);
-    bool vhost;         /* vhost=on 时前端会把队列交给 vhost-net */
+    bool outside;       /* 前端会把自己的 virtqueue 交给本进程之外的处理方 */
     bool vnet_hdr;      /* 帧前面带 NETDEV_VNET_HDR_LEN 字节的 virtio 网络头 */
 };
 
@@ -217,6 +223,12 @@ void netdev_list_types(FILE *f);
  * 这里报。失败时已打印原因。 */
 int  netdev_link(struct vmm_device *devs, int nr_devs,
                  struct netdev *const *nets, int nr_nets);
+
+/* 帧在 guest 的 virtqueue 和本进程之外的处理方之间直接来往 */
+bool netdev_is_outside(const struct netdev *nd);
+
+/* 类型是 vhost-user 时，后端的 socket */
+const char *netdev_vhost_user_path(const struct netdev *nd);
 
 /* 前端 attach 时调用，netdev_open 之前。fe 被复制 */
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe,

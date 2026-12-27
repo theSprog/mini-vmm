@@ -168,7 +168,7 @@ MUTANTS = [
     netdev("pcap-goes-on-after-error", "after a torn record nothing can be appended",
            PCAP, "    close(p->fd);\n    p->fd = -1;\n}\n\nvoid pcap_frame", "}\n\nvoid pcap_frame"),
     netdev("pcap-with-vhost", "vhost=on takes the frames out of this process",
-           NETDEV, "    if (nd->vhost) {\n        vmm_err(\"--netdev %s: pcap=", "    if (0) {\n        vmm_err(\"--netdev %s: pcap="),
+           NETDEV, "    if (netdev_is_outside(nd)) {\n        vmm_err(\"--netdev %s: pcap=", "    if (0) {\n        vmm_err(\"--netdev %s: pcap="),
     netdev("pcap-microseconds", "the magic number tells the unit of the timestamps",
            PCAP, "0xa1b23c4d", "0xa1b2c3d4"),
 

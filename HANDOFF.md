@@ -85,6 +85,7 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 | vhost 前端、vhost-vdpa 后端、offloaded virtio 设备、call eventfd 在 irqfd 与中转之间切换 | `src/vhost/`、`src/virtio/virtio.c` 的 offloaded 分支、`src/pci/msi.c` 的 `msix_irqfd_changed` | `blog/50` |
 | vhost-net 后端、按队列 offload、改对数和 offload 时停接收的次序 | `src/vhost/net.c`、`src/virtio/net.c`、`src/net/netdev.c` 的 vhost 分支 | `blog/55` |
 | vhost-user 协议两端：front end 的停环次序与断开处理，back end 作为又一个 virtio transport | `src/vhost/user*.c`、`include/vhost/user*.h` | `blog/56` |
+| 网卡的收发队列在 VMM 之外：vhost-net 和 vhost-user 共用的操作表，按对数启用环，后端退出等于拔网线 | `include/virtio/net_handler.h`、`src/vhost/user_net.c`、`src/vhost/net.c`、`src/net/vhost_user.c` | `blog/82` |
 | virtio-fs：hiprio 与 request 队列的计数、tag、两侧页缓存的一致性 | `src/vhost/user_fs.c`、`src/virtio/fs_device.c`、`tools/guest/mapfile.c` | `blog/57` |
 | 内置文件服务端：host 目录的访问边界与 fd 账目、FUSE 编号和引用计数、同步执行与分批 | `include/fs/hostdir.h`、`src/fs/`、`src/virtio/fs.c` | `blog/58` |
 | virtio-9p：fid 的规则、与 virtio-fs 共用的 host 目录层和请求队列循环、写缓存下的追加 | `include/fs/p9_server.h`、`src/fs/p9_server.c`、`include/virtio/msgq.h`、`src/virtio/p9.c` | `blog/59` |

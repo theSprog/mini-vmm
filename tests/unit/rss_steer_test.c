@@ -220,7 +220,9 @@ static enum netdev_rx_result no_receive(void *opaque, unsigned qi, const uint8_t
 }
 
 /* 声明成 vhost 前端，事件循环就不读 TAP，由测试自己读每个队列 */
-static const struct netdev_frontend fe = { .receive = no_receive, .vhost = true, .vnet_hdr = true };
+static const struct netdev_frontend fe = {
+    .receive = no_receive, .outside = true, .vnet_hdr = true,
+};
 
 static struct netdev *tap_new(const char *extra)
 {

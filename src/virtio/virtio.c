@@ -32,7 +32,7 @@ static uint64_t offered(const struct virtio_dev *vd)
 {
     if (vd->offloaded)
         return vd->dev_features;
-    return vd->dev_features | CORE_FEATURES |
+    return vd->dev_features | (CORE_FEATURES & ~vd->core_features_off) |
            (vd->ring_packed ? FEATURE(VIRTIO_F_RING_PACKED) : 0);
 }
 

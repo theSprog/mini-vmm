@@ -45,7 +45,7 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. vhost-user-net → af-xdp
+1. af-xdp；vhost-user-net 只差 SPDK 那一条，装不装 SPDK 由用户决定
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
@@ -937,11 +937,11 @@ QEMU、passt 和很多虚拟交换机都会说同一种很小的协议：一条�
 
 依赖: net-stream, vhost-user-blk, virtio-net-mq · 参考: QEMU `docs/interop/vhost-user.rst`；`passt(1)`（`--vhost-user`）；Linux `drivers/vhost/net.c`（只作对照）
 
-- [ ] `--netdev vhost-user` 把 virtio-net 的收发队列交给 passt，控制队列仍由 VMM 处理，复用已有的 vhost-user 前端协议；校验和与分段的 offload 随网络头直接到达对方
-- [ ] 对方支持多个队列时按 guest 用的对数启停，每对各自工作；用 DPDK 的 `testpmd`（`net_vhost`）当对方验证
+- [x] `--netdev vhost-user` 把 virtio-net 的收发队列交给 passt，控制队列仍由 VMM 处理，复用已有的 vhost-user 前端协议；校验和与分段的 offload 随网络头直接到达对方
+- [x] 对方支持多个队列时按 guest 用的对数启停，每对各自工作；用 DPDK 的 `testpmd`（`net_vhost`）当对方验证
 - [ ] 同一份前端协议接上 SPDK 的 vhost target 当磁盘，guest 读写正确：前端不能只在自己写的后端和 passt 上成立
-- [ ] 对方进程崩溃时 VMM 给出明确的报错，guest 继续运行
-- [ ] 和 `stream` 接同一个 passt、vhost-net、QEMU 加 passt 对比吞吐、CPU 和 exit 次数，结论写进笔记
+- [x] 对方进程崩溃时 VMM 给出明确的报错，guest 继续运行
+- [x] 和 `stream` 接同一个 passt、vhost-net、QEMU 加 passt 对比吞吐、CPU 和 exit 次数，结论写进笔记
 
 ### af-xdp — 绕过内核协议栈收发
 

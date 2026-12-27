@@ -50,6 +50,7 @@
 #include "io/event_loop.h"
 #include "net/netdev.h"
 #include "vhost/net.h"
+#include "vhost/user_net.h"
 #include "vhost/vdpa.h"
 #include "virtio/bind.h"
 #include "virtio/net.h"
@@ -242,6 +243,14 @@ void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsign
 }
 void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
 { (void)nd; (void)fe; (void)opaque; }
+bool netdev_is_outside(const struct netdev *nd) { return nd->vhost; }
+const char *netdev_vhost_user_path(const struct netdev *nd) { (void)nd; abort(); }
+int vhost_user_net_open(struct vhost_user_net *u, const char *path, struct virtio_net *n,
+                        struct vmm_vm *vm, struct event_loop *loop)
+{
+    (void)u; (void)path; (void)n; (void)vm; (void)loop;
+    abort();
+}
 int netdev_rss_open(struct netdev *nd) { (void)nd; return VMM_OK; }
 int netdev_set_rss(struct netdev *nd, const struct rss_config *cfg)
 { (void)nd; (void)cfg; return VMM_OK; }
@@ -405,7 +414,7 @@ static int device_on(unsigned pairs, const int *fds)
     g_n.vd.mem.map = map;
     if (vhost_net_init(&g_vn, &g_n.vd, g_nd, fds, &g_vm, NULL) != VMM_OK)
         return VMM_ERR_SYS;
-    g_n.vhost = &g_vn;
+    g_n.handler = &g_vn.h;
     return virtio_init(&g_n.vd, &g_vm, NULL);
 }
 

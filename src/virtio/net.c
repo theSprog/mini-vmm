@@ -13,6 +13,7 @@
 #include "net/netdev.h"
 #include "net/rss.h"
 #include "vhost/net.h"
+#include "vhost/user_net.h"
 #include "vhost/vdpa.h"
 #include "virtio/net.h"
 #include "virtio/bind.h"
@@ -67,6 +68,12 @@ static unsigned tun_offloads(uint64_t guest)
     return t;
 }
 
+/* 收发队列在本进程之外时让前 pairs 对在接收。本进程处理时接收只看 n->pairs，没有别的要做 */
+static int outside_set_rx(struct virtio_net *n, unsigned pairs)
+{
+    return n->handler ? n->handler->ops->set_rx(n->handler, pairs) : VMM_OK;
+}
+
 /* guest 改了自己接受的 offload，TAP 跟着改。TAP 改不了时保持原样并返回错误；
  * 收到的每一帧仍按 guest_offloads 检查，所以两边短暂不一致也不会把 guest 不接受
  * 的帧交给它 */
@@ -74,10 +81,10 @@ static int set_guest_offloads(struct virtio_net *n, uint64_t offloads)
 {
     /* vhost-net 把 TAP 里的帧原样交给 guest，排着的帧可能用了要关掉的 offload，
      * 所以关掉之后、恢复接收之前把它们排空。没启动时停和恢复都不做事 */
-    bool drain = n->vhost && (n->guest_offloads & ~offloads);
+    bool drain = n->net->vhost && (n->guest_offloads & ~offloads);
     int r;
 
-    if (drain && vhost_net_set_rx(n->vhost, 0) != VMM_OK)
+    if (drain && outside_set_rx(n, 0) != VMM_OK)
         return VMM_ERR_SYS;
     r = netdev_set_offload(n->net, tun_offloads(offloads));
     if (r == VMM_OK) {
@@ -85,7 +92,7 @@ static int set_guest_offloads(struct virtio_net *n, uint64_t offloads)
         n->guest_offloads = offloads;
     }
     if (drain && ((r == VMM_OK && netdev_rx_drain(n->net) != VMM_OK) ||
-                  vhost_net_set_rx(n->vhost, n->pairs) != VMM_OK))
+                  outside_set_rx(n, n->pairs) != VMM_OK))
         return VMM_ERR_SYS;
     return r;
 }
@@ -502,7 +509,7 @@ static int tap_filter(struct virtio_net *n, const struct virtio_net_filter *f,
     uint8_t a[2 + 2 * VIRTIO_NET_MAC_TABLE][6];
     unsigned c = 0;
 
-    if (!n->vhost)
+    if (!n->net->vhost)
         return VMM_OK;
     if (!f->promisc && !f->uni_overflow) {
         memcpy(a[c++], mac, ETH_ALEN);
@@ -618,21 +625,21 @@ static uint8_t ctrl_offloads(struct virtio_net *n, uint8_t cmd, struct ctrl_read
 /* 改成用 v 对。TAP 先跟上，再改 pairs：pairs 一变，本进程的接收就只往前 pairs
  * 对放。TAP 改不了时两边都保持原来的对数。
  *
- * vhost-net 可能已经从要摘下的 TAP 队列预取了帧，先停它的接收，预取的帧退回 TAP、
- * 随着摘下一起清空，否则它们会在命令归还之后才进接收队列。增加时反过来，挂上之后
- * 才开始接收 */
+ * 队列在本进程之外处理时，对方可能手里已经有帧要放进多出来的接收队列（vhost-net 会从 TAP
+ * 预取），所以减少时先停它的接收，vhost-net 预取的帧退回 TAP、随着摘下一起清空，否则它们会在
+ * 命令归还之后才进接收队列。增加时反过来，挂上之后才开始接收 */
 static int set_pairs(struct virtio_net *n, unsigned v)
 {
     int r;
 
-    if (n->vhost && v < n->pairs && vhost_net_set_rx(n->vhost, v) != VMM_OK)
+    if (v < n->pairs && outside_set_rx(n, v) != VMM_OK)
         return VMM_ERR_SYS;
     r = netdev_set_queues(n->net, v);
     if (r == VMM_OK)
         n->pairs = v;
     else
         netdev_set_queues(n->net, n->pairs);
-    if (n->vhost && vhost_net_set_rx(n->vhost, n->pairs) != VMM_OK)
+    if (outside_set_rx(n, n->pairs) != VMM_OK)
         return VMM_ERR_SYS;
     return r;
 }
@@ -878,6 +885,9 @@ static bool net_accept_features(struct virtio_dev *vd, uint64_t f)
                               feature_deps[i].feature, feature_deps[i].requires);
             return false;
         }
+    if (n->handler && n->handler->ops->set_features &&
+        n->handler->ops->set_features(n->handler, f) != VMM_OK)
+        return false;
     /* 协商时 guest 接受的 offload 全部打开（spec 5.1.6.5.8.1）。TAP 设不上是 host
      * 的问题（原因已打印），拒绝协商让驱动报错，而不是让 guest 以为有 offload */
     if (set_guest_offloads(n, f & VIRTIO_NET_GUEST_OFFLOADS) != VMM_OK)
@@ -894,9 +904,9 @@ static void net_reset(struct virtio_dev *vd)
     struct virtio_net *n = (struct virtio_net *)vd;
     unsigned i;
 
-    /* 下面改 TAP 之前先停：返回之后内核不能再碰 guest 内存 */
-    if (n->vhost)
-        vhost_net_stop(n->vhost);
+    /* 下面改 TAP 之前先停：返回之后别人不能再碰 guest 内存 */
+    if (n->handler)
+        n->handler->ops->stop(n->handler);
     if (memcmp(n->cfg.mac, n->perm_mac, ETH_ALEN)) {
         memcpy(n->cfg.mac, n->perm_mac, ETH_ALEN);
         vd->config_generation++;
@@ -929,17 +939,17 @@ static void net_driver_ok(struct virtio_dev *vd)
 {
     struct virtio_net *n = (struct virtio_net *)vd;
 
-    if (n->vhost &&
-        vhost_net_start(n->vhost, n->mq ? n->max_pairs : 1, n->pairs) != VMM_OK)
-        virtio_device_error(vd, "vhost-net did not start");
+    if (n->handler &&
+        n->handler->ops->start(n->handler, n->mq ? n->max_pairs : 1, n->pairs) != VMM_OK)
+        virtio_device_error(vd, "whoever processes the queues did not take them");
 }
 
 static void net_irq_routing_changed(struct virtio_dev *vd)
 {
     struct virtio_net *n = (struct virtio_net *)vd;
 
-    if (n->vhost)
-        vhost_net_irq_routing_changed(n->vhost);
+    if (n->handler)
+        n->handler->ops->irq_routing_changed(n->handler);
 }
 
 static const struct virtio_dev_ops net_ops = {
@@ -955,8 +965,14 @@ void virtio_net_backend_close(void *opaque)
 {
     struct virtio_net *n = opaque;
 
-    if (n->vhost)
-        vhost_net_close(n->vhost);
+    if (n->handler && n->handler->ops->close)
+        n->handler->ops->close(n->handler);
+}
+
+void virtio_net_link_down(struct virtio_net *n)
+{
+    n->cfg.status &= ~htole16(VIRTIO_NET_S_LINK_UP);
+    virtio_config_changed(&n->vd);
 }
 
 void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
@@ -983,8 +999,8 @@ void virtio_net_init(struct virtio_net *n, const char *name, struct netdev *net,
     vd->config       = &n->cfg;
     /* 单队列时不提供 MQ，配置空间里也就没有 max_virtqueue_pairs（spec 5.1.4） */
     vd->config_len   = n->max_pairs > 1 ? VIRTIO_NET_CONFIG_LEN_MQ : VIRTIO_NET_CONFIG_LEN;
-    /* vhost=on 时收发队列由内核处理，启停和错误都在控制面上，不必分组 */
-    vd->nr_groups    = net->vhost ? 0 : n->max_pairs;
+    /* 收发队列在本进程之外处理时，启停和错误都在控制面上，不必分组 */
+    vd->nr_groups    = netdev_is_outside(net) ? 0 : n->max_pairs;
     for (i = 0; i < 2 * vd->nr_groups; i++)
         vd->queues[i].group = &vd->groups[i / 2];
     for (i = 0; i < n->max_pairs; i++)
@@ -1010,11 +1026,14 @@ void virtio_net_offer_rss(struct virtio_net *n, bool steer, bool report)
 /* ------------------------------------------------------------------ */
 
 /* vdpa= 时网卡整个由 vDPA 设备提供（vhost/vdpa.h），net 不用；vhost 只在 netdev
- * 的 vhost=on 时用 */
+ * 的 vhost=on 时用，user 只在 netdev 是 vhost-user 时用 */
 struct net_glue {
     struct virtio_bind bind;
     struct virtio_net  net;
-    struct vhost_net   vhost;
+    union {
+        struct vhost_net      vhost;
+        struct vhost_user_net user;
+    };
     uint8_t            mac[ETH_ALEN];
     bool               rss, hash;
     char              *vdpa_path;
@@ -1026,7 +1045,7 @@ static const struct netdev_frontend net_frontend = {
     .rx_batch_end = virtio_net_rx_batch_end,
     .tx_ready     = virtio_net_tx_ready,
     .close        = virtio_net_backend_close,
-    .vhost        = true,
+    .outside      = true,
     .vnet_hdr     = true,
 };
 
@@ -1080,25 +1099,32 @@ static int net_mmio_create(const struct opts *o, void **dev)
 static int net_check(const struct net_glue *d, const struct vmm_device *dev)
 {
     const char *name = d->bind.name, *id = dev->net->id;
+    bool outside = netdev_is_outside(dev->net);
+    const char *who = dev->net->vhost ? "vhost=on on" : "vhost-user as";
 
     if (dev->net->nr_queues > VIRTIO_NET_MAX_PAIRS) {
         vmm_err("%s: netdev %s has %u queues, at most %u queue pairs fit", name, id,
                 dev->net->nr_queues, VIRTIO_NET_MAX_PAIRS);
         return VMM_ERR_INVAL;
     }
-    if (dev->net->vhost && d->bind.packed) {
-        vmm_err("%s: packed=on does not work with vhost=on on netdev %s, vhost-net only "
-                "implements split virtqueues", name, id);
+    if (outside && d->bind.packed) {
+        vmm_err("%s: packed=on does not work with %s netdev %s, the queues are handed over as "
+                "split virtqueues", name, who, id);
         return VMM_ERR_INVAL;
     }
-    if (dev->net->vhost && dev->nr_iothreads) {
-        vmm_err("%s: iothreads= does not work with vhost=on on netdev %s, the kernel "
-                "processes the queues", name, id);
+    if (outside && dev->nr_iothreads) {
+        vmm_err("%s: iothreads= does not work with %s netdev %s, this process does not "
+                "process the queues", name, who, id);
         return VMM_ERR_INVAL;
     }
-    if (dev->net->vhost && d->hash) {
-        vmm_err("%s: hash=on does not work with vhost=on on netdev %s, vhost-net does not "
-                "fill in the hash", name, id);
+    if (outside && d->hash) {
+        vmm_err("%s: hash=on does not work with %s netdev %s, whoever processes the queues "
+                "does not fill in the hash", name, who, id);
+        return VMM_ERR_INVAL;
+    }
+    if (outside && !dev->net->vhost && d->rss) {
+        vmm_err("%s: rss=on does not work with vhost-user as netdev %s, the back end chooses "
+                "the queue of each packet", name, id);
         return VMM_ERR_INVAL;
     }
     if (d->rss && dev->net->nr_queues == 1) {
@@ -1131,10 +1157,14 @@ static int net_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
     netdev_set_loops(dev->net, dev->iothreads, dev->nr_iothreads);
     if (dev->net->vhost) {
         r = vhost_net_open(&d->vhost, &d->net.vd, dev->net, ctx->vm, ctx->loop);
-        if (r != VMM_OK)
-            return r;
-        d->net.vhost = &d->vhost;
+        d->net.handler = &d->vhost.h;
+    } else if (netdev_is_outside(dev->net)) {
+        r = vhost_user_net_open(&d->user, netdev_vhost_user_path(dev->net), &d->net, ctx->vm,
+                                ctx->loop);
+        d->net.handler = &d->user.h;
     }
+    if (r != VMM_OK)
+        return r;
     netdev_set_frontend(dev->net, &net_frontend, &d->net);
     /* 复位状态只用第一对，TAP 打开时就只挂第一个队列 */
     netdev_set_queues(dev->net, 1);

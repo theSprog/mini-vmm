@@ -1071,7 +1071,7 @@ static enum netdev_rx_result vh_receive(void *opaque, unsigned qi, const uint8_t
 }
 
 static const struct netdev_frontend vh_fe = {
-    .receive = vh_receive, .close = vh_close, .vhost = true, .vnet_hdr = true,
+    .receive = vh_receive, .close = vh_close, .outside = true, .vnet_hdr = true,
 };
 
 /* 目的地址 dst、标签 tag 的一帧从接口发出，进 TAP */

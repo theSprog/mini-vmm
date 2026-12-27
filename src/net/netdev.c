@@ -20,6 +20,7 @@ static const struct netdev_ops *const netdev_types[] = {
     &netdev_user_ops,
     &netdev_stream_ops,
     &netdev_dgram_ops,
+    &netdev_vhost_user_ops,
 };
 
 #define NR_TYPES  (sizeof(netdev_types) / sizeof(netdev_types[0]))
@@ -31,9 +32,10 @@ void netdev_list_types(FILE *f)
     fprintf(f, "Available --netdev types:\n");
     for (i = 0; i < NR_TYPES; i++)
         fprintf(f, "  %-12s %s\n", netdev_types[i]->type, netdev_types[i]->help);
-    fprintf(f, "Every type takes pcap=FILE, which records the frames for tcpdump or Wireshark,\n"
-               "and the properties of a bad link in both directions: loss, duplicate, corrupt and "
-               "reorder\n(percent), delay (ms), rate (Mbit/s), queue (frames), seed\n");
+    fprintf(f, "Every type whose frames pass this process takes pcap=FILE, which records them for\n"
+               "tcpdump or Wireshark, and the properties of a bad link in both directions: loss,\n"
+               "duplicate, corrupt and reorder (percent), delay (ms), rate (Mbit/s), queue (frames), "
+               "seed\n");
 }
 
 static const struct netdev_ops *find_type(const char *arg, const char *type)
@@ -51,6 +53,11 @@ static const struct netdev_ops *find_type(const char *arg, const char *type)
     return NULL;
 }
 
+bool netdev_is_outside(const struct netdev *nd)
+{
+    return nd->vhost || !nd->ops->open;
+}
+
 /* 公共部分的 pcap=。放在类型自己的属性之后，因为要看 vhost= */
 static int parse_pcap(struct netdev *nd, const struct opts *o)
 {
@@ -63,23 +70,24 @@ static int parse_pcap(struct netdev *nd, const struct opts *o)
                 sizeof(nd->pcap_path) - 1);
         return VMM_ERR_INVAL;
     }
-    if (nd->vhost) {
-        vmm_err("--netdev %s: pcap= does not work with vhost=on, the frames do not pass "
-                "this process; run tcpdump on the interface instead", nd->arg);
+    if (netdev_is_outside(nd)) {
+        vmm_err("--netdev %s: pcap= does not work with %s, the frames do not pass this process; "
+                "%s instead", nd->arg, nd->vhost ? "vhost=on" : nd->ops->type,
+                nd->vhost ? "run tcpdump on the interface" : "let the back end record them");
         return VMM_ERR_INVAL;
     }
     memcpy(nd->pcap_path, path, strlen(path) + 1);
     return VMM_OK;
 }
 
-/* 坏线路的每一帧都要是线上真实的一帧：vhost 不经过本进程，多个队列就不是一条线了 */
+/* 坏线路的每一帧都要是线上真实的一帧：交给别的处理方的帧不经过本进程，多个队列就不是一条线了 */
 static int parse_link(struct netdev *nd, const struct opts *o)
 {
     if (link_parse(o, &nd->link, &nd->has_link) != VMM_OK)
         return VMM_ERR_INVAL;
-    if (nd->has_link && (nd->vhost || nd->nr_queues > 1)) {
-        vmm_err("--netdev %s: the properties of a bad link work neither with vhost=on nor with "
-                "several queues", nd->arg);
+    if (nd->has_link && (netdev_is_outside(nd) || nd->nr_queues > 1)) {
+        vmm_err("--netdev %s: the properties of a bad link work neither with vhost=on or "
+                "vhost-user nor with several queues", nd->arg);
         return VMM_ERR_INVAL;
     }
     return VMM_OK;
@@ -432,11 +440,13 @@ int netdev_open(struct netdev *nd, struct event_loop *loop)
         vmm_err("netdev %s: opened without a frontend", nd->id);
         return VMM_ERR_INVAL;
     }
-    if (nd->vhost && !nd->fe.vhost) {
-        vmm_err("netdev %s: vhost=on needs a virtio NIC, vhost-net only speaks virtqueues",
-                nd->id);
+    if (netdev_is_outside(nd) && !nd->fe.outside) {
+        vmm_err("netdev %s: %s needs a virtio NIC, the other side only speaks virtqueues", nd->id,
+                nd->vhost ? "vhost=on" : nd->ops->type);
         return VMM_ERR_INVAL;
     }
+    if (!nd->ops->open)
+        return VMM_OK;
     for (i = 0; i < nd->nr_queues; i++)
         if (!nd->q[i].loop)
             nd->q[i].loop = loop;

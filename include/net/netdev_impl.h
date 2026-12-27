@@ -25,7 +25,8 @@ struct netdev_ops {
     /* 读自己的属性，只检查和记录。失败时已打印原因，nd 由调用方释放 */
     int  (*parse)(struct netdev *nd, const struct opts *o);
     /* 打开 nd->nr_queues 个队列，fd 依次放进 fds，全部挂着，offload 全关。nd->fe 和每个队列的
-     * loop 已设好。失败时已打印原因，不留下打开的 fd */
+     * loop 已设好。失败时已打印原因，不留下打开的 fd。
+     * NULL 表示帧不经过本进程，也就没有 fd，下面几个都不会调用，set_offload 除外 */
     int  (*open)(struct netdev *nd, int *fds);
     /* 挂上或摘下一个队列。失败时已打印原因 */
     int  (*set_queue)(struct netdev *nd, unsigned qi, bool attach);
@@ -40,5 +41,6 @@ extern const struct netdev_ops netdev_tap_ops;
 extern const struct netdev_ops netdev_user_ops;
 extern const struct netdev_ops netdev_stream_ops;
 extern const struct netdev_ops netdev_dgram_ops;
+extern const struct netdev_ops netdev_vhost_user_ops;
 
 #endif /* NET_NETDEV_IMPL_H */
