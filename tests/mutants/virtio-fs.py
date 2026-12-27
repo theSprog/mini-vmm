@@ -4,7 +4,7 @@
 # 判据是 OASIS VirtIO 的 File System Device（队列布局、配置空间）。协议部分和
 # vhost-user 磁盘共用，这里只变异文件系统特有的：专用队列的计数、配置空间、胶水。
 
-U = "src/vhost/user.c"
+U = "src/vhost/user_dev.c"
 FS = "src/vhost/user_fs.c"
 CFG = "src/virtio/fs_config.c"
 CFGH = "include/virtio/fs_config.h"
@@ -19,7 +19,7 @@ def m(name, breaks, file, old, new, **how):
 
 MUTANTS = [
     m("fixed-queues-not-added", "the hiprio queue comes on top of a queue per vCPU", U,
-      "vu->vd.nr_queues = fixed + want;", "vu->vd.nr_queues = want;", tests=TF),
+      "d->vd.nr_queues = fixed + want;", "d->vd.nr_queues = want;", tests=TF),
     m("fixed-queues-not-reserved", "hiprio takes one of the back end's queues", U,
       "    max -= fixed;\n", "", tests=TF),
     m("hiprio-alone-accepted", "a file system needs a request queue", U,

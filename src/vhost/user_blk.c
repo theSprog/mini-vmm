@@ -24,12 +24,12 @@ static const struct vhost_user_class blk_class = {
 int vhost_user_blk_open(struct vhost_user_blk *b, const char *path, unsigned nr_queues,
                         const char *name, struct vmm_vm *vm, struct event_loop *loop)
 {
-    int r = vhost_user_open(&b->vu, path, &blk_class, nr_queues, &b->cfg, name, vm, loop);
+    int r = vhost_user_dev_open(&b->dev, path, &blk_class, nr_queues, &b->cfg, name, vm, loop);
 
     if (r != VMM_OK)
         return r;
-    b->cfg.num_queues = htole16((uint16_t)b->vu.vd.nr_queues);
+    b->cfg.num_queues = htole16((uint16_t)b->dev.vd.nr_queues);
     vmm_info("%s: %llu sectors%s", name, (unsigned long long)le64toh(b->cfg.capacity),
-             b->vu.vd.dev_features & FEATURE(VIRTIO_BLK_F_RO) ? ", read-only" : "");
+             b->dev.vd.dev_features & FEATURE(VIRTIO_BLK_F_RO) ? ", read-only" : "");
     return VMM_OK;
 }

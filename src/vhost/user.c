@@ -30,11 +30,6 @@
 /* 停环时查看 used.idx 的间隔 */
 #define DRAIN_POLL_MS 1
 
-static struct vhost_user *to_vu(struct virtio_dev *vd)
-{
-    return (struct vhost_user *)vd;
-}
-
 /* ------------------------------------------------------------------ */
 /* 环里的进度                                                          */
 /* ------------------------------------------------------------------ */
@@ -57,7 +52,7 @@ static unsigned outstanding(const struct vhost_user *vu)
 {
     unsigned qi, n = 0;
 
-    for (qi = 0; qi < vu->vd.nr_queues; qi++)
+    for (qi = 0; qi < vu->vd->nr_queues; qi++)
         if (vu->ring[qi].started)
             n += ring_pending(&vu->ring[qi], load_idx(vu->ring[qi].avail_idx));
     return n;
@@ -72,7 +67,7 @@ static unsigned outstanding(const struct vhost_user *vu)
 __attribute__((format(printf, 2, 3)))
 static void lose_backend(struct vhost_user *vu, const char *fmt, ...)
 {
-    char why[160];
+    char why[160], count[48] = "";
     va_list ap;
 
     if (vu->dead)
@@ -82,10 +77,12 @@ static void lose_backend(struct vhost_user *vu, const char *fmt, ...)
     vsnprintf(why, sizeof(why), fmt, ap);
     va_end(ap);
     shutdown(vu->sock, SHUT_RDWR);
-    vmm_err("%s: lost the vhost-user back end %s (pid %d): %s; %u requests were outstanding",
-            vu->vd.name, vu->path, (int)vu->pid, why, outstanding(vu));
-    if (vu->vd.transport)
-        virtio_device_error(&vu->vd, "the vhost-user back end is gone");
+    if (vu->completes)
+        snprintf(count, sizeof(count), "; %u requests were outstanding", outstanding(vu));
+    vmm_err("%s: lost the vhost-user back end %s (pid %d): %s%s", vu->vd->name, vu->path,
+            (int)vu->pid, why, count);
+    if (vu->vd->transport)
+        vu->lost(vu);
 }
 
 static void still_waiting(void *opaque)
@@ -96,7 +93,7 @@ static void still_waiting(void *opaque)
         return;
     vu->slow_warned = true;
     vmm_warn("%s: the vhost-user back end %s (pid %d) has not answered %s for %d s, "
-             "still waiting", vu->vd.name, vu->path, (int)vu->pid,
+             "still waiting", vu->vd->name, vu->path, (int)vu->pid,
              vhost_user_request_str(vu->waiting), SLOW_WARN_S);
 }
 
@@ -141,7 +138,7 @@ static int get(struct vhost_user *vu, struct vhost_user_msg *m, uint32_t reply_s
 
     if (r == VMM_OK && m->hdr.size != reply_size) {
         vmm_err("%s: the vhost-user back end %s answered %s with %u bytes, expected %u",
-                vu->vd.name, vu->path, vhost_user_request_str(req), m->hdr.size, reply_size);
+                vu->vd->name, vu->path, vhost_user_request_str(req), m->hdr.size, reply_size);
         return VMM_ERR_INVAL;
     }
     return r;
@@ -165,7 +162,7 @@ static int set(struct vhost_user *vu, struct vhost_user_msg *m)
     m->hdr.flags |= VHOST_USER_NEED_REPLY;
     r = get(vu, m, sizeof(m->u64));
     if (r == VMM_OK && m->u64) {
-        vmm_err("%s: the vhost-user back end %s refused %s (%llu)", vu->vd.name, vu->path,
+        vmm_err("%s: the vhost-user back end %s refused %s (%llu)", vu->vd->name, vu->path,
                 vhost_user_request_str(req), (unsigned long long)m->u64);
         return VMM_ERR_INVAL;
     }
@@ -202,7 +199,7 @@ static int set_vring_fd(struct vhost_user *vu, uint32_t req, unsigned index, int
 
 static int ring_set_call(struct vhost_call *c, int fd)
 {
-    return set_vring_fd(to_vu(c->vd), VHOST_USER_SET_VRING_CALL, c->qi, fd);
+    return set_vring_fd(((struct vhost_user_ring *)c)->vu, VHOST_USER_SET_VRING_CALL, c->qi, fd);
 }
 
 /* ------------------------------------------------------------------ */
@@ -215,12 +212,26 @@ static void signal_fd(const struct vhost_user *vu, int fd)
 
     /* EAGAIN 是计数已到上限：对方本来就会被唤醒 */
     if (write(fd, &one, sizeof(one)) != sizeof(one) && errno != EAGAIN)
-        vmm_err("%s: write(eventfd) failed: %s", vu->vd.name, strerror(errno));
+        vmm_err("%s: write(eventfd) failed: %s", vu->vd->name, strerror(errno));
 }
 
-static int ring_start(struct vhost_user *vu, unsigned qi)
+static int ring_enable(struct vhost_user *vu, unsigned qi, bool on)
 {
-    const struct virtio_queue *q = &vu->vd.queues[qi];
+    int r = set_vring(vu, VHOST_USER_SET_VRING_ENABLE, qi, on);
+
+    if (r == VMM_OK)
+        vu->ring[qi].enabled = on;
+    return r;
+}
+
+int vhost_user_ring_enable(struct vhost_user *vu, unsigned qi, bool on)
+{
+    return vu->ring[qi].enabled == on ? VMM_OK : ring_enable(vu, qi, on);
+}
+
+int vhost_user_ring_start(struct vhost_user *vu, unsigned qi, bool enable)
+{
+    const struct virtio_queue *q = &vu->vd->queues[qi];
     struct vhost_user_ring *r = &vu->ring[qi];
     struct vhost_user_msg m = { .hdr = { .request = VHOST_USER_SET_VRING_ADDR,
                                          .size = sizeof(m.addr) } };
@@ -244,12 +255,12 @@ static int ring_start(struct vhost_user *vu, unsigned qi)
         set(vu, &m) != VMM_OK ||
         vhost_call_sync(&r->call) != VMM_OK ||
         set_vring_fd(vu, VHOST_USER_SET_VRING_ERR, qi, r->err_fd) != VMM_OK ||
-        set_vring(vu, VHOST_USER_SET_VRING_ENABLE, qi, 1) != VMM_OK ||
+        ring_enable(vu, qi, enable) != VMM_OK ||
         /* 后端收到 KICK 就开始处理，所以放在最后 */
         set_vring_fd(vu, VHOST_USER_SET_VRING_KICK, qi, q->kick_fd) != VMM_OK)
         return VMM_ERR_SYS;
     r->started = true;
-    vmm_dbg("%s: ring %u handed to the back end, size %u", vu->vd.name, qi, q->size);
+    vmm_dbg("%s: ring %u handed to the back end, size %u", vu->vd->name, qi, q->size);
     return VMM_OK;
 }
 
@@ -274,7 +285,7 @@ static void ring_drain(struct vhost_user *vu, unsigned qi)
 
     if (!n)
         return;
-    signal_fd(vu, vu->vd.queues[qi].kick_fd);
+    signal_fd(vu, vu->vd->queues[qi].kick_fd);
     clock_gettime(CLOCK_MONOTONIC, &t0);
     while (ring_pending(r, avail)) {
         if (poll(p, 2, DRAIN_POLL_MS) > 0) {
@@ -285,14 +296,14 @@ static void ring_drain(struct vhost_user *vu, unsigned qi)
         if (!warned && since(&t0) > SLOW_WARN_S) {
             warned = true;
             vmm_warn("%s: ring %u: the vhost-user back end %s (pid %d) has not finished %u "
-                     "requests in %d s, still waiting", vu->vd.name, qi, vu->path,
+                     "requests in %d s, still waiting", vu->vd->name, qi, vu->path,
                      (int)vu->pid, ring_pending(r, avail), SLOW_WARN_S);
         }
     }
-    vmm_dbg("%s: ring %u: the back end finished the last %u requests", vu->vd.name, qi, n);
+    vmm_dbg("%s: ring %u: the back end finished the last %u requests", vu->vd->name, qi, n);
 }
 
-static void ring_stop(struct vhost_user *vu, unsigned qi)
+void vhost_user_ring_stop(struct vhost_user *vu, unsigned qi)
 {
     struct vhost_user_ring *r = &vu->ring[qi];
     struct vhost_user_msg m = {
@@ -302,69 +313,31 @@ static void ring_stop(struct vhost_user *vu, unsigned qi)
 
     if (!r->started)
         return;
-    if (!vu->dead && !r->failed)
+    if (vu->completes && !vu->dead && !r->failed)
         ring_drain(vu, qi);
     /* 停不下来时没有补救办法，日志已经记下 */
     if (!vu->dead)
         get(vu, &m, sizeof(m.state));
     r->started = false;
     /* 停下之后不会再有新的错误；留着的计数属于这一次启动 */
-    vhost_eventfd_read(r->err_fd, vu->vd.name);
+    vhost_eventfd_read(r->err_fd, vu->vd->name);
 }
 
-/* ------------------------------------------------------------------ */
-/* virtio_dev_ops                                                      */
-/* ------------------------------------------------------------------ */
-
-static bool vu_accept_features(struct virtio_dev *vd, uint64_t features)
+void vhost_user_irq_routing_changed(struct vhost_user *vu)
 {
-    struct vhost_user *vu = to_vu(vd);
+    unsigned qi;
 
-    if (vu->dead) {
-        vmm_guest_warn("%s: FEATURES_OK refused: the vhost-user back end %s is gone", vd->name,
-                       vu->path);
-        return false;
-    }
+    for (qi = 0; qi < vu->vd->nr_queues; qi++)
+        if (vu->ring[qi].started)
+            vhost_call_sync(&vu->ring[qi].call);
+}
+
+int vhost_user_set_features(struct vhost_user *vu, uint64_t features)
+{
     /* 不确认 PROTOCOL_FEATURES 时后端把所有环当成已启用，不等 SET_VRING_ENABLE */
     return set_u64(vu, VHOST_USER_SET_FEATURES,
-                   features | BIT(VHOST_USER_F_PROTOCOL_FEATURES)) == VMM_OK;
+                   features | BIT(VHOST_USER_F_PROTOCOL_FEATURES));
 }
-
-static void vu_driver_ok(struct virtio_dev *vd)
-{
-    struct vhost_user *vu = to_vu(vd);
-    unsigned qi;
-
-    for (qi = 0; qi < vd->nr_queues; qi++)
-        if (vd->queues[qi].enabled && ring_start(vu, qi) != VMM_OK) {
-            virtio_device_error(vd, "the vhost-user back end did not take a ring");
-            return;
-        }
-}
-
-static void vu_reset(struct virtio_dev *vd)
-{
-    unsigned qi;
-
-    for (qi = 0; qi < vd->nr_queues; qi++)
-        ring_stop(to_vu(vd), qi);
-}
-
-static void vu_irq_routing_changed(struct virtio_dev *vd)
-{
-    unsigned qi;
-
-    for (qi = 0; qi < vd->nr_queues; qi++)
-        if (to_vu(vd)->ring[qi].started)
-            vhost_call_sync(&to_vu(vd)->ring[qi].call);
-}
-
-static const struct virtio_dev_ops vu_ops = {
-    .accept_features     = vu_accept_features,
-    .driver_ok           = vu_driver_ok,
-    .reset               = vu_reset,
-    .irq_routing_changed = vu_irq_routing_changed,
-};
 
 /* ------------------------------------------------------------------ */
 /* I/O 线程上的事件                                                    */
@@ -376,12 +349,12 @@ static void sock_event(void *opaque, int fd, uint32_t events)
     struct vhost_user *vu = opaque;
 
     (void)events;
-    lock_take(&vu->vd.vm->io_lock);
+    lock_take(&vu->vd->vm->io_lock);
     lose_backend(vu, "it closed the connection");
-    evl_del(vu->vd.loop, fd);
+    evl_del(vu->vd->loop, fd);
     close(fd);
     vu->sock = -1;
-    lock_release(&vu->vd.vm->io_lock);
+    lock_release(&vu->vd->vm->io_lock);
 }
 
 static void ring_err_event(void *opaque, int fd, uint32_t events)
@@ -408,10 +381,10 @@ static void ring_err_event(void *opaque, int fd, uint32_t events)
 /* 打开                                                                */
 /* ------------------------------------------------------------------ */
 
-static int negotiate(struct vhost_user *vu, const struct vhost_user_class *cls)
+static int negotiate(struct vhost_user *vu, bool with_config)
 {
     uint64_t need = BIT(VHOST_USER_PROTOCOL_F_REPLY_ACK) |
-                    (cls->backend_config ? BIT(VHOST_USER_PROTOCOL_F_CONFIG) : 0);
+                    (with_config ? BIT(VHOST_USER_PROTOCOL_F_CONFIG) : 0);
     uint64_t want = BIT(VHOST_USER_F_PROTOCOL_FEATURES) | BIT(VIRTIO_F_VERSION_1);
     struct vhost_user_msg m = { .hdr = { .request = VHOST_USER_SET_PROTOCOL_FEATURES,
                                          .size = sizeof(m.u64) } };
@@ -421,7 +394,7 @@ static int negotiate(struct vhost_user *vu, const struct vhost_user_class *cls)
         return VMM_ERR_SYS;
     if ((vu->features & want) != want) {
         vmm_err("%s: the vhost-user back end %s offers features 0x%llx, "
-                "VERSION_1 and PROTOCOL_FEATURES (0x%llx) are required", vu->vd.name, vu->path,
+                "VERSION_1 and PROTOCOL_FEATURES (0x%llx) are required", vu->vd->name, vu->path,
                 (unsigned long long)vu->features, (unsigned long long)want);
         return VMM_ERR_INVAL;
     }
@@ -429,9 +402,9 @@ static int negotiate(struct vhost_user *vu, const struct vhost_user_class *cls)
         return VMM_ERR_SYS;
     if ((have & need) != need) {
         vmm_err("%s: the vhost-user back end %s offers protocol features 0x%llx, "
-                "0x%llx (REPLY_ACK%s) are required", vu->vd.name, vu->path,
+                "0x%llx (REPLY_ACK%s) are required", vu->vd->name, vu->path,
                 (unsigned long long)have, (unsigned long long)need,
-                cls->backend_config ? ", CONFIG" : "");
+                with_config ? ", CONFIG" : "");
         return VMM_ERR_INVAL;
     }
     vu->protocol = need | (have & BIT(VHOST_USER_PROTOCOL_F_MQ));
@@ -445,33 +418,14 @@ static int negotiate(struct vhost_user *vu, const struct vhost_user_class *cls)
     return set(vu, &m);
 }
 
-static int choose_queues(struct vhost_user *vu, unsigned fixed, unsigned want, unsigned nr_vcpus)
+int vhost_user_max_queues(struct vhost_user *vu, uint64_t *max)
 {
-    uint64_t max = 1;
-
-    if ((vu->protocol & BIT(VHOST_USER_PROTOCOL_F_MQ)) &&
-        get_u64(vu, VHOST_USER_GET_QUEUE_NUM, &max) != VMM_OK)
-        return VMM_ERR_SYS;
-    if (max <= fixed) {
-        vmm_err("%s: the vhost-user back end %s has %llu queues, the device needs at least %u",
-                vu->vd.name, vu->path, (unsigned long long)max, fixed + 1);
-        return VMM_ERR_INVAL;
-    }
-    if (max > VIRTIO_MAX_QUEUES)
-        max = VIRTIO_MAX_QUEUES;
-    max -= fixed;
-    if (want > max) {
-        vmm_err("%s: %u queues requested, the vhost-user back end %s has %llu", vu->vd.name,
-                want, vu->path, (unsigned long long)max);
-        return VMM_ERR_INVAL;
-    }
-    if (!want)
-        want = nr_vcpus < max ? nr_vcpus : (unsigned)max;
-    vu->vd.nr_queues = fixed + want;
-    return VMM_OK;
+    *max = 1;
+    return vu->protocol & BIT(VHOST_USER_PROTOCOL_F_MQ)
+               ? get_u64(vu, VHOST_USER_GET_QUEUE_NUM, max) : VMM_OK;
 }
 
-static int read_config(struct vhost_user *vu, void *config, unsigned len)
+int vhost_user_read_config(struct vhost_user *vu, void *config, unsigned len)
 {
     uint32_t size = (uint32_t)offsetof(struct vhost_user_config, data) + len;
     struct vhost_user_msg m = {
@@ -492,10 +446,10 @@ static int share_memory(struct vhost_user *vu, struct vmm_vm *vm)
     const struct vmm_mem_slot *s;
     struct vhost_user_msg m = { .hdr.request = VHOST_USER_SET_MEM_TABLE };
 
-    mem_share_layout(vm, vu->vd.name);
+    mem_share_layout(vm, vu->vd->name);
     for (s = mem_next_slot(vm, 0); s; s = mem_next_slot(vm, s->gpa + s->size)) {
         if (m.nr_fds == VHOST_USER_MAX_REGIONS) {
-            vmm_err("%s: guest memory has more than %u regions", vu->vd.name,
+            vmm_err("%s: guest memory has more than %u regions", vu->vd->name,
                     VHOST_USER_MAX_REGIONS);
             return VMM_ERR_INVAL;
         }
@@ -518,10 +472,11 @@ static int ring_init(struct vhost_user *vu, unsigned qi, struct event_loop *loop
     struct vhost_user_ring *r = &vu->ring[qi];
     int ret;
 
-    r->call = (struct vhost_call){ .vd = &vu->vd, .qi = qi, .set_call = ring_set_call };
+    r->vu = vu;
+    r->call = (struct vhost_call){ .vd = vu->vd, .qi = qi, .set_call = ring_set_call };
     r->err_fd = eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC);
     if (r->err_fd < 0) {
-        vmm_err("%s: eventfd failed: %s", vu->vd.name, strerror(errno));
+        vmm_err("%s: eventfd failed: %s", vu->vd->name, strerror(errno));
         return VMM_ERR_SYS;
     }
     ret = evl_add(loop, r->err_fd, EPOLLIN, ring_err_event, r);
@@ -535,51 +490,6 @@ static pid_t peer_pid(int sock)
     socklen_t len = sizeof(cred);
 
     return getsockopt(sock, SOL_SOCKET, SO_PEERCRED, &cred, &len) == 0 ? cred.pid : 0;
-}
-
-int vhost_user_init(struct vhost_user *vu, int sock, const char *path,
-                    const struct vhost_user_class *cls, unsigned nr_queues, void *config,
-                    const char *name, struct vmm_vm *vm, struct event_loop *loop)
-{
-    struct timeval tick = { .tv_sec = SLOW_WARN_S };
-    struct virtio_dev *vd = &vu->vd;
-    unsigned qi;
-    int r;
-
-    vu->path = strdup(path);
-    if (!vu->path)
-        return VMM_ERR_NOMEM;
-    vu->sock       = sock;
-    vu->pid        = peer_pid(sock);
-    vd->name       = name;
-    vd->device_id  = cls->device_id;
-    vd->ops        = &vu_ops;
-    vd->offloaded  = true;
-    vd->queue_size = cls->queue_size;
-    vd->config     = config;
-    vd->config_len = cls->config_len;
-    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &tick, sizeof(tick)) != 0) {
-        vmm_err("%s: setsockopt(SO_RCVTIMEO) failed: %s", name, strerror(errno));
-        return VMM_ERR_SYS;
-    }
-    r = negotiate(vu, cls);
-    if (r == VMM_OK)
-        r = choose_queues(vu, cls->fixed_queues, nr_queues, (unsigned)vm->nr_vcpus);
-    if (r == VMM_OK && cls->backend_config)
-        r = read_config(vu, config, cls->config_len);
-    if (r == VMM_OK)
-        r = share_memory(vu, vm);
-    for (qi = 0; qi < vd->nr_queues && r == VMM_OK; qi++)
-        r = ring_init(vu, qi, loop);
-    if (r == VMM_OK)
-        r = evl_add(loop, sock, EPOLLRDHUP, sock_event, vu);
-    if (r != VMM_OK)
-        return r;
-    vd->dev_features = vu->features & (cls->features | VHOST_RING_FEATURES);
-    vmm_info("%s: vhost-user back end %s (pid %d), features 0x%llx (offered 0x%llx), "
-             "%u queues of %u", name, path, (int)vu->pid, (unsigned long long)vu->features,
-             (unsigned long long)vd->dev_features, vd->nr_queues, vd->queue_size);
-    return VMM_OK;
 }
 
 static int connect_to(const char *path, const char *name)
@@ -607,22 +517,52 @@ static int connect_to(const char *path, const char *name)
     return sock;
 }
 
-int vhost_user_open(struct vhost_user *vu, const char *path, const struct vhost_user_class *cls,
-                    unsigned nr_queues, void *config, const char *name, struct vmm_vm *vm,
-                    struct event_loop *loop)
+void vhost_user_disconnect(struct vhost_user *vu)
 {
-    int sock, r;
+    if (vu->sock >= 0)
+        close(vu->sock);
+    vu->sock = -1;
+}
 
+int vhost_user_connect(struct vhost_user *vu, const char *path, struct vmm_vm *vm,
+                       bool with_config)
+{
+    struct timeval tick = { .tv_sec = SLOW_WARN_S };
+    int r;
+
+    vu->sock = -1;
     if (vm->mem.ram_fd < 0) {
         vmm_err("%s: a vhost-user device needs guest RAM in shared memory (--mem-backend "
-                "memfd): the back-end process maps guest RAM through its fd", name);
+                "memfd): the back-end process maps guest RAM through its fd", vu->vd->name);
         return VMM_ERR_INVAL;
     }
-    sock = connect_to(path, name);
-    if (sock < 0)
+    vu->sock = connect_to(path, vu->vd->name);
+    if (vu->sock < 0)
         return VMM_ERR_SYS;
-    r = vhost_user_init(vu, sock, path, cls, nr_queues, config, name, vm, loop);
+    vu->path = strdup(path);
+    if (!vu->path) {
+        vhost_user_disconnect(vu);
+        return VMM_ERR_NOMEM;
+    }
+    vu->pid = peer_pid(vu->sock);
+    if (setsockopt(vu->sock, SOL_SOCKET, SO_RCVTIMEO, &tick, sizeof(tick)) != 0) {
+        vmm_err("%s: setsockopt(SO_RCVTIMEO) failed: %s", vu->vd->name, strerror(errno));
+        r = VMM_ERR_SYS;
+    } else {
+        r = negotiate(vu, with_config);
+    }
     if (r != VMM_OK)
-        close(sock);
+        vhost_user_disconnect(vu);
     return r;
+}
+
+int vhost_user_attach(struct vhost_user *vu, unsigned nr_rings, struct vmm_vm *vm,
+                      struct event_loop *loop)
+{
+    int r = share_memory(vu, vm);
+    unsigned qi;
+
+    for (qi = 0; qi < nr_rings && r == VMM_OK; qi++)
+        r = ring_init(vu, qi, loop);
+    return r != VMM_OK ? r : evl_add(loop, vu->sock, EPOLLRDHUP, sock_event, vu);
 }

@@ -1,6 +1,6 @@
 /* include/vhost/user_blk.h — 由 vhost-user 后端进程提供的 virtio 磁盘
  *
- * 协议全在 vhost/user.h，这里只有磁盘这一种设备特有的部分：可以提供哪些
+ * 协议和队列全在 vhost/user_dev.h，这里只有磁盘这一种设备特有的部分：可以提供哪些
  * feature，以及配置空间里要改的一个字段。
  *
  * 配置空间由后端给，打开时读一次。num_queues 换成本设备实际的队列数，因为后端
@@ -16,14 +16,14 @@
 
 #include <linux/virtio_blk.h>
 
-#include "vhost/user.h"
+#include "vhost/user_dev.h"
 
 struct vhost_user_blk {
-    struct vhost_user        vu;
+    struct vhost_user_dev    dev;
     struct virtio_blk_config cfg;
 };
 
-/* 参数和失败时的约定见 vhost_user_open。b 已清零 */
+/* 参数和失败时的约定见 vhost_user_dev_open。b 已清零 */
 int vhost_user_blk_open(struct vhost_user_blk *b, const char *path, unsigned nr_queues,
                         const char *name, struct vmm_vm *vm, struct event_loop *loop);
 

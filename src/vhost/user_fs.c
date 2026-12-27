@@ -15,9 +15,9 @@ static const struct vhost_user_class fs_class = {
 int vhost_user_fs_open(struct vhost_user_fs *f, const char *path, const char *name,
                        struct vmm_vm *vm, struct event_loop *loop)
 {
-    int r = vhost_user_open(&f->vu, path, &fs_class, 0, &f->cfg, name, vm, loop);
+    int r = vhost_user_dev_open(&f->dev, path, &fs_class, 0, &f->cfg, name, vm, loop);
 
     if (r == VMM_OK)
-        virtio_fs_set_queues(&f->cfg, f->vu.vd.nr_queues, name);
+        virtio_fs_set_queues(&f->cfg, f->dev.vd.nr_queues, name);
     return r;
 }

@@ -77,7 +77,7 @@ static int fs_mmio_create(const struct opts *o, void **dev)
 static int fs_attach(const struct vmm_device *dev, const struct vmm_attach_ctx *ctx)
 {
     struct fs_glue *d = dev->dev;
-    struct virtio_dev *vd = d->vhost_user ? &d->user.vu.vd : &d->fs.vd;
+    struct virtio_dev *vd = d->vhost_user ? &d->user.dev.vd : &d->fs.vd;
     int r;
 
     if (d->vhost_user)

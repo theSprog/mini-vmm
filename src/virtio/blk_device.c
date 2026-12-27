@@ -116,7 +116,7 @@ static int blk_attach(const struct vmm_device *dev, const struct vmm_attach_ctx 
         r = vdpa_dev_open(&d->vdpa, d->vdpa_path, VIRTIO_ID_BLOCK, d->bind.name,
                           ctx->vm, ctx->loop);
     } else if (d->user_path) {
-        vd = &d->user.vu.vd;
+        vd = &d->user.dev.vd;
         r = vhost_user_blk_open(&d->user, d->user_path, d->nr_queues, d->bind.name,
                                 ctx->vm, ctx->loop);
     } else {
