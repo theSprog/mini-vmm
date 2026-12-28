@@ -1,4 +1,4 @@
-"""Counters of a running VMM, read right before and right after a load.
+"""VMM counters from procfs, PCI monitor output and exit statistics.
 
 command() is the host command that takes one snapshot; run it with
 guest_shell.py --host, which sets $VMM_PID. parse() finds the snapshots in the
@@ -10,9 +10,16 @@ output, delta() turns two of them into the columns named in COLUMNS.
 # vhost 的内核线程也是 VMM 进程的线程，名字以 vhost- 开头，它替代的是 I/O 线程，所以
 # 算在同一列里。
 
+from __future__ import annotations
+
+import os
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from vmtest import Guest
 
 COLUMNS = ["dev_exits", "user_exits", "kvm_exits", "irqs", "vmm_cpu%", "io_cpu%"]
 HELP = """    dev_exits is user-space exits on the device's registers, user_exits all
@@ -22,6 +29,43 @@ HELP = """    dev_exits is user-space exits on the device's registers, user_exit
 
 ROOT = Path(__file__).resolve().parent.parent
 TOTALS = {"user_exits": "total", "kvm_exits": "exits", "irqs": "irq_injections"}
+
+
+def row(text: str, first: str) -> list[str]:
+    """The fields of the first report row whose first column is first."""
+    for line in text.splitlines():
+        fields = line.split()
+        if fields and fields[0] == first:
+            return fields
+    return []
+
+
+def stat_col(path: Path, name: str, col: int) -> int | None:
+    fields = row(path.read_text(), name)
+    return int(fields[col - 1]) if fields else None
+
+
+def msix_messages(g: Guest, device: str) -> int:
+    # 同类型的设备必须只有一个，否则分不清是哪一个发的中断。
+    pattern = rf"^[0-9a-f:.]+ {re.escape(device)}: MSI-X .*messages sent (\d+)"
+    sent, = re.findall(pattern, g.monitor("info pci"), re.M)
+    return int(sent)
+
+
+def count_fds(g: Guest) -> int:
+    return len(os.listdir(f"/proc/{g.proc.popen.pid}/fd"))
+
+
+def voluntary(task: Path) -> int:
+    # 线程主动睡下的次数，用来估计它被唤醒处理事件的次数。
+    count, = re.findall(r"^voluntary_ctxt_switches:\s*(\d+)", (task / "status").read_text(), re.M)
+    return int(count)
+
+
+def io_wakeups(g: Guest) -> int:
+    tasks = Path(f"/proc/{g.proc.popen.pid}/task")
+    io, = [p for p in tasks.iterdir() if (p / "comm").read_text().strip() == "io"]
+    return voluntary(io)
 
 
 @dataclass

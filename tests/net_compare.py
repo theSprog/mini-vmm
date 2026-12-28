@@ -48,7 +48,7 @@ from enum import IntEnum
 from pathlib import Path
 from typing import NoReturn
 
-from machine_lock import machine_lock
+import machine_slots
 
 
 class Exit(IntEnum):
@@ -408,10 +408,10 @@ def main(argv: list[str]) -> int:
     if not os.access(a.vmm, os.X_OK):
         die(f"{a.vmm} not found; run make")
     os.environ[IN_NETNS] = "1"
-    with machine_lock("exclusive"):
+    with machine_slots.Slots(machine_slots.ALL) as slots:
         loader = [XDP_PRIVILEGED, "prog"] if "af-xdp" in a.backends else []
         return subprocess.run([*loader, "unshare", "-rn", sys.executable, __file__, *argv],
-                              stdin=subprocess.DEVNULL).returncode
+                              stdin=subprocess.DEVNULL, env=slots.env).returncode
 
 
 if __name__ == "__main__":

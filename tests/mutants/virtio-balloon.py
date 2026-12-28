@@ -145,4 +145,32 @@ MUTANTS = [
     m("vdpa-does-not-say-pinned", "vhost-vdpa pins what it maps", VDPA,
       "    if (mem_forbid_discard(v->vm, v->vd.name) != VMM_OK)\n        return VMM_ERR_INVAL;\n", "",
       ["vdpa_test"]),
+    # ---- 整机 ----
+    dict(
+        name="e2e-target-is-balloon-size",
+        breaks="monitor balloon takes the memory the guest keeps, not the balloon size",
+        file=GLUE,
+        old="(uint32_t)(ram - mib) * PAGES_PER_MIB",
+        new="(uint32_t)mib * PAGES_PER_MIB",
+        suite="virtio-balloon",
+        case="balloon 128",
+    ),
+    dict(
+        name="e2e-no-deflate-on-oom-feature",
+        breaks="the guest driver only takes pages back on OOM when the device offers it",
+        file=DEV,
+        old="    if (deflate_on_oom)\n",
+        new="    if (0)\n",
+        suite="virtio-balloon",
+        case="deflate-on-oom=on",
+    ),
+    dict(
+        name="e2e-no-reporting-feature",
+        breaks="a guest reports free pages only when the device offers it",
+        file=DEV,
+        old="    if (free_page_reporting)\n",
+        new="    if (0)\n",
+        suite="virtio-balloon",
+        case="guest 删掉 180 MiB 的文件",
+    ),
 ]

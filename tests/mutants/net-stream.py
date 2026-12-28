@@ -138,5 +138,5 @@ MUTANTS = [
     e2e("guest-no-reconnect", "a restarted peer is found again",
         STREAM, "    else\n        arm_timer(s);\n", "", "passt 中途退出时 guest 照常运行"),
     e2e("guest-tx-refusal-lost", "a full wire makes the guest wait",
-        NETDEV, "written < 0 && errno == EAGAIN && nd->fe.tx_ready;", "written < 0 && 0;", "经 passt 的 TCP 和 UDP"),
+        NETDEV, "written < 0 && errno == EAGAIN && nd->fe.tx_ready;", "written < 0 && 0;", "经 passt 时网卡没有丢帧"),
 ]

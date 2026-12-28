@@ -7,9 +7,7 @@
 # ACCESS_PLATFORM 留在本进程和设备之间），以及 PCI 规范第 6.8.3.5 节（被
 # 屏蔽的向量只记 pending）。单元 mutant 由 vdpa_test 挡住。
 #
-# 复位不清 IOTLB 这一条依赖真实内核的行为（模拟器复位时回到恒等映射），
-# 是 e2e mutant（suite=），只在点名运行或带 --e2e 时跑：
-#   tests/mutate.py vhost-vdpa
+# 整机里才能看出 doorbell 是否退出到用户态、中断有没有经过 VMM 中转。
 
 VDPA = "src/vhost/vdpa.c"
 VIRTIO = "src/virtio/virtio.c"
@@ -18,6 +16,24 @@ MSI = "src/pci/msi.c"
 T = ["vdpa_test"]
 
 MUTANTS = [
+    dict(
+        name="vdpa-kick-exits",
+        breaks="vDPA kicks go directly to the kernel through ioeventfd",
+        file=PCI_VIRTIO,
+        old="    if (!vp->ioeventfd)\n        return;",
+        new="    if (!vp->ioeventfd || vp->vd->offloaded)\n        return;",
+        suite="vhost-vdpa",
+        case="读写、重启后重新协商、数据还在",
+    ),
+    dict(
+        name="vdpa-irqfd-disabled",
+        breaks="vDPA completions reach a routed MSI-X vector without a VMM relay",
+        file=PCI_VIRTIO,
+        old="    d->msix_irqfd       = vp->irqfd;",
+        new="    d->msix_irqfd       = vp->irqfd && !vd->offloaded;",
+        suite="vhost-vdpa",
+        case="MAC 来自设备、环回帧逐字节比对、重启后重新协商",
+    ),
     dict(
         name="anon-ram-accepted",
         breaks="vdpa.h: private anonymous guest RAM is refused before the device is opened",

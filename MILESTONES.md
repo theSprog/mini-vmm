@@ -45,10 +45,9 @@
 
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
-1. 测试框架试点：命令和内核日志走不同的串口，用一个薄的 Python 库代替 bash 编排；先转 af-xdp、net-stream、virtio-net-rss 三个 suite，它们的变异体必须照样全部抓到，再决定要不要转其余的
-2. 全系统体检：找出偶然复杂度，每一处写明证据、改了能省什么、风险多大，由用户圈定重构的范围
-3. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-4. pcie-ecam → sriov-emu → virtio-admin-vq
+1. 全系统体检：找出偶然复杂度，每一处写明证据、改了能省什么、风险多大，由用户圈定重构的范围
+2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
+3. pcie-ecam → sriov-emu → virtio-admin-vq
 
 `workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
 

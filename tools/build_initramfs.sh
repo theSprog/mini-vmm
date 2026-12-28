@@ -104,10 +104,15 @@ echo
 echo "mini-vmm initramfs: $(uname -sr), $(nproc) CPU(s), $(awk '/MemTotal/{print $2" kB"}' /proc/meminfo)"
 echo "type 'poweroff -f' to exit the VM"
 echo
+
+# init 的 once 条目排在所有 wait 条目之后，也就是交互 shell 退出之后，所以由这里启动
+/sbin/testagent /dev/ttyS1 &
 EOF
 
 # busybox init 给每个子进程 setsid()，cttyhack 再把 /dev/console 背后的真实
 # 终端（ttyS0）设成 shell 的控制终端，Ctrl-C 才有效。
+#
+# testagent 在第二个串口上替 host 执行命令（tools/guest/testagent.c），没有这个串口时它马上退出。
 cat > "$STAGE/etc/inittab" <<'EOF'
 ::sysinit:/bin/sh /etc/init.d/rcS
 ::wait:/bin/cttyhack /bin/sh -l

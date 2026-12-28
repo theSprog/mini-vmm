@@ -206,4 +206,23 @@ MUTANTS = [
         new="    if (!v[0] || n < min || n > max)\n",
         tests=["opts_test"],
     ),
+    # ---- 真实 guest 里看得见的默认队列数和关闭时的错误计数 ----
+    dict(
+        name="e2e-default-queues-one",
+        breaks="without num-queues= the disk has one queue per vCPU",
+        file="src/virtio/blk_device.c",
+        old="                        d->nr_queues ? d->nr_queues : (unsigned)ctx->vm->nr_vcpus);\n",
+        new="                        1);\n",
+        suite="virtio-blk",
+        case="--smp 4：4 个硬件队列",
+    ),
+    dict(
+        name="e2e-error-count-hidden",
+        breaks="the backend reports how many I/O errors happened when it closes",
+        file="src/block/blockdev.c",
+        old="             (unsigned long long)s->flush_ops, (unsigned long long)s->errors);\n",
+        new="             (unsigned long long)s->flush_ops, 0ULL);\n",
+        suite="virtio-blk",
+        case="读出错：guest 报 I/O error",
+    ),
 ]

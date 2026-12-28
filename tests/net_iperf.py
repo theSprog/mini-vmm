@@ -186,7 +186,7 @@ def boot(a: argparse.Namespace, image: Path, dev: str, props: str, net_props: st
         print("\n".join(r.stdout.splitlines()[-30:]), file=sys.stderr)
         die(f"{dev}: the guest run failed with exit code {r.returncode}")
     out = r.stdout.replace("\r", "")
-    if not re.search(rf"^IFACE-\w+-\S+-1$", out, re.M) or "PING-RC-0" not in out:
+    if not re.search(r"^IFACE-\w+-\S+-1$", out, re.M) or "PING-RC-0" not in out:
         die(f"{dev}: the guest NIC did not come up (see --keep)")
     return out
 

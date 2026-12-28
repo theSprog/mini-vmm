@@ -7,7 +7,7 @@ scratch copy of the build inputs and applies the replacement. A unit mutant
 builds the listed unit tests with the Makefile's own rules and runs them (a
 test ending in .py is a Python unit test and is just run); it
 is CAUGHT when at least one exits non-zero with an assertion FAIL line. An
-e2e mutant builds build/vmm and runs one tests/e2e/<suite>.sh; it is CAUGHT
+e2e mutant builds build/vmm and runs one suite of tests/e2e; it is CAUGHT
 when the case that the mutant names reports FAIL.
 """
 
@@ -19,9 +19,8 @@ when the case that the mutant names reports FAIL.
 # e2e mutant 用来留住只有整机运行才看得到的错误（例如整机复位漏恢复 AP
 # 的状态），它们每个最多要跑一整个 suite、启动多次 guest，所以只在点名运行
 # （写出 set 或 mutant 名）或带 --e2e 时才跑；不带时仍检查 old 文字是否
-# STALE，让 negctl 在源码改动后照样发现清单过期。e2e 的 suite 按顺序一个
-# 一个跑，不并行：suite 里的 guest 有超时，几个 --smp 4 的 guest 抢 CPU 时
-# 超时会被当成 FAIL，mutant 就成了“被抓住”，结论不可信。
+# STALE，让 negctl 在源码改动后照样发现清单过期。同一个 suite 会同时跑几份，
+# 所以 suite 用到的名字（vsock 的 CID、设备名）要每次不同，整台机器只有一个的设备要自己加锁。
 #
 # e2e mutant 在点名的用例失败之后就停（tests/lib.sh 的 STOP_ON_FAIL）：这时
 # 已经判定为 CAUGHT，后面的用例改变不了结论，而坏掉的 guest 往往让它们一个个
@@ -46,15 +45,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import threading
 import time
 from dataclasses import dataclass, field
 from enum import IntEnum
 from pathlib import Path
 from typing import NoReturn
 
+import machine_slots
 import watch
-from machine_lock import machine_lock
+from machine_slots import Slots
 
 
 class Exit(IntEnum):
@@ -66,11 +65,9 @@ class Exit(IntEnum):
 ROOT = Path(__file__).resolve().parent.parent
 SETS_DIR = ROOT / "tests" / "mutants"
 # 单元测试的构建只读这些路径
-COPY_PATHS = ["Makefile", "include", "src", "tests/unit", "tools/guest_run", "tests/guest_run"]
+COPY_PATHS = ["Makefile", "include", "src", "tests", "tools"]
 # 单元测试的对象文件所在的目录
 OBJ_DIRS = ["build/asan", "build/tsan", "build/tests"]
-# e2e suite 还要 tests/ 下的公共脚本和 tools/ 里的 initramfs 构建脚本
-E2E_COPY_PATHS = ["Makefile", "include", "src", "tests", "tools"]
 # suite 用 build/ 下的 initramfs，复制过去免得每个副本都重新打包
 E2E_COPY_FILES = ["build/initramfs.cpio.gz"]
 # 单测的三种失败行：tests/unit/harness.h 的 "  FAIL <用例>" 后面缩进一行
@@ -114,12 +111,11 @@ NOTE
   FAIL line, or an e2e suite exited non-zero without its PASS/FAIL/SKIP
   summary) or WRONG-CASE (cases of an e2e suite failed, but not the one the
   mutant names).
-  With --repeat N every test runs N times, as many at a time as half of the
-  free memory allows, on half as many CPUs, so that threads lose the CPU at
-  odd moments. CAUGHT then needs one
-  test that fails in all N runs; LUCKY means that a mutant was caught in some
-  runs only, and a test of the unpatched tree that fails in some runs stops
-  the script. Either way the test depends on timing: make it wait for the
+  With --repeat N every test runs N times, as many at a time as the machine has
+  room for, on half as many CPUs, so that threads lose the CPU at odd moments.
+  CAUGHT then needs one test that fails in all N runs; LUCKY means that a
+  mutant was caught in some runs only, and a test of the unpatched tree that
+  fails in some runs stops the script. Either way the test depends on timing: make it wait for the
   event itself instead of raising N until it passes.
   Only CAUGHT counts as success; any other status makes the exit code 1.
   With --stale only STALE lines are printed and nothing is built or run; the
@@ -133,16 +129,15 @@ NOTE
   E2e mutants run only when their
   set or name is given on the command line, or with --e2e; otherwise only
   their old text is checked, and a STALE one is still reported and fails.
-  Fewer than JOBS builds and tests run at a time when half of the free memory
-  is not enough for all of them.
+  Every build and test waits for free CPUs, see tests/machine_slots.py; other test
+  runs on the machine go on at the same time.
   A baseline of the unpatched tree runs first: every listed unit test must
   pass, and every e2e suite must report FAIL 0 and SKIP 0 (a skipped case
   would let a mutant escape untested); otherwise the script stops with
   exit code 1.
-  E2e suites run one at a time and need /dev/kvm, the guest kernel (VMLINUX
-  and BZIMAGE, defaulting to the ones in guest-kernel/; ARCH_IMAGE defaults
-  to arch-image/) and whatever else
-  the suite needs, such as gdb for gdbstub. A caught mutant stops when the
+  E2e suites need /dev/kvm, the guest kernel (VMLINUX and BZIMAGE, defaulting
+  to the ones in guest-kernel/; ARCH_IMAGE defaults to arch-image/) and
+  whatever else the suite needs, such as gdb for gdbstub. A caught mutant stops when the
   case it names has failed; to see every case it breaks, run with --keep and
   start the suite in the scratch tree by hand. An escaped mutant takes a whole
   suite run.
@@ -216,8 +211,8 @@ def load_sets() -> dict[str, list[Mutant]]:
             if bool(m.tests) == bool(m.suite):
                 die(f"{path}: mutant {m.name} needs exactly one of tests= "
                     f"(unit tests) or suite= (an e2e suite)")
-            if m.suite and not (ROOT / "tests" / "e2e" / f"{m.suite}.sh").is_file():
-                die(f"{path}: mutant {m.name}: no suite tests/e2e/{m.suite}.sh")
+            if m.suite and not suite_path(ROOT, m.suite).is_file():
+                die(f"{path}: mutant {m.name}: no suite {m.suite} in tests/e2e")
             if bool(m.case) != bool(m.suite):
                 die(f"{path}: mutant {m.name}: case= names the case of suite= that catches it, "
                     f"give both or neither")
@@ -244,7 +239,7 @@ def select(sets: dict[str, list[Mutant]], wanted: list[str]) -> list[Mutant]:
 
 def make_tree(scratch: Path, label: str, e2e: bool = False) -> Path:
     tree = scratch / label
-    for rel in E2E_COPY_PATHS if e2e else COPY_PATHS:
+    for rel in COPY_PATHS:
         src = ROOT / rel
         dst = tree / rel
         if src.is_dir():
@@ -285,9 +280,14 @@ class Baseline:
             (tree / f).unlink(missing_ok=True)
 
 
+def suite_path(tree: Path, suite: str) -> Path:
+    path = tree / "tests" / "e2e" / f"{suite}.py"
+    return path if path.is_file() else path.with_suffix(".sh")
+
+
 def suite_text(tree: Path, suite: str) -> str:
     """The script of a suite with the files it sources: a case can stand in either."""
-    script = tree / "tests" / "e2e" / f"{suite}.sh"
+    script = suite_path(tree, suite)
     text = script.read_text()
     shared = re.findall(r'^source "\$ROOT/(tests/[\w./-]+)"', text, re.M)
     return "\n".join([text, *((tree / f).read_text() for f in shared)])
@@ -329,7 +329,7 @@ def anchor_only(m: Mutant) -> Result | None:
 def e2e_env() -> dict[str, str]:
     # 副本里没有 guest-kernel/ 和 arch-image/，suite 的默认值找不到内核和
     # 发行版镜像，这里按同样的规则指到工作区里的产物
-    env = dict(os.environ)
+    env = os.environ | {machine_slots.HELD: "1"}
     kdir = ROOT / "guest-kernel"
     for var, rel in (("VMLINUX", "vmlinux"),
                      ("BZIMAGE", "arch/x86/boot/bzImage")):
@@ -361,7 +361,8 @@ def run_suite(tree: Path, suite: str, stop_on_fail: str = "") -> tuple[int, str]
     # UTF-8 严格解码会让整个 mutate.py 抛异常退出
     out = bytearray()
     report = tree / "hang.txt"
-    rc, hung = watch.run(["bash", str(tree / "tests" / "e2e" / f"{suite}.sh")],
+    script = suite_path(tree, suite)
+    rc, hung = watch.run([sys.executable if script.suffix == ".py" else "bash", str(script)],
                          e2e_env() | {"STOP_ON_FAIL": stop_on_fail},
                          SUITE_SILENCE, str(report), out.extend, cwd=tree)
     text = ANSI.sub("", out.decode(errors="replace"))
@@ -385,39 +386,17 @@ def build_tests(tree: Path, tests: list[str], jobs: int) -> tuple[int, str]:
     return b.returncode, b.stdout + b.stderr
 
 
-class Slots:
-    """How many builds and tests go on at a time, and on which CPUs the tests run."""
-
-    # 一个测试或一次编译最多用多少内存，按多数情况估计。同时跑的按可用内存的一半除出来：
-    # 内存用完时，被杀掉的可能是机器上不相干的程序
-    EACH_MIB = 256
-
-    def __init__(self, jobs: int, repeat: int) -> None:
-        fit = available_mib() // 2 // self.EACH_MIB
-        self.prefix: list[str] = []
-        self.count = max(1, min(jobs, fit))
-        if self.count < jobs:
-            print(f"mutate.py: {self.count} jobs instead of {jobs}: not enough free memory",
-                  file=sys.stderr)
-        if repeat > 1:
-            cpus = sorted(os.sched_getaffinity(0))
-            self.count = max(4, min(2 * len(cpus), fit))
-            # 每个 CPU 上两个测试：线程随时会被换下去，靠时序碰运气的测试才露得出来。至少两个
-            # CPU，否则两个线程真正同时跑的情形就没有了
-            self.prefix = ["taskset", "-c", ",".join(map(str, cpus[:self.count // 2]))]
-        self.lock = threading.Semaphore(self.count)
-
-
-def available_mib() -> int:
-    for line in Path("/proc/meminfo").read_text().splitlines():
-        if line.startswith("MemAvailable:"):
-            return int(line.split()[1]) // 1024
-    return 0
+def crowded() -> list[str]:
+    """Command prefix that puts the tests of --repeat on half of the CPUs they have slots for."""
+    # 每个 CPU 上两个测试：线程随时会被换下去，靠时序碰运气的测试才露得出来。至少两个
+    # CPU，否则两个线程真正同时跑的情形就没有了
+    cpus = sorted(os.sched_getaffinity(0))[:machine_slots.ALL // 2]
+    return ["taskset", "-c", ",".join(map(str, cpus))]
 
 
 def run_test(tree: Path, test: str, prefix: list[str]) -> tuple[int, str]:
     """Run a test that is built already, return its exit code and output."""
-    env = dict(os.environ)
+    env = os.environ | {machine_slots.HELD: "1"}
     env.setdefault("ASAN_OPTIONS", "detect_leaks=1:print_stacktrace=1")
     env.setdefault("UBSAN_OPTIONS", "print_stacktrace=1")
     # 改过的源文件旁边不能用旧的 __pycache__
@@ -432,11 +411,13 @@ def run_test(tree: Path, test: str, prefix: list[str]) -> tuple[int, str]:
     return r.returncode, r.stdout + r.stderr
 
 
-def run_repeatedly(tree: Path, test: str, repeat: int, slots: Slots) -> list[tuple[int, str]]:
-    """Run a built test repeat times at once, as far as slots allow."""
+def run_repeatedly(tree: Path, test: str, repeat: int) -> list[tuple[int, str]]:
+    """Run a built test repeat times at once, as far as the machine has room."""
+    prefix = crowded() if repeat > 1 else []
+
     def one(_: int) -> tuple[int, str]:
-        with slots.lock:
-            return run_test(tree, test, slots.prefix)
+        with Slots(1):
+            return run_test(tree, test, prefix)
 
     with concurrent.futures.ThreadPoolExecutor(repeat) as pool:
         return list(pool.map(one, range(repeat)))
@@ -447,17 +428,16 @@ def first_lines(text: str, n: int) -> str:
     return " | ".join(lines[:n])
 
 
-def run_e2e_mutant(m: Mutant, scratch: Path, suite_lock: threading.Lock,
-                   slots: Slots) -> Result:
+def run_e2e_mutant(m: Mutant, scratch: Path) -> Result:
     tree = make_tree(scratch, m.id.replace("/", "__"), e2e=True)
     stale = apply(m, tree)
     if stale:
         return stale
-    with slots.lock:
+    with Slots(1):
         rc, out = build_vmm(tree)
     if rc:
         return build_failure("build/vmm", rc, out)
-    with suite_lock:
+    with Slots(machine_slots.SUITE):
         rc, out = run_suite(tree, m.suite, stop_on_fail=m.case)
     summ = SUMMARY_LINE.findall(out)
     if not summ:
@@ -478,19 +458,18 @@ def run_e2e_mutant(m: Mutant, scratch: Path, suite_lock: threading.Lock,
     return Result("ESCAPED", f"every case of {m.suite} passed")
 
 
-def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool, repeat: int,
-               slots: Slots) -> Result:
+def run_mutant(m: Mutant, scratch: Path, base: Baseline, keep: bool, repeat: int) -> Result:
     tree = scratch / m.id.replace("/", "__")
     base.clone(tree, m)
     try:
-        return judge_mutant(m, tree, repeat, slots)
+        return judge_mutant(m, tree, repeat)
     finally:
         # 全部留到最后的话，每个副本里的可执行文件加起来有几 GiB
         if not keep:
             shutil.rmtree(tree, ignore_errors=True)
 
 
-def judge_mutant(m: Mutant, tree: Path, repeat: int, slots: Slots) -> Result:
+def judge_mutant(m: Mutant, tree: Path, repeat: int) -> Result:
     stale = apply(m, tree)
     if stale:
         return stale
@@ -499,11 +478,11 @@ def judge_mutant(m: Mutant, tree: Path, repeat: int, slots: Slots) -> Result:
     lucky: list[str] = []
     bad: list[str] = []
     for t in m.tests:
-        with slots.lock:
+        with Slots(1):
             rc, out = build_tests(tree, [t], 1)
         if rc:
             return build_failure(t, rc, out)
-        runs = run_repeatedly(tree, t, repeat, slots)
+        runs = run_repeatedly(tree, t, repeat)
         red = [out for rc, out in runs if rc and FAIL_LINE.search(out)]
         if red:
             sites = [f"{f} {msg}" for f, msg in SITE_LINE.findall(red[0])]
@@ -524,17 +503,20 @@ def judge_mutant(m: Mutant, tree: Path, repeat: int, slots: Slots) -> Result:
     return Result("ESCAPED", "all of " + ", ".join(m.tests) + " passed")
 
 
-def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int, repeat: int,
-             slots: Slots) -> Baseline:
+def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int,
+             repeat: int) -> Baseline:
     base = Baseline(scratch / "baseline")
     if tests:
         tree = make_tree(scratch, base.tree.name)
         names = sorted(set(tests))
-        rc, out = build_tests(tree, names, min(jobs, slots.count))
+        # 一半的名额：全部都要的话，得等机器上别的测试全停下来
+        jobs_now = min(jobs, machine_slots.ALL // 2)
+        with Slots(jobs_now):
+            rc, out = build_tests(tree, names, jobs_now)
         if rc:
             die(f"baseline does not build:\n{first_lines(out, 10)}")
         with concurrent.futures.ThreadPoolExecutor(jobs) as pool:
-            results = list(pool.map(lambda t: run_repeatedly(tree, t, repeat, slots), names))
+            results = list(pool.map(lambda t: run_repeatedly(tree, t, repeat), names))
         for t, runs in zip(names, results):
             if red := [(rc, out) for rc, out in runs if rc]:
                 rc, out = red[0]
@@ -543,11 +525,13 @@ def baseline(tests: list[str], suites: list[str], scratch: Path, jobs: int, repe
         base.index_objects()
     if suites:
         tree = make_tree(scratch, "baseline-e2e", e2e=True)
-        rc, out = build_vmm(tree)
+        with Slots(1):
+            rc, out = build_vmm(tree)
         if rc:
             die(f"baseline build/vmm failed:\n{first_lines(out, 10)}")
         for s in sorted(set(suites)):
-            rc, out = run_suite(tree, s)
+            with Slots(machine_slots.SUITE):
+                rc, out = run_suite(tree, s)
             summ = SUMMARY_LINE.findall(out)
             if rc or not summ or summ[-1][1:] != ("0", "0"):
                 got = "PASS %s  FAIL %s  SKIP %s" % summ[-1] if summ else "no summary"
@@ -570,8 +554,8 @@ def main() -> Exit:
     mode.add_argument("--stale", action="store_true",
                       help="only report mutants that no longer fit the source, and exit")
     ap.add_argument("-j", "--jobs", type=int, default=os.cpu_count() or 1,
-                    help="mutants built in parallel, fewer when memory is short (default: "
-                         "CPU count)")
+                    help="mutants in progress at a time, each with its own copy of the tree "
+                         "(default: CPU count)")
     ap.add_argument("--keep", action="store_true",
                     help="keep the scratch trees and print their location")
     ap.add_argument("--e2e", action="store_true",
@@ -608,8 +592,7 @@ def main() -> Exit:
         print(f"{n_stale}/{len(mutants)} mutants stale", file=sys.stderr)
         return Exit.FAIL if n_stale else Exit.OK
 
-    with machine_lock("shared"):
-        return run_mutants(args, mutants)
+    return run_mutants(args, mutants)
 
 
 def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
@@ -622,15 +605,12 @@ def run_mutants(args: argparse.Namespace, mutants: list[Mutant]) -> Exit:
     mutants = [m for m in mutants if m.id not in unrun_ids or m.id in stale]
     to_run = [m for m in mutants if m.id not in stale]
     scratch = Path(tempfile.mkdtemp(prefix="mini-vmm-mutate-", dir=scratch_parent()))
-    suite_lock = threading.Lock()
-    slots = Slots(args.jobs, args.repeat)
     try:
         base = baseline([t for m in to_run for t in m.tests],
-                        [m.suite for m in to_run if m.e2e], scratch, args.jobs, args.repeat, slots)
+                        [m.suite for m in to_run if m.e2e], scratch, args.jobs, args.repeat)
         with concurrent.futures.ThreadPoolExecutor(args.jobs) as pool:
-            futures = {m.id: pool.submit(run_e2e_mutant, m, scratch, suite_lock, slots)
-                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep,
-                                                       args.repeat, slots)
+            futures = {m.id: pool.submit(run_e2e_mutant, m, scratch)
+                       if m.e2e else pool.submit(run_mutant, m, scratch, base, args.keep, args.repeat)
                        for m in to_run}
             # 进度按完成次序写到 stderr。只在最后输出的话，卡住的一轮和正常
             # 运行的一轮从外面看没有区别

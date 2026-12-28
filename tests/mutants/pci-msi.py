@@ -163,4 +163,35 @@ MUTANTS = [
         new="",
         tests=["pci_bus_test"],
     ),
+
+    # ---- 真实 guest 驱动里看得见的 MSI 路径 ----
+    dict(
+        name="e2e-no-msi-cap",
+        breaks="the AHCI controller exposes an MSI capability to the real guest driver",
+        file="src/devices/pci/ahci.c",
+        old="p->msi        = true;",
+        new=";",
+        suite="pci-msi",
+        case="MSI capability 被驱动打开，guest 用 PCI-MSI，每次完成都送达",
+    ),
+    dict(
+        name="e2e-msi-enabled-log-missing",
+        breaks="the VMM logs the message the guest wrote when it enables MSI",
+        file="src/pci/msi.c",
+        old="    if (on)\n"
+            "        vmm_info(\"pci 00:%02x.0 %s: MSI enabled, address 0x%llx data 0x%04x\",\n",
+        new="    if (on && 0)\n"
+            "        vmm_info(\"pci 00:%02x.0 %s: MSI enabled, address 0x%llx data 0x%04x\",\n",
+        suite="pci-msi",
+        case="MSI capability 被驱动打开，guest 用 PCI-MSI，每次完成都送达",
+    ),
+    dict(
+        name="e2e-msi-disabled-log-missing",
+        breaks="the VMM logs when the guest disables MSI and interrupts return to INTA",
+        file="src/pci/msi.c",
+        old="    bool on = pci_msi_enabled(d);\n",
+        new="    bool on = true;\n",
+        suite="pci-msi",
+        case="guest 关掉 MSI 后回到 INTx，读盘照常",
+    ),
 ]

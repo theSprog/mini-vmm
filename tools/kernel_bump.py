@@ -9,7 +9,7 @@ expect_not。换内核版本后它们会悄悄过期：行号漂到别的函数�
   refs        引用的文件、行号、附录清单里的标识符在新树里是否还成立
   remap       把仍指向旧树的 file:line 换算到新树（默认只打印，--apply 才改文件）
   logs        文档里引用的日志原文能否在新抓的日志里找到
-  expect-not  e2e 里的 expect_not 字符串能否在内核源码里找到出处
+  expect-not  e2e 里的 expect_not 和 lacks() 字符串能否在内核源码里找到出处
 
 判断一条行号引用是否还成立靠“上下文标识符”：引用所在分句（Markdown 不硬折行，按 。；| 切
 分句；C 注释取前后两行）里写出的标识符，至少有一个落在被引行前后 WINDOW 行之内，或者就是
@@ -76,7 +76,8 @@ CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]{3,})\(")
 # 附录里引用清单的标题，例如 **Linux（guest）**、**Linux 6.6（host KVM）**。写不写版本都行：不写
 # 就是说清单对任何版本都该成立，写了还要和 --tree 的版本对上
 BLOCK_HEAD_RE = re.compile(r"^\*\*[^*]*\bLinux(?: (\d+\.\d+(?:\.\d+)?(?:-rc\d+)?))?(?:[（），]| `)[^*]*\*\*\s*$")
-EXPECT_NOT_RE = re.compile(r"""^\s*expect_not\s+(?:"((?:[^"\\]|\\.)*)"|'([^']*)')""")
+# shell 的 expect_not "TEXT" 和 Python 的 c.lacks(g.console, "TEXT")
+EXPECT_NOT_RE = re.compile(r"""^\s*(?:expect_not\s+|\w+\.lacks\(.*?,\s*)(?:"((?:[^"\\]|\\.)*)"|'([^']*)')""")
 CLAUSE_END = ("。", "；", "|")
 FUNC_DEF_RE = re.compile(r"^[A-Za-z_].*?\b([A-Za-z_]\w*)\s*\(")
 
@@ -792,7 +793,8 @@ def fragments(s: str) -> list[str]:
 
 def cmd_expect_not(args: argparse.Namespace) -> Exit:
     tree = Tree(args.tree, "--tree")
-    suites = args.files or sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests" / "e2e").glob("*.sh"))
+    suites = args.files or sorted(str(p.relative_to(ROOT)) for p in (ROOT / "tests" / "e2e").iterdir()
+                                  if p.suffix in (".sh", ".py"))
     uses: dict[str, list[tuple[str, int]]] = defaultdict(list)
     script_rest: dict[str, str] = {}
     for s in suites:
@@ -802,7 +804,7 @@ def cmd_expect_not(args: argparse.Namespace) -> Exit:
             if m:
                 pat = m.group(1) if m.group(1) is not None else m.group(2)
                 uses[pat.replace('\\"', '"')].append((s, i))
-            elif not re.match(r"^\s*expect_", line):
+            elif not re.match(r"^\s*(?:expect_|c\.)", line):
                 rest.append(line)
         script_rest[s] = "\n".join(rest)
     own = repo_text()
@@ -853,7 +855,7 @@ subcommands:
   remap       move file:line references from --old to --new (dry run unless --apply)
   refs        files, line numbers and the identifier lists of appendices still valid in --tree
   logs        log text quoted in docs still appears in freshly captured logs
-  expect-not  every e2e expect_not string still has a source in the kernel
+  expect-not  every e2e expect_not and lacks() string still has a source in the kernel
 
 output: one line per finding, "DOC:LINE: KIND detail"; a summary goes to stderr.
   remap:      "DOC:LINE: OLDREF -> NEWREF (how)" (rewritten by --apply),
@@ -914,9 +916,9 @@ def main() -> Exit:
     p.add_argument("--log", required=True, action="append", help="captured log (repeatable)")
     p.add_argument("files", nargs="+", metavar="FILE")
 
-    p = sub.add_parser("expect-not", help="find expect_not strings with no source in the kernel")
+    p = sub.add_parser("expect-not", help="find expect_not and lacks() strings with no source in the kernel")
     p.add_argument("--tree", required=True)
-    p.add_argument("files", nargs="*", metavar="SUITE", help="e2e scripts (default tests/e2e/*.sh)")
+    p.add_argument("files", nargs="*", metavar="SUITE", help="e2e suites (default: all of tests/e2e)")
 
     args = ap.parse_args()
     # 同一个文件给两次时 remap 会对同一位置改写两次，去重

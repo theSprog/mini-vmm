@@ -2,8 +2,8 @@
 """Run test suites, several at a time, and stop the ones that hang."""
 
 # `make test [suite...]` 的入口。一个 suite 一个脚本，自成一体，也可以单独跑；这里只负责
-# 选 suite、排顺序、看住卡死、汇总。没有 suite 清单：e2e/ 和 offline/ 下的每个 .sh 都是一个
-# suite，名字就是文件名，说明和属性写在它自己的开头，见 read_suite。
+# 选 suite、排顺序、看住卡死、汇总。没有 suite 清单：offline/ 下的每个 .sh、e2e/ 下的每个 .sh 和
+# .py 都是一个 suite，名字就是文件名，说明和属性写在它自己的开头，见 read_suite。
 
 import argparse
 import concurrent.futures
@@ -14,14 +14,15 @@ import os
 import re
 import shutil
 import signal
+import subprocess
 import sys
 import tempfile
 import threading
 import time
 from pathlib import Path
 
+import machine_slots
 import watch
-from machine_lock import machine_lock
 
 TESTS = Path(__file__).resolve().parent
 ROOT = TESTS.parent
@@ -47,8 +48,8 @@ EXAMPLE
 NOTE
   This script builds nothing: `make test SUITE...` builds what is out of date, then runs it.
 
-  Suites run in parallel, except those that load all CPUs or judge by time; these run
-  alone at the end. With one suite its output goes to the terminal, with several there is
+  Suites run in parallel, except those that judge by time; these run alone at the end.
+  With one suite its output goes to the terminal, with several there is
   one line per suite. build/test-logs/SUITE.log has the whole output of the last run.
 
   A run that fails leaves build/test-failures/SUITE/TIME/: this log and the output of each
@@ -56,7 +57,7 @@ NOTE
 
   A suite that prints nothing for its limit (see --hang-after) counts as hung. The state of
   its processes and their stacks are saved next to the log, then it is stopped and
-  counts as failed.
+  counts as failed. Suites that take slots themselves have no limit: they may be waiting.
 
   Nothing starts when the file system for temporary files (TMPDIR) or the one of build/
   is nearly full: guests would fail in ways that do not look like a full disk.
@@ -64,8 +65,8 @@ NOTE
   Building in the same tree during a run mixes two versions in one result. When build/vmm
   is replaced, the suite that was running counts as failed and the others do not start.
 
-  Runs on the same machine wait for each other: with one e2e suite the lock is shared,
-  with several, or with one that judges by time, it is exclusive.
+  A suite starts when enough CPUs of the machine are free: tests/machine_slots.py shares
+  them between the runs of all checkouts. So several runs at a time only take longer.
 
 ENVIRONMENT
   VMLINUX, BZIMAGE   guest kernel, default from guest-kernel/ (tools/build_guest_kernel.sh);
@@ -78,7 +79,9 @@ EXIT CODE
 """
 
 
-FLAGS = {"alone": ("alone", True), "not in the default set": ("default", False)}
+FLAGS = {"alone": ("slots", machine_slots.ALL),      # 按时间判定，旁边不能有别的在跑
+         "takes slots itself": ("slots", 0),         # 自己启动许多任务，由它们各自拿名额
+         "not in the default set": ("default", False)}
 
 
 @dataclasses.dataclass(frozen=True)
@@ -86,19 +89,22 @@ class Suite:
     path: Path
     desc: str
     e2e: bool
-    alone: bool = False     # 不和别的 suite 同时跑：占满所有 CPU，或者按时间判定
+    slots: int = machine_slots.SUITE
     default: bool = True
 
     @property
     def name(self):
         return self.path.stem
 
+    def command(self, option):
+        return [{".sh": "bash", ".py": sys.executable}[self.path.suffix], str(self.path), option]
+
 
 def read_suite(path, e2e):
     """The first lines of a suite describe it:
 
         #!/usr/bin/env bash
-        # tests/e2e/NAME.sh — what it checks
+        # tests/e2e/NAME.sh — what it checks       (or NAME.py)
         # suite: alone                      (optional, one of FLAGS)
     """
     lines = path.read_text().split("\n", 3)
@@ -113,7 +119,8 @@ def read_suite(path, e2e):
     return Suite(path, head[1], e2e, **flags)
 
 
-SUITES = [read_suite(p, kind == "e2e") for kind in ("offline", "e2e") for p in sorted((TESTS / kind).glob("*.sh"))]
+SUITES = [read_suite(p, p.parent.name == "e2e")
+          for pattern in ("offline/*.sh", "e2e/*.sh", "e2e/*.py") for p in sorted(TESTS.glob(pattern))]
 BY_NAME = {s.name: s for s in SUITES}
 GROUPS = {
     "all": SUITES,
@@ -155,8 +162,10 @@ def kvm_usable():
     return os.access("/dev/kvm", os.R_OK | os.W_OK)
 
 
-def run_suite(s, hang_after, live):
+def run_suite(s, env, hang_after, live):
     """Run one suite; live: its output goes to the terminal as well."""
+    if s.slots == 0:
+        hang_after = float("inf")   # 没有输出也可能是在排队等名额，它启动的任务各有自己的时限
     log = LOGS / f"{s.name}.log"
     hang = LOGS / f"{s.name}.hang"
     hang.unlink(missing_ok=True)
@@ -176,8 +185,8 @@ def run_suite(s, hang_after, live):
             say(f"  {s.name}: no output for {seconds:.0f} s, last line: {last_line(text)}")
 
         start = time.monotonic()
-        env = dict(os.environ, TEST_COLOR="1" if live and say.tty else "0", TEST_FAIL_DIR=str(kept))
-        rc, hung = watch.run(["bash", str(s.path), "-a"], env, hang_after, str(hang),
+        env = dict(env, TEST_COLOR="1" if live and say.tty else "0", TEST_FAIL_DIR=str(kept))
+        rc, hung = watch.run(s.command("-a"), env, hang_after, str(hang),
                              on_output, note_every=120, on_note=on_note)
     seconds = time.monotonic() - start
     out = ANSI.sub("", text.decode(errors="replace"))
@@ -231,34 +240,33 @@ def load_durations():
         return {}
 
 
-def run_all(suites, jobs, hang_after):
-    """The parallel ones first, the longest first, then the others one by one."""
+def run_all(suites, hang_after):
+    """The longest first, those that run alone at the end."""
     tested = digest(VMM)
     known = load_durations()
     live = len(suites) == 1
     results = {}
 
-    def one(s):
-        if digest(VMM) != tested:
-            r = Result("FAIL", note=f"not started: {VMM.name} was replaced during this run")
-        else:
-            r = run_suite(s, hang_after, live)
+    def one(s, slots):
+        with slots:
             if digest(VMM) != tested:
-                r = Result("FAIL", r.seconds, r.text, f"{VMM.name} was replaced while it ran")
+                r = Result("FAIL", note=f"not started: {VMM.name} was replaced during this run")
+            else:
+                r = run_suite(s, slots.env, hang_after, live)
+                if digest(VMM) != tested:
+                    r = Result("FAIL", r.seconds, r.text, f"{VMM.name} was replaced while it ran")
         results[s.name] = r
         if not live:
             say(report_line(s, r))
 
-    together = sorted((s for s in suites if not s.alone), key=lambda s: -known.get(s.name, 60))
-    pool = concurrent.futures.ThreadPoolExecutor(jobs)
+    order = sorted(suites, key=lambda s: (s.slots == machine_slots.ALL, -known.get(s.name, 60)))
+    pool = concurrent.futures.ThreadPoolExecutor(len(suites) or 1)
     try:
-        for f in [pool.submit(one, s) for s in together]:
+        # 在这里拿名额而不是在各个线程里拿，启动的次序才是上面排的次序
+        for f in [pool.submit(one, s, machine_slots.Slots(s.slots)) for s in order]:
             f.result()
     finally:
         pool.shutdown(cancel_futures=True)
-    for s in suites:
-        if s.alone:
-            one(s)
     known.update({n: round(r.seconds, 1) for n, r in results.items() if r.status == "PASS"})
     DURATIONS.write_text(json.dumps(known, indent=1, sort_keys=True) + "\n")
     return results
@@ -280,20 +288,13 @@ def summarize(suites, results, seconds):
 
 def list_suites():
     for s in SUITES:
-        flags = "".join(f" [{w}]" for w, on in (("alone", s.alone), ("not in the default set", not s.default)) if on)
+        flags = "".join(f" [{word}]" for word, (name, value) in FLAGS.items() if getattr(s, name) == value)
         print(f"  {s.name:<17} {s.desc}{flags}")
 
 
 # 几个 suite 同时跑时最多一起占用多少 MiB，留了余量。加了占用大的 suite 之后重新量：
 # 一边跑 e2e，一边看这两个文件系统的剩余空间最低到多少
 SPACE = ((tempfile.gettempdir(), 1024), (ROOT / "build", 8192))
-
-
-def available_gib():
-    """一个 suite 的 guest 和它用到的页缓存按 1 GiB 估。内存不够时并行只会换来换出，guest 反而超时"""
-    with open("/proc/meminfo") as f:
-        kib = next(int(line.split()[1]) for line in f if line.startswith("MemAvailable:"))
-    return kib >> 20
 
 
 def missing_space(places):
@@ -313,8 +314,6 @@ def parse_args(argv):
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("suites", nargs="*", metavar="SUITE",
                    help="suite or group (all, offline, e2e); default: all but fuzz")
-    p.add_argument("-j", "--jobs", type=int, metavar="N",
-                   help="suites at the same time, default 4, fewer with few CPUs or little free memory")
     p.add_argument("--hang-after", type=int, default=450, metavar="SEC",
                    help="stop a suite after so many seconds without output, default %(default)s")
     p.add_argument("-l", "--list", action="store_true", help="list the suites")
@@ -328,10 +327,6 @@ def parse_args(argv):
         p.error(f"no such suite: {' '.join(unknown)} (tests/run.py --list shows them)")
     chosen = {s for n in a.suites for s in GROUPS.get(n, [BY_NAME.get(n)])}
     a.suites = [s for s in SUITES if (s in chosen if a.suites else s.default)]
-    if a.jobs is None:
-        a.jobs = max(1, min(4, (os.cpu_count() or 1) // 2, available_gib()))
-    if a.jobs < 1:
-        p.error("--jobs must be at least 1")
     return a
 
 
@@ -344,7 +339,7 @@ def main(argv):
         list_suites()
         return 0
     if a.manual:
-        return max(os.waitstatus_to_exitcode(os.system(f"bash '{s.path}' -m")) for s in a.suites)
+        return max(subprocess.run(s.command("-m")).returncode for s in a.suites)
 
     # 被终止时也要经过 watch.run 的清理，否则 guest 会留下来
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
@@ -356,15 +351,12 @@ def main(argv):
         results = {s.name: Result("SKIP") for s in a.suites if s.e2e}
         if results:
             say(f"/dev/kvm is not usable (module loaded? in group kvm?), skipped: {' '.join(results)}")
-    exclusive = any(s.alone for s in runnable) or sum(s.e2e for s in runnable) > 1
-    with machine_lock("exclusive" if exclusive else "shared"):
-        # 拿到锁才看：之前占着空间的可能是正在跑的另一轮测试
-        if short := missing_space(SPACE):
-            print(short, file=sys.stderr)
-            return 2
-        start = time.monotonic()
-        results |= run_all(runnable, a.jobs, a.hang_after)
-        return summarize(a.suites, results, time.monotonic() - start)
+    if short := missing_space(SPACE):
+        print(short, file=sys.stderr)
+        return 2
+    start = time.monotonic()
+    results |= run_all(runnable, a.hang_after)
+    return summarize(a.suites, results, time.monotonic() - start)
 
 
 if __name__ == "__main__":

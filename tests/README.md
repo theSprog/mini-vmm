@@ -9,17 +9,17 @@ make test unit fuzz       跑多个
 make test all             默认集合 + fuzz；offline、e2e 各是其中一半
 make test-list            列出所有 suite 和各自检查什么
 ./tests/run.py --manual linux-boot    只看人工验收指引
-./tests/run.py -j 1 --hang-after 900  并行数、多久没有输出算卡死，其余见 --help
+./tests/run.py --hang-after 900       多久没有输出算卡死，其余见 --help
 IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kernel-irqchip split
 ```
 
 退出码：`0` 全过，`1` 有 suite 失败或卡死，`2` 用法错。
 
-- **并行**：几个 suite 同时跑，每个结束时打一行结果，完整输出在 `build/test-logs/<suite>.log`。会占满所有 CPU 的和按时间判定的 suite 放在最后逐个单独跑，它们的脚本开头写着 `# suite: alone`：新写的用例如果判据里有时间，就给它的 suite 也标上。
+- **并行**：几个 suite 同时跑，每个结束时打一行结果，完整输出在 `build/test-logs/<suite>.log`。按时间判定的 suite 放在最后逐个单独跑，它们的脚本开头写着 `# suite: alone`：新写的用例如果判据里有时间，就给它的 suite 也标上。
 - **空间检查**：临时目录或 `build/` 所在的文件系统快满时一个 suite 也不启动。空间不够时 guest 里看到的是盘坏了、文件不见了，和被测代码的 bug 分不开；临时目录常常是内存盘，占满它还会挤掉 guest 的内存。
 - **卡死报警**：一个 suite 一直没有输出时，每两分钟提示一次；到了 `--hang-after` 就判为 `HUNG`，先保存它所有进程的现场（每个线程是在空转还是在等、等在内核的哪个函数，装了 gdb 时还有 C 程序的用户态栈），再停掉它们，接着跑别的 suite。判据是没有输出而不是总时长，因为总时长随机器和负载变。
-- **机器锁**：同一台机器上几个 worktree 的测试共用一把锁，跑一个 suite 时共享，跑多个或含单独跑的 suite 时独占，`mutate.py` 也用它。别的会占用很多 CPU 的命令（编译内核、性能对比）用 `tests/machine_lock.py shared|exclusive 命令...` 包起来，就不会让正在跑的 guest 超时。
-- **加一个 suite**：脚本放进 `e2e/` 或 `offline/`，文件名就是 suite 名，第二行是 `# tests/e2e/NAME.sh — 检查什么`。
+- **CPU 名额**：一个 CPU 一个名额，整台机器共用，所以几个 worktree 可以同时跑测试，只是各自慢一些。每个 suite、每次编译、每个单元测试在开始前拿名额，结束就还；标着 `alone` 的要拿到全部名额才开始。直接运行 `e2e/NAME.py` 不拿名额，机器上有别的测试在跑时用 `run.py`。别的会占用很多 CPU 的命令（编译内核）用 `tests/machine_slots.py -n 8 命令...` 包起来，就不会让正在跑的 guest 超时。
+- **加一个 suite**：启动 guest 的写成 `e2e/NAME.py`，用 `vmtest.py`；不启动的写成 `offline/NAME.sh`，用 `lib.sh`。文件名就是 suite 名，第二行是 `# tests/e2e/NAME.py — 检查什么`。
 - **加一个单元测试**：`unit/NAME_test.c` 会自动构建和运行；名字以 `_threads_test.c` 结尾的用 ThreadSanitizer 构建，别的用 ASan 和 UBSan。PCI 设备的测试用 `unit/pci_guest.h`，virtio 设备的用 `unit/virtio_driver.h`。
 
 选择用例的原则、每条证据的判据、未决问题和剩余风险在 [`TEST_DESIGN.md`](TEST_DESIGN.md)，改测试之前先看那份。
@@ -28,13 +28,44 @@ IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kerne
 
 ```
 tests/
-├── run.py  watch.py  machine_lock.py   总入口；看住一条命令并在卡死时留下现场；整台机器一把的测试锁
-├── lib.sh          各 suite 共用：启动 guest、断言、入口 suite_main，被 source，不直接执行
-├── guest_shell.py  启动 VMM，等 guest shell 提示符逐条送命令
-├── mutate.py  mutants/   源码层 mutant 的运行器和清单，一个里程碑一个文件
-├── internet.sh     在 namespace 里搭一个有两台路由器的小互联网，启动用它上网的发行版 guest；被 source，不直接执行
-├── *_peer.py  *_client.py  *_guest.sh  fs_share.sh   个别 suite 用的 host 一侧对端和共用步骤
-├── blk_fio.py  net_iperf.py  net_compare.py  guest_fs_bench.sh       性能对比，手动运行，不是测试
+├── run.py             测试总入口，选择、调度 suite 并汇总结果
+├── watch.py           看住一条命令，卡死时留下现场
+├── machine_slots.py   分配整台机器共用的 CPU 名额
+├── runner_test.py     检验调度、卡死检测和结果汇总
+├── mutate.py          运行源码变异测试，检验判据能否发现错误
+├── mutants/           按里程碑组织的源码变异体
+├── vmtest.py          Python 用例与断言、guest 与进程、namespace、机器锁、Arch 磁盘和清理
+├── vmtest_test.py     用伪终端和 testagent 检验 Python 测试框架
+├── lib.sh             shell 用例入口、guest 启动、构建前提与断言
+├── vmm_irqchip.sh     按 IRQCHIP 给 Linux 启动命令补上中断控制器选项
+├── guest_shell.py     经串口提示符驱动 guest shell
+├── guest_transcript.py  按标记切分 guest_run 日志，检查分段输出和最终结果
+├── monitor_client.py  连接 monitor socket，发送命令并检查回复
+├── vmm_counters.py    读取 exit、MSI-X、线程切换和 fd 计数，比较负载前后的快照
+├── disk_share.py      host 文件摘要、根磁盘制作和镜像内容核对
+├── fs_share.py        共享目录操作、映射一致性、访问边界和资源回收判据
+├── mem_share.py       guest 与 host 内存占用、状态等待和数值判据
+├── mem_peer.py        在 host 侧定位并改写 guest RAM 文件中的标记
+├── edu_guest.py       把 edu 源码和附加文件写入 Arch 磁盘副本，以固定 PCI 插槽启动
+├── vmvdpa.py          按设备加锁并查找可读写的 vhost-vdpa 节点
+├── vmnet.py           网络前提、TAP、小互联网与 passt、协议计数、上传下载
+├── internet.sh        在 namespace 中组建双路由网络，提供 DNS 和 HTTP 服务
+├── vmtap.py           virtio 网卡与 TAP 配对、队列和中断检查、流量与过滤测试
+├── usernet.py         网关地址与配置、抓包、流量判据和发行版网络准备
+├── rss_expect.py      从 RSS 配置推算每帧的哈希与接收队列
+├── net_peer.py        提供随机文件的 HTTP 下载并校验 TCP 上传
+├── tcp_peer.py        TCP 收发、延迟读取、连接复位和确定性数据的摘要
+├── udp_peer.py        回显 UDP 数据或报告发送端地址
+├── udp_client.py      用多个 socket 同时向同一端口发送 UDP 请求
+├── vmsock.py          等待 vsock 对端监听，检验双向连接和并发收发内容
+├── vsock_peer.py      在 host 侧通过 Unix socket 或 AF_VSOCK 收发数据、控制连接
+├── vport_peer.py      通过 Unix socket 收发 virtio 串口数据
+├── gdb_session.py     启动 VMM 和 gdb，观察调试会话和 vCPU 线程
+├── gdb_checks.py      在 gdb 内执行的调试断言
+├── blk_fio.py         手动对比块设备的 fio 负载
+├── net_iperf.py       手动对比网卡的 iperf3 负载
+├── net_compare.py     手动对比不同联网方式的吞吐、CPU 和 exit
+├── guest_fs_bench.sh  在 guest 内测量文件操作的请求数和耗时
 ├── TEST_DESIGN.md  用例的选择原则、判据、未决问题、剩余风险
 ├── offline/        不需要 /dev/kvm 的 suite，可以在任何 Linux 上跑
 ├── e2e/            启动虚拟机的 suite，一个里程碑一个，以里程碑 ID 命名
@@ -60,7 +91,7 @@ tests/
 
 `gdbstub` 还要求 PATH 里有 gdb，没有时 gdb 用例 SKIP。检查只用到 vmlinux 的符号表，不需要 DWARF。读 vCPU 线程的 `/proc/<pid>/task/*/syscall` 由 `gdb_session.py` 做而不是放进 gdb 脚本：Yama `ptrace_scope=1` 时只有 VMM 的祖先进程能读它，gdb 是 VMM 的兄弟进程。
 
-要在 guest shell 里执行命令的用例都通过 `tests/guest_shell.py`：每条命令等提示符出现后才发送，结束命令发出后等 VMM 自己退出。不能按固定延迟发送，因为 guest 串口驱动打开 tty 时会清空 RX 缓冲区，shell 起来之前送进去的字节全部丢失，而启动耗时随内核配置、vCPU 数和 host 负载变化。提示符格式和单条命令长度的约束见脚本头注释。要在后台留一个会自己结束的进程时写成 `( cmd & )`，不要写 `cmd &`：它若恰好在 shell 等输入时结束，BusyBox 会报告这个任务并再打印一次提示符，后面的步骤就都提前了一步。需要在 guest 跑起来时观察 VMM 进程本身（线程、fd）的用例用 `--host`，它在提示符处于 host 上执行一条命令，`VMM_PID` 是 VMM 的 pid；由 host 让 VMM 退出的用例（monitor 的 `quit`）用 `--stop-host` 代替 `--stop`。结束按键必须落在没有提示符的时刻时（例如 guest 复位过程中按 Ctrl-A x），`--stop-after TEXT` 让 `--stop` 等输出里出现 TEXT 就发出，复位期间没有 shell，等提示符就错过了这个窗口。 完整发行版的串口上是 getty 而不是 shell：`--login USER` 在每次出现 `login:` 时以 USER 登录，再把提示符换成脚本认得的格式、关掉 systemd 给交互 shell 加的 OSC 3008 转义；`--reboot CMD` 用于会让 guest 重启的命令，之后的命令等下一次登录后的提示符再发，因为 `systemctl reboot` 发出后马上回到提示符，下一条命令会送进正在关闭的 shell 里丢掉。
+shell suite 里要在 guest shell 里执行命令的用例都通过 `tests/guest_shell.py`：每条命令等提示符出现后才发送，结束命令发出后等 VMM 自己退出。不能按固定延迟发送，因为 guest 串口驱动打开 tty 时会清空 RX 缓冲区，shell 起来之前送进去的字节全部丢失，而启动耗时随内核配置、vCPU 数和 host 负载变化。提示符格式和单条命令长度的约束见脚本头注释。要在后台留一个会自己结束的进程时写成 `( cmd & )`，不要写 `cmd &`：它若恰好在 shell 等输入时结束，BusyBox 会报告这个任务并再打印一次提示符，后面的步骤就都提前了一步。需要在 guest 跑起来时观察 VMM 进程本身（线程、fd）的用例用 `--host`，它在提示符处于 host 上执行一条命令，`VMM_PID` 是 VMM 的 pid；由 host 让 VMM 退出的用例（monitor 的 `quit`）用 `--stop-host` 代替 `--stop`。结束按键必须落在没有提示符的时刻时（例如 guest 复位过程中按 Ctrl-A x），`--stop-after TEXT` 让 `--stop` 等输出里出现 TEXT 就发出，复位期间没有 shell，等提示符就错过了这个窗口。 完整发行版的串口上是 getty 而不是 shell：`--login USER` 在每次出现 `login:` 时以 USER 登录，再把提示符换成脚本认得的格式、关掉 systemd 给交互 shell 加的 OSC 3008 转义；`--reboot CMD` 用于会让 guest 重启的命令，之后的命令等下一次登录后的提示符再发，因为 `systemctl reboot` 发出后马上回到提示符，下一条命令会送进正在关闭的 shell 里丢掉。
 
 `fuzz` 不在默认集合里：它按墙钟时间计费（默认每 target 300 秒），而 `make test`
 应该是随手就能跑的。要跑就显式写出来。可用 `FUZZ_TIME=` 调整预算。
@@ -75,6 +106,19 @@ tests/
   `@if ... grep -q ... || exit 1`，出错时看不到实际输出是什么；
 - 有些验收需要人眼判断（串口日志），这类东西不该出现在构建系统里；
 - 后续 Step 的验收会越来越重，跟编译解耦之后才好单独重跑某一项。
+
+## Python suite
+
+写法见 `vmtest.py` 开头的例子。它和 shell suite 的区别在取证的方式：
+
+- 命令经第二个串口（`--device isa-serial`）交给 guest 里的 `tools/guest/testagent.c` 执行，stdout、stderr、退出码各自送回。第一个串口上只有内核日志和一个没有人用的 shell，VMM 的日志在它的 stderr，三者分开，所以不需要在输出里 `echo` 标记再去找它，也不会把命令的回显当成结果。
+- 命令返回非 0 就让用例失败，预期失败的命令写 `check=False`。
+- 用例和 guest 交替进行：前一步的结果可以决定下一步，host 和 guest 的先后由 `wait` 某一行输出保证，不写 `sleep`。
+- 失败时打印这个用例期间各台 guest、各个进程按时间排在一起的记录，从启动开始的全部记录存成文件。
+
+新写或改动时序的 suite 先连续跑多次再算完成：`for i in $(seq 10); do tests/run.py NAME || break; done`。偶发失败去查原因，不靠加大时限消掉。
+
+`vmtest.py` 和 `testagent` 自己由 `vmtest_test.py` 检查，不需要 KVM，改了它们先跑 `make test runner`。
 
 ## shell 断言框架
 

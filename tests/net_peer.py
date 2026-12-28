@@ -71,6 +71,25 @@ def serve_http(srv: socket.socket, blob: bytes) -> None:
                 conn.sendall(b"HTTP/1.0 404 Not Found\r\nContent-Length: 0\r\n\r\n")
 
 
+def take_upload(sink: socket.socket, timeout: float) -> tuple[int, str]:
+    sink.settimeout(timeout)
+    try:
+        conn, _ = sink.accept()
+    except socket.timeout:
+        die(f"no upload connection within {timeout:g} s")
+    h = hashlib.sha256()
+    n = 0
+    with conn:
+        conn.settimeout(timeout)
+        try:
+            while chunk := conn.recv(RECV_CHUNK):
+                h.update(chunk)
+                n += len(chunk)
+        except socket.timeout:
+            die(f"upload stalled after {n} bytes")
+    return n, h.hexdigest()
+
+
 def main() -> Exit:
     ap = argparse.ArgumentParser(
         prog="tests/net_peer.py",
@@ -84,6 +103,7 @@ EXAMPLE:
       guest: wget -q -O - http://10.0.2.1:8080/blob | sha256sum
       guest: nc 10.0.2.1 9000 < file
       prints 'upload bytes=<n> sha256=<hex>' when the upload reaches EOF, then exits
+      (with --keep: waits for the next one)
 
 NOTE:
   Both sockets are listening before the 'ready' line is printed, so callers can
@@ -97,6 +117,7 @@ NOTE:
     ap.add_argument("--blob-mib", type=int, default=64, help="blob size in MiB (default: %(default)s)")
     ap.add_argument("--timeout", type=float, default=120.0,
                     help="seconds to wait for the upload (default: %(default)s)")
+    ap.add_argument("--keep", action="store_true", help="go on after the first upload")
     args = ap.parse_args()
     if args.blob_mib <= 0:
         die("--blob-mib must be positive", Exit.USAGE)
@@ -108,23 +129,11 @@ NOTE:
 
     threading.Thread(target=serve_http, args=(http, blob), daemon=True).start()
 
-    sink.settimeout(args.timeout)
-    try:
-        conn, _ = sink.accept()
-    except socket.timeout:
-        die(f"no upload connection within {args.timeout:g} s")
-    h = hashlib.sha256()
-    n = 0
-    with conn:
-        conn.settimeout(args.timeout)
-        try:
-            while chunk := conn.recv(RECV_CHUNK):
-                h.update(chunk)
-                n += len(chunk)
-        except socket.timeout:
-            die(f"upload stalled after {n} bytes")
-    print(f"upload bytes={n} sha256={h.hexdigest()}", flush=True)
-    return Exit.OK
+    while True:
+        n, digest = take_upload(sink, args.timeout)
+        print(f"upload bytes={n} sha256={digest}", flush=True)
+        if not args.keep:
+            return Exit.OK
 
 
 if __name__ == "__main__":

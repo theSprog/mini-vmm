@@ -5,53 +5,26 @@
 #     guest ─ VMM 192.0.2.2 ─ r1 192.0.2.1 | 198.51.100.1 ─ r2 198.51.100.2 | 203.0.113.1 ─ far 203.0.113.2, .3
 #                                                                      MTU 1300
 #
-# 用法：suite 先用 internet_ready 检查条件，再用 run_in_internet 把自己重新执行一次；那一次在新的
-# namespace 里，先调用 build_internet。这时只有 IPv4，相当于一台没有 IPv6 的 host；add_ipv6 在同样的
-# 线路上再铺一层 IPv6。
+# build_internet 要在独立的 user、mount 和 network namespace 里调用，因为它要挂载 /run 和 /etc/resolv.conf。
+# 默认只有 IPv4，相当于一台没有 IPv6 的 host；add_ipv6 在同样的线路上再铺一层 IPv6。
 
-GUEST_IP=10.0.2.15
-GATEWAY=10.0.2.2
-DNS=10.0.2.3
 VMM_IP=192.0.2.2
 R1=192.0.2.1
 R2=198.51.100.2
 FAR=203.0.113.2
 FAR2=203.0.113.3
-NOBODY=203.0.113.99
-# 在 r1 的路由表里：标成禁止的，悄悄丢掉的。最后一个在 VMM 所在的 namespace 里就没有路由
+# 在 r1 的路由表里标成禁止或悄悄丢掉。
 FORBIDDEN=198.18.0.1
 BLACKHOLE=198.18.0.2
-NO_ROUTE=100.64.0.1
 FAR_MTU=1300
 
 # 同样的角色在 IPv6 里的地址
-GATEWAY6=fd6d:766d:6d00::2
-DNS6=fd6d:766d:6d00::3
 VMM_IP6=2001:db8:1::2
 R1_6=2001:db8:1::1
 R2_6=2001:db8:2::2
 FAR6=2001:db8:3::2
-NOBODY6=2001:db8:3::99
 FORBIDDEN6=2001:db8:f::1
 BLACKHOLE6=2001:db8:f::2
-NO_ROUTE6=2001:db9::1
-
-# 不满足条件时记一个 SKIP，用例名是 $1
-internet_ready() {
-    command -v dnsmasq > /dev/null || {
-        skip_case "$1" "dnsmasq is not installed"
-        return 1
-    }
-    unshare -Urnmpf --mount-proc --kill-child true 2>/dev/null || {
-        skip_case "$1" "unprivileged user namespaces are disabled (sysctl kernel.unprivileged_userns_clone / user.max_user_namespaces)"
-        return 1
-    }
-}
-
-# 自己的 pid namespace：里面的服务随第一个进程一起结束
-run_in_internet() {
-    unshare -Urnmpf --mount-proc --kill-child bash "$@" 2>&1 < /dev/null
-}
 
 # 两端各在一个 namespace 的线：link NS1 名字 地址 NS2 名字 地址
 link() {
@@ -98,14 +71,6 @@ add_ipv6() {
     done
 }
 
-# 在 namespace $1 里起 tests/$2（一个绑定好端口就打印 ready 的服务），端口都能用了才返回
-start_peer() {
-    local ns="$1" prog="$2" fifo="$WORK/peer.$1.$2" line; shift 2
-    mkfifo "$fifo"
-    ip netns exec "$ns" python3 "$TESTS_DIR/$prog" "$@" > "$fifo" &
-    read -r line < "$fifo" && [ "$line" = ready ]
-}
-
 # 只回答 far.test 的域名服务器，监听 $1，把它解析成 $2，其余参数交给 dnsmasq。dnsmasq 绑定好端口才转入后台，命令返回就说
 # 明能用了。--local 让它对 AAAA 回答“没有这种记录”，否则是“拒绝”，guest 会当作整个查询失败
 start_dns() {
@@ -115,28 +80,7 @@ start_dns() {
         --address="/far.test/$answer" "$@"
 }
 
-# 从 $1 所在的那条命令（guest 或 host 的）到下一条命令，成为当前用例的输出。$1 出现在命令的开头：太长
-# 的命令会被终端折成几行。guest 命令的那一行以提示符开头，或者跟在 host 命令的结果后面
-section() {
-    CUR_OUT="$(printf '%s\n' "$BOOT_OUT" | tr -d '\r' | awk -v s="$1" '
-        /^\[guest / || /^\[host\] \$ / || after_host { on = index($0, s) > 0 }
-        { after_host = /^\[host\] rc=/ }
-        on')"
-}
-
-# ------------------------------------------------------------------ 发行版 guest
-IMG="${ARCH_IMAGE:-$ROOT/arch-image}"
 HTTP_PORT=8080
-# guest 里执行：让 pacman 只用 far 上的仓库，签名照样校验
-LOCAL_REPO="printf '[options]\\nArchitecture = auto\\nSigLevel = Required DatabaseOptional\\n[mvmm]\\nServer = http://far.test:$HTTP_PORT/repo\\n' > /tmp/local.conf"
-
-# 打印缺了镜像里的哪个文件，不缺时什么也不打印
-distro_missing() {
-    local f
-    for f in disk.img vmlinuz-linux initramfs-linux.img repo/mvmm.db; do
-        [ -f "$IMG/$f" ] || { echo "$f"; return; }
-    done
-}
 
 # 在 far 上用 HTTP 提供目录 $1，监听 far 的地址 $2（默认 IPv4 的）。先占好端口再转入后台，返回就说明能用了
 start_http() {
@@ -149,20 +93,3 @@ s = http.server.ThreadingHTTPServer((address, $HTTP_PORT), h)
 os.fork() and os._exit(0)
 s.serve_forever()" 2> /dev/null
 }
-
-# 启动 Arch：distro_guest 盘 网络后端的其余属性（空，或者以逗号开头） guest_shell.py 的步骤...
-# 网卡的型号由环境变量 DISTRO_NIC 决定，默认是 e1000
-distro_guest() {
-    local disk="$1" props="$2" append
-    shift 2
-    append="root=UUID=$(blkid -p -o value -s UUID "$disk") rw"
-    python3 "$GUEST_SHELL" --timeout 200 --login root \
-        --cmd "/usr/lib/systemd/systemd-networkd-wait-online --any -4 --timeout=60; echo ONLINE-RC-\$?" \
-        "$@" --stop "exec systemctl poweroff" -- \
-        "$VMM" --mode linux --smp 2 --mem 1G --device ahci,drive=d0 --drive "id=d0,file=$disk" \
-        --netdev "user,id=n0$props" --device "${DISTRO_NIC:-e1000},netdev=n0" --initrd "$IMG/initramfs-linux.img" \
-        --append "$append" "$IMG/vmlinuz-linux"
-}
-# ip netns exec 和 timeout 只能启动程序，用 bash -c 'distro_guest "$@"' 调用上面的函数
-export -f distro_guest
-export VMM GUEST_SHELL IMG

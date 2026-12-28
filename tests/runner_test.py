@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests of the test runner: the hang watcher, the machine lock and the summary."""
+"""Tests of the test runner: the hang watcher, the slots of the machine and the summary."""
 
 import contextlib
 import io
@@ -11,13 +11,15 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
-import machine_lock
+import machine_slots
 import mutate
 import run
 import watch
 
 TESTS = Path(__file__).resolve().parent
+ALL, SOME = machine_slots.ALL, machine_slots.SUITE
 
 SPINNER = r"""
 #define _GNU_SOURCE
@@ -39,6 +41,15 @@ class Dir(unittest.TestCase):
     def setUp(self):
         self.dir = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.dir)
+        # 自己的一套名额：外面那一轮已经给这个测试拿了，沿用的话里面启动的就都不等了；单独运行时
+        # 也不用为几个很小的脚本去排整台机器的队
+        held = mock.patch.dict(os.environ)
+        held.start()
+        self.addCleanup(held.stop)
+        os.environ.pop(machine_slots.HELD, None)
+        path = mock.patch.object(machine_slots, "PATH", str(self.dir / "slot"))
+        path.start()
+        self.addCleanup(path.stop)
 
 
 class Watch(Dir):
@@ -111,13 +122,13 @@ class Watch(Dir):
         self.assertIn("sleep 74", (self.dir / "report").read_text())
 
 
-class Lock(Dir):
+class Slots(Dir):
     def setUp(self):
         super().setUp()
-        self.env = {k: v for k, v in os.environ.items() if k != machine_lock.HELD} | {"TMPDIR": str(self.dir)}
+        self.env = {k: v for k, v in os.environ.items() if k != machine_slots.HELD} | {"TMPDIR": str(self.dir)}
 
-    def start(self, mode, script):
-        p = subprocess.Popen([sys.executable, str(TESTS / "machine_lock.py"), mode, "sh", "-c", script],
+    def start(self, n, script):
+        p = subprocess.Popen([sys.executable, str(TESTS / "machine_slots.py"), "-n", str(n), "sh", "-c", script],
                              cwd=self.dir, env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         self.addCleanup(lambda: (p.wait(20), p.stdout.close(), p.stderr.close()))
         return p
@@ -128,32 +139,55 @@ class Lock(Dir):
             self.assertLess(time.monotonic(), deadline, f"{path} did not appear")
             time.sleep(0.02)
 
-    def test_exclusive_excludes_and_goes_before_later_shared(self):
-        hold = "until [ -e go ]; do sleep 0.02; done"
-        first = self.start("shared", f"touch first; {hold}; echo first >> order")
-        self.wait_for("first")
-        second = self.start("shared", "touch second")   # 共享者之间不等待
-        self.assertEqual(second.wait(20), 0)
-        excl = self.start("exclusive", "echo exclusive >> order")
-        # 它打印“在等谁”时已经排上队了
-        self.assertIn("waiting for the machine lock (exclusive)", excl.stderr.readline())
-        self.assertIn("machine_lock.py shared", excl.stderr.readline())
-        late = self.start("shared", "echo late >> order")
-        self.assertIn("(shared)", late.stderr.readline())
-        (self.dir / "go").touch()
-        for p in (first, excl, late):
+    def hold(self, n, name):
+        p = self.start(n, f"touch {name}; until [ -e go-{name} ]; do sleep 0.02; done; echo {name} >> order")
+        self.wait_for(name)
+        return p
+
+    def test_there_are_no_more_than_the_machine_has(self):
+        a = self.hold(1, "a")
+        b = self.hold(machine_slots.ALL - 1, "b")       # 合起来正好用完，互相不等
+        c = self.start(1, "echo c >> order")
+        self.assertIn(f"waiting for 1 of the {machine_slots.ALL} slots", c.stderr.readline())
+        self.assertIn("machine_slots.py -n", c.stderr.readline())
+        (self.dir / "go-b").touch()
+        for p in (b, c):
             p.communicate(timeout=20)
-        self.assertEqual((self.dir / "order").read_text().split(), ["first", "exclusive", "late"])
+        (self.dir / "go-a").touch()
+        a.communicate(timeout=20)
+        self.assertEqual((self.dir / "order").read_text().split(), ["b", "c", "a"])
+
+    def test_one_that_needs_all_goes_before_later_ones(self):
+        first = self.hold(1, "first")
+        everything = self.start("all", "echo all >> order")
+        # 它打印“在等谁”时已经排上队了
+        self.assertIn("waiting for", everything.stderr.readline())
+        late = self.start(1, "echo late >> order")
+        self.assertIn("waiting for", late.stderr.readline())
+        (self.dir / "go-first").touch()
+        for p in (first, everything, late):
+            p.communicate(timeout=20)
+        self.assertEqual((self.dir / "order").read_text().split(), ["first", "all", "late"])
 
     def test_nested_use_does_not_wait_for_itself(self):
-        p = self.start("exclusive", f"{sys.executable} {TESTS}/machine_lock.py shared echo inner")
+        p = self.start("all", f"{sys.executable} {TESTS}/machine_slots.py -n all echo inner")
         self.assertEqual(p.communicate(timeout=20)[0], "inner\n")
 
-    def test_background_child_does_not_keep_the_lock(self):
-        p = self.start("exclusive", "sleep 20 > /dev/null 2>&1 & echo $!")
-        pid = int(p.communicate(timeout=10)[0])
-        self.assertEqual(self.start("exclusive", "exit 5").wait(10), 5)
+    def test_a_killed_holder_gives_them_back(self):
+        holder = self.start("all", "echo $$; exec sleep 20")
+        pid = int(holder.stdout.readline())
+        holder.kill()       # 它启动的命令还活着，但名额不属于那条命令
+        self.assertEqual(self.start("all", "exit 5").wait(10), 5)
         os.kill(pid, 9)
+
+    def test_a_killed_waiter_leaves_the_queue(self):
+        holder = self.hold(1, "holder")
+        waiter = self.start("all", "echo never")
+        waiter.stderr.readline()
+        waiter.kill()
+        self.assertEqual(self.start(1, "exit 5").wait(10), 5)
+        (self.dir / "go-holder").touch()
+        holder.communicate(timeout=20)
 
 
 class Runner(Dir):
@@ -167,26 +201,26 @@ class Runner(Dir):
 
     def suites(self, **scripts):
         made = []
-        for name, (body, alone) in scripts.items():
+        for name, (body, slots) in scripts.items():
             f = self.dir / f"{name}.sh"
             f.write_text(f'source "{TESTS}/lib.sh"\ncd {self.dir}\nauto_tests() {{\n{body}\n}}\noffline_main "$@"\n')
-            made.append(run.Suite(f, "", False, alone=alone))
+            made.append(run.Suite(f, "", False, slots=slots))
         return made
 
-    def run_all(self, suites, jobs=4, hang_after=30):
+    def run_all(self, suites, hang_after=30):
         out = io.TextIOWrapper(io.BytesIO(), encoding="utf-8")
         with contextlib.redirect_stdout(out):
-            results = run.run_all(suites, jobs, hang_after)
+            results = run.run_all(suites, hang_after)
             rc = run.summarize(suites, results, 0)
         out.flush()
         return rc, {n: r.status for n, r in results.items()}, out.buffer.getvalue().decode()
 
     def test_every_verdict_reaches_the_summary(self):
         rc, status, out = self.run_all(self.suites(
-            good=('run_case "one" true; expect_rc 0; end_case', False),
-            skips=('skip_case "needs a thing" "install the thing"', False),
-            bad=('run_case "two" echo hello; expect_has "bye"; end_case', False),
-            dies=("exit 9", False)))
+            good=('run_case "one" true; expect_rc 0; end_case', SOME),
+            skips=('skip_case "needs a thing" "install the thing"', SOME),
+            bad=('run_case "two" echo hello; expect_has "bye"; end_case', SOME),
+            dies=("exit 9", SOME)))
         self.assertEqual(rc, 1)
         self.assertEqual(status, {"good": "PASS", "skips": "PASS", "bad": "FAIL", "dies": "FAIL"})
         self.assertIn("skipped in skips: needs a thing: install the thing", out)
@@ -195,22 +229,26 @@ class Runner(Dir):
         self.assertIn("4 suites in 0 s: 2 passed, 2 failed, 0 skipped", out)
 
     def test_all_passed(self):
-        rc, _, out = self.run_all(self.suites(good=('run_case "one" true; expect_rc 0; end_case', False)))
+        rc, _, out = self.run_all(self.suites(good=('run_case "one" true; expect_rc 0; end_case', SOME)))
         self.assertEqual(rc, 0, out)
 
     def test_hung_suite_fails(self):
-        rc, status, out = self.run_all(self.suites(stuck=('run_case "x" sleep 75; end_case', False)), hang_after=1)
+        rc, status, out = self.run_all(self.suites(stuck=('run_case "x" sleep 75; end_case', SOME)), hang_after=1)
         self.assertEqual((rc, status), (1, {"stuck": "HUNG"}))
         kept, = self.kept("stuck")
         self.assertIn(f"see failures/stuck/{kept.name}/hang", out)
         self.assertIn("sleep 75", (kept / "hang").read_text())
         self.assertIn("x", (kept / "log").read_text())
 
+    def test_waiting_for_slots_is_not_hanging(self):
+        waits = 'run_case "x" sleep 2; expect_rc 0; end_case'
+        self.assertEqual(self.run_all(self.suites(waits=(waits, 0)), hang_after=1)[1], {"waits": "PASS"})
+
     def kept(self, name):
         return sorted((self.dir / "failures" / name).glob("*"))
 
     def test_a_failure_survives_the_runs_after_it(self):
-        flaky = self.suites(flaky=('run_case "two" cat state; expect_has "fine"; end_case', False))
+        flaky = self.suites(flaky=('run_case "two" cat state; expect_has "fine"; end_case', SOME))
         (self.dir / "state").write_text("the evidence")
         rc, _, out = self.run_all(flaky)
         first, = self.kept("flaky")
@@ -225,7 +263,7 @@ class Runner(Dir):
     def test_old_failures_are_dropped(self):
         for n in range(run.KEEP_FAILURES + 2):
             (self.dir / "failures" / "bad" / f"20000101-0000{n:02}-1").mkdir(parents=True)
-        self.run_all(self.suites(bad=("exit 9", False)))
+        self.run_all(self.suites(bad=("exit 9", SOME)))
         kept = self.kept("bad")
         self.assertEqual(len(kept), run.KEEP_FAILURES)
         self.assertEqual(kept[0].name, "20000101-000003-1")
@@ -233,15 +271,14 @@ class Runner(Dir):
 
     def test_a_suite_does_not_pass_its_directory_on(self):
         # negctl 这样的 suite 会再启动别的 suite，它们的失败不属于这一次运行
-        self.run_all(self.suites(outer=('run_case "env" env; expect_has "nowhere"; end_case', False)))
+        self.run_all(self.suites(outer=('run_case "env" env; expect_has "nowhere"; end_case', SOME)))
         self.assertNotIn("TEST_FAIL_DIR", (self.kept("outer")[0] / "01.txt").read_text())
 
     def test_a_build_during_the_run_spoils_it(self):
         (self.dir / "vmm").write_text("old")
         builds = 'echo {} > vmm; run_case "one" true; expect_rc 0; end_case'
         rc, status, out = self.run_all(self.suites(
-            same=("printf old > vmm", False), builds=(builds.format("new"), False), later=(builds.format("old"), False)),
-            jobs=1)
+            same=("printf old > vmm", ALL), builds=(builds.format("new"), ALL), later=(builds.format("old"), ALL)))
         self.assertEqual((rc, status), (1, {"same": "PASS", "builds": "FAIL", "later": "FAIL"}))
         self.assertRegex(out, r"builds .*vmm was replaced while it ran")
         self.assertRegex(out, r"later .*not started: vmm was replaced during this run")
@@ -255,7 +292,7 @@ class Runner(Dir):
     def test_nothing_starts_without_space(self):
         # 一个真的写满的文件系统，在自己的 namespace 里
         script = (f"mount -t tmpfs -o size=1m none {self.dir} && "
-                  f"TMPDIR={self.dir} {machine_lock.HELD}=shared {sys.executable} {TESTS}/run.py grun")
+                  f"TMPDIR={self.dir} {machine_slots.HELD}=1 {sys.executable} {TESTS}/run.py grun")
         p = subprocess.run(["unshare", "-rm", "sh", "-c", script], capture_output=True, text=True)
         self.assertEqual((p.returncode, p.stdout), (2, ""), p.stderr)
         self.assertIn(f"{self.dir} has 1 MiB free", p.stderr)
@@ -264,8 +301,8 @@ class Runner(Dir):
         # 两个并行的互相等对方出现；单独跑的看不到任何别的 suite 在场
         quiet = 'run_case "nobody here" sh -c "! ls in.*"; expect_rc 0; end_case'
         rc, status, out = self.run_all(self.suites(
-            quiet=(quiet, True), a=("touch in.a; until [ -e met ] || [ -e in.b ]; do sleep 0.02; done; touch met; rm in.a", False),
-            b=("touch in.b; until [ -e met ] || [ -e in.a ]; do sleep 0.02; done; touch met; rm in.b", False)))
+            quiet=(quiet, ALL), a=("touch in.a; until [ -e met ] || [ -e in.b ]; do sleep 0.02; done; touch met; rm in.a", 1),
+            b=("touch in.b; until [ -e met ] || [ -e in.a ]; do sleep 0.02; done; touch met; rm in.b", 1)))
         self.assertEqual(rc, 0, out)
         self.assertEqual(list(status)[-1], "quiet")
 
@@ -277,8 +314,9 @@ class Runner(Dir):
             return run.read_suite(f, True)
 
         s = suite("# tests/e2e/x.sh — what it checks\n#\nset -u\n")
-        self.assertEqual((s.name, s.desc, s.e2e, s.alone, s.default), ("x", "what it checks", True, False, True))
-        self.assertTrue(suite("# tests/e2e/x.sh — d\n# suite: alone\n").alone)
+        self.assertEqual((s.name, s.desc, s.e2e, s.slots, s.default), ("x", "what it checks", True, SOME, True))
+        self.assertEqual(suite("# tests/e2e/x.sh — d\n# suite: alone\n").slots, ALL)
+        self.assertEqual(suite("# tests/e2e/x.sh — d\n# suite: takes slots itself\n").slots, 0)
         self.assertFalse(suite("# tests/e2e/x.sh — d\n# suite: not in the default set\n").default)
         # 写错时要报出来：漏掉的 alone 只会表现成偶尔失败
         for bad in ("# tests/e2e/y.sh — d\n", "# x\n", "# tests/e2e/x.sh — d\n# suite: alnoe\n"):
@@ -297,7 +335,7 @@ class MutantVerdict(Dir):
         (self.dir / "t.py").write_text(script)
         (self.dir / "source").write_text("right")
         m = mutate.Mutant("set", "name", "contract", "source", "right", "wrong", tests=["t.py"])
-        return mutate.judge_mutant(m, self.dir, repeat, mutate.Slots(2, repeat))
+        return mutate.judge_mutant(m, self.dir, repeat)
 
     def test_always_red(self):
         r = self.judge("print('FAIL: x'); raise SystemExit(open('source').read() == 'wrong')")
@@ -327,7 +365,7 @@ class MutantVerdict(Dir):
         mutate.ROOT, mutate.COPY_PATHS = tree, ["t.py"]
         err = io.StringIO()
         with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            mutate.baseline(["t.py"], [], self.dir / "scratch", 2, 6, mutate.Slots(2, 6))
+            mutate.baseline(["t.py"], [], self.dir / "scratch", 2, 6)
         self.assertIn("exit 1 in 1 of 6 runs", err.getvalue())
 
 

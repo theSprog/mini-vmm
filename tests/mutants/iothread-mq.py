@@ -144,4 +144,32 @@ MUTANTS = [
       "    memcpy((uint8_t *)&s->cfg + off, buf, len);\n", "virtio_scsi_test"),
     m("tap-on-one-loop", "TAP queue k is read on the thread of pair k", NETDEV,
       "        nd->q[i].loop = loops[i % nr];", "        nd->q[i].loop = loops[0];", "netdev_test"),
+    # ---- 真实 guest 里整个设备交给一个线程 ----
+    dict(
+        name="e2e-fs-on-main-loop",
+        breaks="iothreads= moves a virtio-fs device to the thread it names",
+        file="src/virtio/fs_device.c",
+        old="        r = virtio_spread_groups(vd, dev->iothreads, dev->nr_iothreads);\n",
+        new="        ;\n",
+        suite="iothread-mq",
+        case="共享目录（virtio-fs）",
+    ),
+    dict(
+        name="e2e-p9-on-main-loop",
+        breaks="iothreads= moves a virtio-9p device to the thread it names",
+        file="src/virtio/p9_device.c",
+        old="        r = virtio_spread_groups(&d->p9.vd, dev->iothreads, dev->nr_iothreads);\n",
+        new="        ;\n",
+        suite="iothread-mq",
+        case="共享目录（virtio-9p）",
+    ),
+    dict(
+        name="e2e-pmem-on-main-loop",
+        breaks="iothreads= moves a virtio-pmem device to the thread it names",
+        file="src/virtio/pmem.c",
+        old="    r = virtio_spread_groups(&d->pmem.vd, dev->iothreads, dev->nr_iothreads);\n",
+        new="    ;\n",
+        suite="iothread-mq",
+        case="持久内存：flush 请求由线程 io-io3 处理",
+    ),
 ]

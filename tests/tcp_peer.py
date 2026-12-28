@@ -29,6 +29,10 @@ def content(n: int) -> bytes:
     return random.Random(n).randbytes(n)
 
 
+def digest(n: int) -> str:
+    return hashlib.sha256(content(n)).hexdigest()
+
+
 def read_line(c: socket.socket) -> bytes:
     line = b""
     while not line.endswith(b"\n") and (b := c.recv(1)):
@@ -83,7 +87,7 @@ def main() -> None:
     args = p.parse_args()
     if args.digest:
         for n in args.digest:
-            print(hashlib.sha256(content(n)).hexdigest())
+            print(digest(n))
         return
     threads = []
     for spec in args.port:

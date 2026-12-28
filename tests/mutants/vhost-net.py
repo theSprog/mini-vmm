@@ -16,6 +16,25 @@ TV = ["vhost_net_test"]
 TD = ["netdev_test"]
 
 MUTANTS = [
+    # 数据照样能到达，只有整机里数线程和中断才看得出是谁在处理。
+    dict(
+        name="tap-ignores-vhost",
+        breaks="vhost=on creates one kernel worker per queue pair",
+        file=TAP,
+        old="    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);\n",
+        new="    nd->vhost = false;\n    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);\n",
+        suite="vhost-net",
+        case="每对队列一个 vhost 线程",
+    ),
+    dict(
+        name="pci-always-relays",
+        breaks="a routed MSI-X vector lets vhost signal KVM without the I/O thread",
+        file="src/virtio/pci_transport.c",
+        old="    return pci_msix_irqfd(&vp->pci, v);\n",
+        new="    (void)v;\n    return -1;\n",
+        suite="vhost-net",
+        case="中断由 vhost 经 irqfd 直接进 KVM",
+    ),
     # ---- 打开 ----
     dict(
         name="no-owner",
