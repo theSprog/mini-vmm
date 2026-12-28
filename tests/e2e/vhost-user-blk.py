@@ -337,10 +337,30 @@ def kill_boot(t: Suite, name: str, img: Path, vu: Path) -> None:
         c.lacks(g.console, "Kernel panic")
 
 
+def kill_during_reset(t: Suite, img: Path, vu: Path) -> None:
+    with t.case("disconnect during GET_VRING_BASE: the guest can finish its reset") as c:
+        backend = OwnBackend(t, img, vu)
+        g = t.vmm("stop-ring", "--mem-backend", "memfd",
+                  "--device", f"virtio-blk-pci,vhost-user={vu}", mem="256M")
+        g.run("dd if=/dev/vda of=/dev/null bs=4k count=1 iflag=direct")
+        # 空环也要等 GET_VRING_BASE 的回复。等前端确认正在等这条消息再断开，
+        # 否则断连可能由 I/O 线程先处理，测不到停环回调里的错误。
+        backend.proc.popen.send_signal(signal.SIGSTOP)
+        with g.reboot():
+            g.start("reboot -f")
+            g.log.wait("has not answered GET_VRING_BASE")
+            backend.kill_hard()
+        c.has(g.log, "closed the connection during GET_VRING_BASE")
+        c.has(g.log, "guest requested reset via i8042")
+        c.has(g.log, f"FEATURES_OK refused: the vhost-user back end {vu} is gone")
+        c.eq("exit code", g.poweroff(), 0)
+
+
 def crash_tests(t: Suite, img: Path, vu: Path) -> None:
     t.head("后端进程崩溃")
     reset_image(img, 64 << 20)
     kill_boot(t, "vhost-user-blk", img, vu)
+    kill_during_reset(t, img, vu)
     if QSD:
         kill_boot(t, "qemu-storage-daemon", img, vu)
 

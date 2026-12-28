@@ -183,9 +183,12 @@ static bool features_acceptable(struct virtio_dev *vd)
 /* status                                                              */
 /* ------------------------------------------------------------------ */
 
+/* status 为 0 时不置位：驱动写 0 之后要读到 0 才算复位完成（Device Reset 一节），
+ * Linux 会一直读下去。复位途中停环时处理方可能正好断开，这时置位会让 guest 永远卡在
+ * 复位里。处理方不可用这件事由设备类型在下一次协商时拒绝 FEATURES_OK 告诉驱动 */
 static void set_needs_reset(struct virtio_dev *vd)
 {
-    if (vd->status & VIRTIO_CONFIG_S_NEEDS_RESET)
+    if (vd->status == 0 || vd->status & VIRTIO_CONFIG_S_NEEDS_RESET)
         return;
     vd->status |= VIRTIO_CONFIG_S_NEEDS_RESET;
     /* 只有 DRIVER_OK 之后才能、也必须发配置变更通知（Device Status Field

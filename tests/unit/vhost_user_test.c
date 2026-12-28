@@ -498,7 +498,30 @@ static void test_stop_cut_short(void)
     virtio_set_status(VD, 0);
     CHECK_SAID("closed the connection while ring 0 was being stopped; 2 requests were outstanding");
     CHECK_PEER("", "nothing more is sent");
+    CHECK_U64(VD->status, 0, "reset completes even if the drain fails");
     CHECK(!negotiate(), "FEATURES_OK is refused");
+
+    T_CASE("disconnect during GET_VRING_BASE does not undo the reset");
+    peer_fresh();
+    g_p.bad_request = W_GET_BASE;
+    g_p.bad = CLOSE;
+    running(3);
+    AVAIL_IDX(1) = 1;       /* 停第一个环时，另一个环还有请求 */
+    virtio_set_status(VD, 0);
+    CHECK_PEER("STOP0", "only the first ring was sent to the peer");
+    CHECK_SAID("closed the connection during GET_VRING_BASE; 1 requests were outstanding");
+    CHECK_U64(VD->status, 0, "the driver waits for status zero");
+    CHECK_U64(g_notify_config, 0, "no config interrupt after reset");
+    CHECK(!negotiate(), "the failed back end stays dead");
+
+    T_CASE("disconnect between reset and status read keeps status zero");
+    peer_fresh();
+    running(1);
+    virtio_set_status(VD, 0);
+    shutdown(g_p.sock, SHUT_RDWR);
+    CHECK_U64(io_run(1000), 1, "the event loop sees the disconnect");
+    CHECK_U64(VD->status, 0, "the driver can still observe reset completion");
+    CHECK(!negotiate(), "the failed back end stays dead");
 
     T_CASE("the back end reports an error while a ring is being stopped");
     peer_fresh();

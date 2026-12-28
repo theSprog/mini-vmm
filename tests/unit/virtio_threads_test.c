@@ -473,9 +473,10 @@ static void case_error(void)
     wait_for_waiter(&g_vm.io_lock);
     CHECK(!virtio_queue_live(&g_toy, 1), "no queue is processed once the error is known");
     virtio_reset(&g_toy);
+    virtio_set_status(&g_toy, 3);   /* status 为 0 时报错本来就不生效，看不出旧错误还在 */
     lock_release(&g_vm.io_lock);
     settle();       /* 让它报完，否则下面 driver_start 里的复位会盖掉报错的结果 */
-    CHECK_U64(r(STATUS, 1), 0, "the device stays in the reset state");
+    CHECK_U64(r(STATUS, 1), 3, "the negotiation after the reset goes on");
     driver_start();
     post(0, 0, BUF_LEN);
     kick(0);
