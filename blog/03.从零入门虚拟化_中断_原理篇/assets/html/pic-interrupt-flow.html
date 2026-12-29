@@ -1,0 +1,261 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>8259A · 一次中断的内部流程</title>
+<style>
+:root {
+  --ink:#142d48; --muted:#4c6481; --line:#cbd9e5; --paper:#f5f8fc;
+  --blue:#19558a; --ice:#dbeafe; --green:#096957; --mint:#d9eee9;
+  --amber:#9a4d10; --warm:#fff2df; --red:#9b2f2f; --rose:#fde8e8;
+  --mono:ui-monospace,Consolas,'Liberation Mono',monospace;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;
+  color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body {max-width:1080px;margin:auto;padding:24px 26px 28px}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(21px,2.4vw,27px);line-height:1.3;letter-spacing:.01em}
+h1 span {color:var(--muted);font:600 16px var(--mono);margin-right:12px;letter-spacing:.03em}
+code,.value {font-family:var(--mono)}
+header {display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+details {position:relative;flex:none;color:var(--muted);font-size:14px}
+summary {cursor:pointer;font-weight:600}
+details article {position:absolute;right:0;top:30px;width:min(390px,80vw);background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #142f461c;padding:13px 16px;z-index:5;color:var(--ink);line-height:1.6}
+details article p+p {margin-top:8px}
+.stage {display:grid;grid-template-columns:minmax(0,1.55fr) 108px minmax(220px,.8fr);gap:16px;align-items:center;margin-top:24px}
+.card {background:white;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.cardHead {display:flex;justify-content:space-between;align-items:baseline;gap:10px}
+.cardHead h2 {font-size:18px}
+.cardHead small {color:var(--muted);font-size:13px}
+.priority {display:flex;align-items:center;justify-content:flex-end;gap:8px;color:var(--muted);font-size:12px;margin:12px 0 4px}
+.priority span:nth-child(2) {color:var(--blue);font-family:var(--mono)}
+.grid {display:grid;grid-template-columns:78px repeat(8,minmax(0,1fr));gap:6px;align-items:center}
+.rowHead {padding-right:6px}
+.rowHead strong {display:block;font:700 15px var(--mono)}
+.rowHead small {display:block;color:var(--muted);font-size:12px;line-height:1.35}
+.line {min-height:38px;border:1px solid #b9cbd9;border-radius:6px;background:white;color:var(--ink);font:600 14px var(--mono);cursor:pointer;padding:0 2px}
+.line:hover {border-color:var(--blue);background:var(--ice)}
+.line.pending {border-color:#d38a2d;background:var(--warm);color:var(--amber)}
+.line.serving {border-color:#78aca5;background:var(--mint);color:var(--green)}
+.line.pending.serving {border-color:#8e73b5;background:#eee7fa;color:#5c3d8a}
+.bit {display:flex;align-items:center;justify-content:center;height:38px;border:1px solid #d6e2ed;border-radius:6px;background:#f1f5f9;color:var(--muted);font:700 15px var(--mono)}
+.bit.on.irr {background:var(--warm);border-color:#d38a2d;color:var(--amber)}
+.bit.on.isr {background:var(--mint);border-color:#78aca5;color:var(--green)}
+button.bit {cursor:pointer;padding:0}
+button.bit:hover {border-color:var(--red)}
+.bit.on.imr {background:var(--rose);border-color:#d18a8a;color:var(--red)}
+.intWire {display:flex;flex-direction:column;align-items:center;gap:8px;text-align:center}
+.wire {position:relative;width:100%;height:2px;background:#a9bac9}
+.wire::after {content:'';position:absolute;right:0;top:-4px;width:8px;height:8px;border:solid #a9bac9;border-width:2px 2px 0 0;transform:rotate(45deg)}
+.intWire.active .wire {background:#c67717;box-shadow:0 0 0 4px #ffe7b733}
+.intWire.active .wire::after {border-color:#c67717}
+.intWire .label {font:600 13px/1.4 var(--mono);color:var(--muted);white-space:nowrap;text-align:center}
+.intWire.active .label {color:var(--amber)}
+.cpu {min-width:0}
+.cpuState {font-size:13px;font-weight:700;color:var(--muted);white-space:nowrap}
+.cpuState.active {color:var(--green)}
+.cpuState.waiting {color:var(--amber)}
+.cpuInfo {display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:14px 0}
+.cpuInfo div {background:#f1f5f9;border-radius:7px;padding:8px 10px}
+.cpuInfo small {display:block;color:var(--muted);font-size:12px;margin-bottom:2px}
+.cpuInfo strong {display:block;font:700 16px var(--mono);white-space:nowrap}
+.actions {display:grid;gap:8px}
+button.action {font:600 15px system-ui,sans-serif;border-radius:8px;min-height:42px;padding:8px 12px;cursor:pointer;border:1px solid var(--line);background:white;color:var(--ink)}
+button.action:hover:not(:disabled) {border-color:var(--blue)}
+button.action.primary {background:var(--blue);color:white;border-color:var(--blue)}
+button.action.primary:hover:not(:disabled) {filter:brightness(1.08)}
+button.action:disabled {opacity:.42;cursor:default}
+button.reset {border:0;background:none;color:var(--muted);font:14px system-ui,sans-serif;cursor:pointer;padding:4px;margin:4px auto 0;display:block}
+button.reset:hover {color:var(--ink)}
+.status {margin-top:18px;background:white;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:12px 15px;font-size:15px;min-height:48px}
+.status b {color:var(--blue)}
+button:focus-visible,summary:focus-visible {outline:3px solid #dd892e;outline-offset:3px}
+@media(max-width:860px){
+  body {padding:16px 12px 22px}
+  .stage {grid-template-columns:1fr;gap:10px;margin-top:18px}
+  .card {padding:12px 12px}
+  .grid {grid-template-columns:62px repeat(8,minmax(0,1fr));gap:4px}
+  .rowHead strong {font-size:13px}.rowHead small {font-size:11px}
+  .line,.bit {height:34px;min-height:34px;font-size:13px}
+  .intWire {flex-direction:row;justify-content:center;gap:10px}
+  .intWire .wire {width:72px}
+  .cpuInfo {margin:10px 0}.actions {grid-template-columns:1fr 1fr}
+  .actions button.action {font-size:14px}.reset {grid-column:1/-1}
+}
+@media(max-width:430px){
+  .grid {grid-template-columns:56px repeat(8,minmax(0,1fr));gap:3px}
+  .line,.bit {font-size:12px}.cardHead h2 {font-size:16px}.cardHead small {font-size:12px}
+  .cpuInfo strong {font-size:15px}
+}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>8259A</span>一次中断的内部流程</h1>
+  <details><summary>怎么玩</summary>
+    <article>
+      <p>点击上方 IR0–IR7 任意一根线，触发一次中断请求；点击 IMR 的位可以屏蔽或解除屏蔽。</p>
+      <p>INT 拉高后点击「响应 INTA」，CPU 会取走向量并开始处理；处理完点击「写 EOI」清除在服务位。</p>
+      <p>默认优先级 IR0 最高、IR7 最低。图中以主片为例，向量号按 Linux 的映射从 0x30 开始。</p>
+    </article>
+  </details>
+</header>
+<main>
+  <div class="stage">
+    <section class="card" aria-label="8259A 内部寄存器">
+      <div class="cardHead"><h2>8259A · 主片</h2><small>向量基址 0x30</small></div>
+      <div class="priority"><span>优先级：高</span><span>IR0 → IR7</span><span>低</span></div>
+      <div class="grid" id="grid">
+        <div class="rowHead"></div>
+        <button class="line" data-line="0">IR0</button>
+        <button class="line" data-line="1">IR1</button>
+        <button class="line" data-line="2">IR2</button>
+        <button class="line" data-line="3">IR3</button>
+        <button class="line" data-line="4">IR4</button>
+        <button class="line" data-line="5">IR5</button>
+        <button class="line" data-line="6">IR6</button>
+        <button class="line" data-line="7">IR7</button>
+        <div class="rowHead"><strong>IRR</strong><small>等待请求</small></div>
+        <div class="bit irr" id="irr0">0</div><div class="bit irr" id="irr1">0</div><div class="bit irr" id="irr2">0</div><div class="bit irr" id="irr3">0</div><div class="bit irr" id="irr4">0</div><div class="bit irr" id="irr5">0</div><div class="bit irr" id="irr6">0</div><div class="bit irr" id="irr7">0</div>
+        <div class="rowHead"><strong>IMR</strong><small>屏蔽</small></div>
+        <button class="bit imr" id="imr0" data-mask="0" aria-label="切换 IR0 屏蔽">0</button><button class="bit imr" id="imr1" data-mask="1" aria-label="切换 IR1 屏蔽">0</button><button class="bit imr" id="imr2" data-mask="2" aria-label="切换 IR2 屏蔽">0</button><button class="bit imr" id="imr3" data-mask="3" aria-label="切换 IR3 屏蔽">0</button><button class="bit imr" id="imr4" data-mask="4" aria-label="切换 IR4 屏蔽">0</button><button class="bit imr" id="imr5" data-mask="5" aria-label="切换 IR5 屏蔽">0</button><button class="bit imr" id="imr6" data-mask="6" aria-label="切换 IR6 屏蔽">0</button><button class="bit imr" id="imr7" data-mask="7" aria-label="切换 IR7 屏蔽">0</button>
+        <div class="rowHead"><strong>ISR</strong><small>在服务</small></div>
+        <div class="bit isr" id="isr0">0</div><div class="bit isr" id="isr1">0</div><div class="bit isr" id="isr2">0</div><div class="bit isr" id="isr3">0</div><div class="bit isr" id="isr4">0</div><div class="bit isr" id="isr5">0</div><div class="bit isr" id="isr6">0</div><div class="bit isr" id="isr7">0</div>
+      </div>
+    </section>
+    <div class="intWire" id="intWire" aria-live="polite">
+      <div class="wire" aria-hidden="true"></div>
+      <div class="label" id="intLabel">INT = 0</div>
+    </div>
+    <section class="card cpu" aria-label="CPU 状态">
+      <div class="cardHead"><h2>CPU</h2><span class="cpuState" id="cpuState">空闲</span></div>
+      <div class="cpuInfo">
+        <div><small>INTR</small><strong id="intrCpu">低</strong></div>
+        <div><small>当前向量</small><strong id="vector">—</strong></div>
+      </div>
+      <div class="actions">
+        <button class="action primary" id="inta">响应 INTA</button>
+        <button class="action" id="eoi">写 EOI (0x20)</button>
+        <button class="reset" id="reset">重置</button>
+      </div>
+    </section>
+  </div>
+  <div class="status" id="status" aria-live="polite"></div>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const VECTOR_BASE = 0x30;
+let state = {irr:1 << 4, imr:0, isr:0};
+
+const hex = n => '0x' + n.toString(16).padStart(2, '0');
+const bit = (mask, n) => (mask >> n) & 1;
+const firstBit = mask => mask ? Math.log2(mask & -mask) : -1;
+
+// 默认全嵌套优先级：IR0 最高。同级或更高优先级正在服务时，新请求等待。
+function candidate() {
+  for (let n = 0; n < 8; n++) {
+    if (!bit(state.irr, n) || bit(state.imr, n)) continue;
+    const higherOrSame = state.isr & ((1 << (n + 1)) - 1);
+    if (!higherOrSame) return n;
+  }
+  return -1;
+}
+function current() {
+  return firstBit(state.isr);
+}
+function describeAction(action, n) {
+  const c = candidate();
+  if (action === 'line') {
+    if (bit(state.imr, n)) {
+      return `<b>IR${n}</b> 的请求进入 <b>IRR[${n}]</b>，但被 <b>IMR[${n}]=1</b> 屏蔽，INT 不会拉高。`;
+    }
+    const higherOrSame = state.isr & ((1 << (n + 1)) - 1);
+    if (higherOrSame) {
+      const blocker = firstBit(higherOrSame);
+      return `<b>IR${n}</b> 的请求进入 <b>IRR[${n}]</b>，但 <b>ISR[${blocker}]</b> 正在服务同级或更高优先级，暂不投递。`;
+    }
+    if (c === n) return `<b>IR${n}</b> 的请求进入 <b>IRR[${n}]</b>：未被屏蔽，也没有同级或更高优先级在服务 → <b>INT 拉高</b>，候选向量 <b>${hex(VECTOR_BASE + n)}</b>。`;
+    if (c >= 0) return `<b>IR${n}</b> 进入 IRR[${n}]，但更高优先级的 <b>IR${c}</b> 先获得 INT（候选向量 ${hex(VECTOR_BASE + c)}）。`;
+  }
+  if (action === 'mask') {
+    const now = bit(state.imr, n);
+    const base = now ? `<b>IMR[${n}] 置 1</b>：屏蔽 IR${n}。` : `<b>IMR[${n}] 清零</b>：允许 IR${n}。`;
+    if (c >= 0) return `${base} 当前最高优先级候选是 <b>IR${c}</b>，INT 拉高，向量 <b>${hex(VECTOR_BASE + c)}</b>。`;
+    return `${base} 没有可投递的请求，INT 保持低。`;
+  }
+  if (action === 'inta') {
+    return `CPU 响应 <b>INTA</b>：IRR[${n}] 清零，ISR[${n}] 置 1，CPU 收到向量 <b>${hex(VECTOR_BASE + n)}</b>，开始执行处理程序。`;
+  }
+  if (action === 'eoi') {
+    const next = candidate();
+    const tail = next >= 0
+      ? ` 重新仲裁后 <b>IR${next}</b> 满足条件，INT 仍为高，候选向量 ${hex(VECTOR_BASE + next)}。`
+      : current() >= 0 ? ` CPU 回到 IR${current()} 的处理程序。` : ' ISR 已清空，CPU 回到主程序。';
+    return `处理程序写 <b>EOI</b>（端口 0x20）：清除最高优先级的在服务位 <b>ISR[${n}]</b>。${tail}`;
+  }
+  return '点击上方 IR 线触发中断请求。';
+}
+
+function render(message) {
+  const c = candidate();
+  for (let n = 0; n < 8; n++) {
+    for (const [prefix, mask] of [['irr', state.irr], ['imr', state.imr], ['isr', state.isr]]) {
+      const el = $(prefix + n);
+      const value = bit(mask, n);
+      el.textContent = value;
+      el.classList.toggle('on', !!value);
+    }
+    const line = document.querySelector(`[data-line="${n}"]`);
+    line.classList.toggle('pending', !!bit(state.irr, n));
+    line.classList.toggle('serving', !!bit(state.isr, n));
+  }
+  const serving = current();
+  const active = c >= 0;
+  $('intWire').classList.toggle('active', active);
+  $('intLabel').innerHTML = active ? `INT = 1<br>IR${c} → ${hex(VECTOR_BASE + c)}` : 'INT = 0';
+  $('intrCpu').textContent = active ? '高' : '低';
+  $('vector').textContent = serving >= 0 ? hex(VECTOR_BASE + serving) : '—';
+  const cpuState = $('cpuState');
+  cpuState.className = 'cpuState ' + (serving >= 0 ? 'active' : active ? 'waiting' : '');
+  cpuState.textContent = serving >= 0 ? `处理 IR${serving}` : active ? '等待响应' : '空闲';
+  $('inta').disabled = !active;
+  $('eoi').disabled = serving < 0;
+  $('status').innerHTML = message;
+}
+function act(action, n) {
+  if (action === 'line') state.irr |= 1 << n;
+  else if (action === 'mask') state.imr ^= 1 << n;
+  else if (action === 'inta') {
+    const n2 = candidate();
+    if (n2 < 0) return;
+    state.irr &= ~(1 << n2);
+    state.isr |= 1 << n2;
+    n = n2;
+  } else if (action === 'eoi') {
+    const n2 = current();
+    if (n2 < 0) return;
+    state.isr &= ~(1 << n2);
+    n = n2;
+  }
+  render(describeAction(action, n));
+}
+
+document.querySelectorAll('[data-line]').forEach(btn => {
+  btn.addEventListener('click', () => act('line', Number(btn.dataset.line)));
+});
+document.querySelectorAll('[data-mask]').forEach(btn => {
+  btn.addEventListener('click', () => act('mask', Number(btn.dataset.mask)));
+});
+$('inta').addEventListener('click', () => act('inta'));
+$('eoi').addEventListener('click', () => act('eoi'));
+$('reset').addEventListener('click', () => {
+  state = {irr:1 << 4, imr:0, isr:0};
+  render('初始示例：<b>IR4</b> 有一个等待中的请求。未屏蔽，也没有同级或更高优先级在服务 → INT 拉高，候选向量 0x34。');
+});
+render('初始示例：<b>IR4</b> 有一个等待中的请求。未屏蔽，也没有同级或更高优先级在服务 → INT 拉高，候选向量 0x34。');
+</script>
+</body>
+</html>

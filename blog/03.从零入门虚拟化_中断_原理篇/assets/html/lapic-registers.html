@@ -1,0 +1,575 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>xAPIC · LAPIC 寄存器</title>
+<style>
+:root {
+  --ink:#142d48; --muted:#4c6481; --line:#cbd9e5; --paper:#f5f8fc;
+  --blue:#19558a; --ice:#dbeafe; --blue-line:#85a9d5;
+  --green:#096957; --mint:#d9eee9; --green-line:#78aca5;
+  --amber:#8a4b12; --warm:#fff2df; --amber-line:#c2a174;
+  --red:#923030; --rose:#fde8e8; --red-line:#d18a8a;
+  --purple:#5c3d8a; --lilac:#eee7fa; --purple-line:#a397d1;
+  --reserved:#e9eff6; --reserved-line:#a5b8cc;
+  --mono:ui-monospace,Consolas,'Liberation Mono',monospace;
+  font:15px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;
+  color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body {max-width:1180px;margin:auto;padding:22px 24px 32px}
+h1,h2,h3,p {margin:0}
+h1 {font-size:clamp(21px,2.2vw,27px);line-height:1.3}
+h1 span {color:var(--muted);font:600 16px var(--mono);margin-right:12px;letter-spacing:.03em}
+header {display:flex;justify-content:space-between;align-items:flex-start;gap:14px}
+.sub {color:var(--muted);font-size:14px;margin-top:4px}
+details {position:relative;flex:none;color:var(--muted);font-size:14px}
+summary {cursor:pointer;font-weight:600}
+details article {position:absolute;right:0;top:30px;width:min(420px,80vw);background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #142f461c;padding:13px 16px;z-index:5;color:var(--ink);line-height:1.6}
+details article p+p {margin-top:8px}
+.sectionHead {display:flex;align-items:baseline;justify-content:space-between;gap:12px;margin:20px 0 10px}
+.sectionHead h2 {font-size:18px}
+.sectionHead span {color:var(--muted);font-size:13px}
+.groups {display:grid;grid-template-columns:1fr;gap:14px;align-items:start}
+.group {background:white;border:1px solid var(--line);border-radius:12px;padding:12px 12px 10px}
+.groupHead {display:flex;justify-content:space-between;align-items:baseline;gap:10px;padding:0 4px 8px}
+.groupHead h3 {font-size:15px}
+.groupHead small {color:var(--muted);font-size:12px}
+.regList {display:grid;gap:2px}
+.regRow {display:grid;grid-template-columns:minmax(118px,1.05fr) 104px minmax(0,1.65fr);align-items:center;gap:10px;width:100%;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--ink);padding:5px 7px;text-align:left;cursor:pointer;font:inherit}
+.regRow:hover {background:#f1f6fb;border-color:#d7e3ef}
+.regRow.active {background:var(--ice);border-color:var(--blue-line)}
+.regName {font-weight:700;font-size:14px;white-space:nowrap}
+.regName em {font:500 11px var(--mono);color:var(--muted);font-style:normal;margin-left:5px}
+.regOff {font:500 12px var(--mono);color:var(--blue);white-space:nowrap}
+.regPurpose {color:var(--muted);font-size:12px;line-height:1.35}
+.explorer {margin-top:22px;border-top:1px solid var(--line);padding-top:16px}
+.explorer[hidden], #overviewSection[hidden] {display:none}
+.explorerHead {display:flex;justify-content:space-between;align-items:flex-start;gap:14px;margin-bottom:10px}
+.explorerHead h2 {font-size:20px}
+.explorerHead h2 span {font:600 14px var(--mono);color:var(--blue);margin-left:8px}
+.regDesc {color:var(--muted);font-size:14px;margin-top:3px}
+.regMeta {display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.badge {font:600 12px var(--mono);color:var(--blue);background:var(--ice);border:1px solid #b8d0ea;border-radius:999px;padding:3px 9px;white-space:nowrap}
+.closeBtn {border:1px solid var(--line);background:white;color:var(--muted);border-radius:7px;padding:3px 9px;font:13px system-ui,sans-serif;cursor:pointer}
+.closeBtn:hover {color:var(--ink);border-color:var(--blue)}
+.layoutCard,.detailCard {background:white;border:1px solid var(--line);border-radius:12px}
+.layoutCard {padding:14px 16px 12px;overflow-x:auto}
+.wordHeads {display:grid;grid-template-columns:32fr 32fr;gap:6px;min-width:980px;margin-bottom:7px}
+.wordHead {display:flex;justify-content:space-between;align-items:baseline;border-bottom:1px solid var(--line);padding:0 2px 4px;font-size:12px;color:var(--muted)}
+.wordHead strong {font:700 12px var(--mono);color:var(--blue)}
+.bitRow {display:grid;gap:4px;min-width:680px}
+.bitRow.wide {min-width:980px}
+.fieldCell {display:flex;flex-direction:column;align-items:center;justify-content:center;min-width:0;min-height:58px;padding:4px 2px;border:1px solid var(--blue-line);border-radius:6px;background:var(--ice);color:var(--ink);cursor:pointer;font:inherit;overflow:hidden;position:relative}
+.fieldCell:hover {filter:brightness(.97);border-color:var(--blue)}
+.fieldCell.reserved {background:var(--reserved);border-color:var(--reserved-line);color:var(--muted)}
+.fieldCell.flag {background:var(--warm);border-color:var(--amber-line)}
+.fieldCell.mode {background:var(--mint);border-color:var(--green-line)}
+.fieldCell.vector {background:#e6f0fb;border-color:var(--blue-line)}
+.fieldCell.selected {border:2px solid #b46312;box-shadow:0 0 0 3px #ffe7b76b;background:#fff8ea;color:var(--ink);z-index:1}
+.fieldCell.dimmed {opacity:.38}
+.fieldMain {max-width:100%;font-size:13px;font-weight:700;line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fieldBits {font:500 10px var(--mono);color:var(--muted);line-height:1.25;margin-top:2px;white-space:nowrap}
+.fieldCell.reserved .fieldMain {font-weight:500}
+.bitmapScroll {overflow-x:auto}
+.bitmapRows {display:grid;gap:5px;min-width:780px}
+.bitmapRow {display:grid;grid-template-columns:92px minmax(0,1fr);gap:8px;align-items:center}
+.bitmapLabel {font:600 12px var(--mono);color:var(--blue);white-space:nowrap}
+.bitmapLabel small {display:block;font:500 10px var(--mono);color:var(--muted);margin-top:1px}
+.bitCells {display:grid;grid-template-columns:repeat(32,minmax(0,1fr));gap:2px}
+.bitCell {height:30px;min-width:0;border:1px solid var(--green-line);border-radius:4px;background:var(--mint);color:var(--green);font:600 9px var(--mono);padding:0;cursor:pointer}
+.bitCell:hover {border-color:var(--green);filter:brightness(.97)}
+.bitCell.selected {border:2px solid #b46312;background:#fff8ea;color:var(--ink);box-shadow:0 0 0 2px #ffe7b76b}
+.layoutFoot {color:var(--muted);font-size:12px;margin-top:9px}
+.detailCard {margin-top:12px;padding:14px 16px;min-height:82px}
+.detailEmpty {color:var(--muted);font-size:14px;padding:8px 0}
+.detailHead {display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap;margin-bottom:6px}
+.detailHead h3 {font-size:17px}
+.detailBits {font:600 12px var(--mono);color:var(--blue);margin-top:2px}
+.detailReg {font:500 12px var(--mono);color:var(--muted);white-space:nowrap}
+.detailDesc {font-size:14px;line-height:1.65}
+.valueTable {width:100%;border-collapse:collapse;margin-top:10px;font-size:13px}
+.valueTable th,.valueTable td {border:1px solid var(--line);padding:5px 9px;text-align:left;vertical-align:top}
+.valueTable th {background:#f1f6fb;color:var(--muted);font-weight:600;white-space:nowrap}
+.valueTable td:first-child {font-family:var(--mono);white-space:nowrap;color:var(--blue);font-weight:600}
+button:focus-visible,summary:focus-visible {outline:3px solid #dd892e;outline-offset:2px}
+@media(max-width:760px){
+  body {padding:15px 12px 24px}
+  .groups {grid-template-columns:1fr;gap:10px}
+  .group {padding:10px 8px 8px}
+  .regRow {grid-template-columns:minmax(96px,1fr) 92px minmax(0,1.4fr);gap:6px;padding:5px 5px}
+  .regName {font-size:13px}.regPurpose {font-size:11px}.regOff {font-size:11px}
+  .sectionHead {margin-top:16px}
+  .explorerHead {flex-direction:column;gap:8px}
+  .regMeta {justify-content:flex-start}
+  .layoutCard,.detailCard {padding:12px 10px}
+  .fieldMain {font-size:11px}.fieldBits {font-size:8px}
+  .fieldCell {min-height:52px;padding:3px 1px}
+  .bitmapRows {min-width:700px}
+  .bitmapRow {grid-template-columns:78px minmax(0,1fr)}
+}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1><span>xAPIC</span>LAPIC 寄存器</h1>
+    <p class="sub">先看整体，再展开一个寄存器，最后查看单个字段。</p>
+  </div>
+  <details><summary>怎么玩</summary>
+    <article>
+      <p>概览里每行是一个寄存器，只列名称、MMIO 偏移和用途。点击任意寄存器，才会展开它的位域布局。</p>
+      <p>展开后，字段宽度严格按 bit 数分配；点击字段会高亮它在寄存器中的位置，并在下方说明各位的含义和取值。</p>
+      <p>ISR、TMR、IRR 各是 256 位位图，展开为 8 个 32 位寄存器；点击任意 bit 可以查看对应的向量号。</p>
+    </article>
+  </details>
+</header>
+<main>
+  <section id="overviewSection" aria-labelledby="overviewTitle">
+    <div class="sectionHead"><h2 id="overviewTitle">概览</h2><span>点击寄存器展开位布局</span></div>
+    <div class="groups" id="overview"></div>
+  </section>
+  <section class="explorer" id="explorer" hidden aria-live="polite">
+    <div class="explorerHead">
+      <div><h2 id="regTitle"></h2><p class="regDesc" id="regDesc"></p></div>
+      <div class="regMeta"><span class="badge" id="regWidth"></span><span class="badge" id="regOffset"></span><button class="closeBtn" id="closeBtn">← 返回概览</button></div>
+    </div>
+    <div class="layoutCard">
+      <div class="wordHeads" id="wordHeads" hidden></div>
+      <div class="bitRow" id="bitRow"></div>
+      <div class="bitmapScroll" id="bitmapScroll" hidden><div class="bitmapRows" id="bitmapRows"></div></div>
+      <div class="layoutFoot" id="layoutFoot">字段宽度按 bit 数等比例分配；点击字段查看位含义。</div>
+    </div>
+    <div class="detailCard" id="fieldDetail"><div class="detailEmpty">点击上方寄存器布局里的任意字段，查看它的 bit 位置和取值含义。</div></div>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+
+const GROUPS = [
+  {title:'标识、优先级与控制', hint:'ID / 版本 / 阈值 / EOI / 使能', regs:['id','version','tpr','ppr','eoi','svr']},
+  {title:'256 位向量位图', hint:'8 × 32 位，每个向量一位', regs:['isr','tmr','irr']},
+  {title:'IPI 与本地向量表', hint:'发送 IPI 与配置本地中断源', regs:['icr','lvtTimer','lvtThermal','lvtPerf','lvtLint0','lvtLint1','lvtError']},
+  {title:'本地定时器', hint:'计数与分频', regs:['initCount','curCount','divide']}
+];
+
+const DM_VALUES = [
+  ['000','Fixed：投递到目的字段指定的 CPU'],
+  ['001','Lowest Priority：投递给当前优先级最低的 CPU'],
+  ['010','SMI：系统管理中断'],
+  ['011','保留'],
+  ['100','NMI：不可屏蔽中断'],
+  ['101','INIT：初始化目的 CPU'],
+  ['110','Start-Up（SIPI）：让目的 CPU 从启动页开始执行'],
+  ['111','保留']
+];
+const LVT_DM_VALUES = [
+  ['000','Fixed：投递到本 CPU 的指定向量'],
+  ['001','Lowest Priority：按最低优先级投递'],
+  ['010','SMI：系统管理中断'],
+  ['100','NMI：不可屏蔽中断'],
+  ['101','INIT：初始化目的 CPU'],
+  ['111','ExtINT：透传外部 8259A 提供的向量']
+];
+const TRIGGER_VALUES = [['0','边沿触发'],['1','电平触发']];
+const STATUS_VALUES = [['0','空闲：上一次投递已完成'],['1','发送中：等待投递完成（只读）']];
+const MASK_VALUES = [['0','允许该中断源'],['1','屏蔽该中断源']];
+const POLARITY_VALUES = [['0','高电平有效'],['1','低电平有效']];
+const SVR_E_VALUES = [['0','关闭 LAPIC 软件接口'],['1','使能 LAPIC']];
+const SVR_B_VALUES = [['0','允许 EOI 广播'],['1','抑制 EOI 广播']];
+const SVR_F_VALUES = [['0','启用焦点处理器检查'],['1','禁用焦点处理器检查']];
+const TIMER_MODE_VALUES = [['00','One-shot：单次定时'],['01','Periodic：周期定时'],['10','TSC-deadline：TSC 截止时间模式'],['11','保留']];
+const DIVIDE_VALUES = [
+  ['0000','÷1'],['0001','÷2'],['0010','÷4'],['0011','÷8'],
+  ['1000','÷16'],['1001','÷32'],['1010','÷64'],['1011','÷128']
+];
+const SHORTHAND_VALUES = [
+  ['00','不使用简写：使用目的字段'],
+  ['01','发给自己'],
+  ['10','发给所有 CPU（包括自己）'],
+  ['11','发给所有 CPU（不包括自己）']
+];
+const DEST_MODE_VALUES = [['0','物理模式：目的字段是 APIC ID'],['1','逻辑模式：按逻辑目的地址匹配']];
+const LEVEL_VALUES = [['0','电平无效（De-assert）'],['1','电平有效（Assert）']];
+
+const REGS = {
+  id: {
+    name:'ID', offset:'0x020', width:32, summary:'本 LAPIC 的 APIC ID',
+    desc:'只读地给出本 LAPIC 的 8 位 APIC ID。',
+    fields:[
+      {name:'APIC ID', short:'APIC ID', hi:31, lo:24, kind:'field', desc:'本 LAPIC 的 8 位 APIC ID，由硬件按 CPU 拓扑分配，不保证从 0 开始连续编号。'},
+      {name:'保留', short:'保留', hi:23, lo:0, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'}
+    ]
+  },
+  version: {
+    name:'Version', offset:'0x030', width:32, summary:'版本号、最大 LVT 索引与能力位',
+    desc:'报告 LAPIC 版本、本地向量表项数量和 EOI 广播抑制能力。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:25, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'EOI 广播抑制能力', short:'B', hi:24, lo:24, kind:'flag', desc:'能力位：1 表示支持 EOI 广播抑制（对应 SVR 的 bit 12）。', values:[['0','不支持 EOI 广播抑制'],['1','支持 EOI 广播抑制']]},
+      {name:'最大 LVT 索引', short:'最大 LVT 索引', hi:23, lo:16, kind:'field', desc:'本地向量表的最大表项索引，等于表项数减一。'},
+      {name:'保留', short:'保留', hi:15, lo:8, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'版本', short:'版本', hi:7, lo:0, kind:'field', desc:'LAPIC 版本号。'}
+    ]
+  },
+  tpr: {
+    name:'TPR', offset:'0x080', width:32, summary:'任务优先级：软件设置的中断阈值',
+    desc:'Task Priority Register：软件设置“低于这个优先级的中断先别投递”。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:8, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'优先级类', short:'优先级类', hi:7, lo:4, kind:'field', desc:'优先级的 4 位优先级类。LAPIC 只把优先级类高于 PPR 的中断交给 CPU。'},
+      {name:'子优先级', short:'子优先级', hi:3, lo:0, kind:'field', desc:'同一优先级类内的 4 位子优先级。'}
+    ]
+  },
+  ppr: {
+    name:'PPR', offset:'0x0A0', width:32, summary:'处理器优先级：由 TPR 和 ISR 决定，只读',
+    desc:'Processor Priority Register：只读，由 TPR 与当前 ISR 中最高优先级共同决定。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:8, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'优先级类', short:'优先级类', hi:7, lo:4, kind:'field', desc:'当前处理器优先级类。LAPIC 用它判断哪些中断可以交给 CPU。'},
+      {name:'子优先级', short:'子优先级', hi:3, lo:0, kind:'field', desc:'当前处理器优先级的子优先级部分。'}
+    ]
+  },
+  eoi: {
+    name:'EOI', offset:'0x0B0', width:32, summary:'写 0 结束当前中断，清除在服务位',
+    desc:'End Of Interrupt：CPU 处理完中断后向这里写 0，告诉 LAPIC 本次中断处理结束。',
+    fields:[
+      {name:'EOI（写 0）', short:'EOI（写 0）', hi:31, lo:0, kind:'field', desc:'向 EOI 寄存器写入 0，LAPIC 清除 ISR 中最高优先级的在服务位；这是非特定 EOI。', values:[['写 0','结束当前中断处理，清除 ISR 中最高优先级的在服务位']]}
+    ]
+  },
+  svr: {
+    name:'SVR', offset:'0x0F0', width:32, summary:'伪中断向量与 LAPIC 软件使能',
+    desc:'Spurious Interrupt Vector Register：保存伪中断向量，并提供 LAPIC 的软件使能开关。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'EOI 广播抑制', short:'B', hi:12, lo:12, kind:'flag', desc:'控制位：1 时抑制 EOI 广播；需要 Version 寄存器的 B 能力位为 1。', values:SVR_B_VALUES},
+      {name:'保留', short:'', hi:11, lo:10, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'焦点处理器检查', short:'F', hi:9, lo:9, kind:'flag', desc:'焦点处理器检查控制位；1 表示禁用检查（老式处理器兼容位）。', values:SVR_F_VALUES},
+      {name:'软件使能', short:'E', hi:8, lo:8, kind:'flag', desc:'LAPIC 的软件使能开关。硬件使能由 MSR IA32_APIC_BASE 控制，这里是第二级开关。', values:SVR_E_VALUES},
+      {name:'伪中断向量', short:'伪中断向量', hi:7, lo:0, kind:'vector', desc:'伪中断使用的 8 位向量号。LAPIC 已发出中断通知但无符合条件的向量可交付时使用它。'}
+    ]
+  },
+  icr: {
+    name:'ICR', offset:'0x300 / 0x310', width:64, summary:'向其他 CPU 发送 IPI 的 64 位命令',
+    desc:'Interrupt Command Register：xAPIC 用 0x300 低字和 0x310 高字两个 32 位 MMIO 寄存器组成 64 位命令。',
+    words:[{label:'0x310 · 高字', range:'bits 63:32'},{label:'0x300 · 低字', range:'bits 31:0'}],
+    fields:[
+      {name:'目的字段', short:'目的字段', hi:63, lo:56, kind:'field', desc:'目的 LAPIC 的 APIC ID（物理模式）或逻辑目的地址（逻辑模式）。使用 SH 目的简写时忽略本字段。'},
+      {name:'保留', short:'保留', hi:55, lo:32, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'保留', short:'保留', hi:31, lo:20, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'目的简写', short:'SH', hi:19, lo:18, kind:'mode', desc:'Destination Shorthand：用快捷编码指定目的 CPU，省去填写目的字段。', values:SHORTHAND_VALUES},
+      {name:'保留', short:'', hi:17, lo:16, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'触发方式', short:'T', hi:15, lo:15, kind:'flag', desc:'Trigger Mode：指定这次 IPI 的触发方式。', values:TRIGGER_VALUES},
+      {name:'电平', short:'L', hi:14, lo:14, kind:'flag', desc:'Level：仅电平触发时使用，表示电平无效或有效。', values:LEVEL_VALUES},
+      {name:'保留', short:'', hi:13, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示上一次 IPI 是否仍在发送。', values:STATUS_VALUES},
+      {name:'目的模式', short:'D', hi:11, lo:11, kind:'flag', desc:'Destination Mode：解释目的字段的方式。', values:DEST_MODE_VALUES},
+      {name:'投递模式', short:'投递', hi:10, lo:8, kind:'mode', desc:'Delivery Mode：决定 IPI 的类型；Start-Up 模式用 Vector 字段存启动页号。', values:DM_VALUES},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'中断向量号。Start-Up（SIPI）时作为启动页号，目标 CPU 从 Vector << 12 开始执行。'}
+    ]
+  },
+  lvtTimer: {
+    name:'LVT Timer', offset:'0x320', width:32, summary:'本地定时器中断的向量、屏蔽与定时模式',
+    desc:'Local Vector Table 的定时器表项：配置本地定时器到期时投递哪个向量。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:19, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'定时器模式', short:'TM', hi:18, lo:17, kind:'mode', desc:'Timer Mode：选择本地定时器的工作方式。', values:TIMER_MODE_VALUES},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许本地定时器中断。', values:MASK_VALUES},
+      {name:'保留', short:'', hi:15, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'保留', hi:11, lo:8, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'本地定时器中断使用的 8 位向量号。'}
+    ]
+  },
+  lvtThermal: {
+    name:'LVT Thermal', offset:'0x330', width:32, summary:'温度传感器中断的向量、屏蔽与投递模式',
+    desc:'Local Vector Table 的温度传感器表项。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:17, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许该中断源。', values:MASK_VALUES},
+      {name:'保留', short:'', hi:15, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'', hi:11, lo:11, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递模式', short:'DM', hi:10, lo:8, kind:'mode', desc:'Delivery Mode：该 LVT 表项的投递模式；ExtINT 仅用于接 8259A 的 LINT 表项。', values:LVT_DM_VALUES},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'该本地中断源使用的 8 位向量号。'}
+    ]
+  },
+  lvtPerf: {
+    name:'LVT PerfMon', offset:'0x340', width:32, summary:'性能计数器溢出中断的向量、屏蔽与投递模式',
+    desc:'Local Vector Table 的性能计数器溢出表项。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:17, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许该中断源。', values:MASK_VALUES},
+      {name:'保留', short:'', hi:15, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'', hi:11, lo:11, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递模式', short:'DM', hi:10, lo:8, kind:'mode', desc:'Delivery Mode：该 LVT 表项的投递模式；ExtINT 仅用于接 8259A 的 LINT 表项。', values:LVT_DM_VALUES},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'该本地中断源使用的 8 位向量号。'}
+    ]
+  },
+  lvtLint0: {
+    name:'LVT LINT0', offset:'0x350', width:32, summary:'LINT0 引脚的向量、屏蔽、极性与触发方式',
+    desc:'Local Vector Table 的 LINT0 引脚表项。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:17, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许 LINT0 中断。', values:MASK_VALUES},
+      {name:'触发方式', short:'T', hi:15, lo:15, kind:'flag', desc:'Trigger Mode：指定 LINT0 是边沿触发还是电平触发。', values:TRIGGER_VALUES},
+      {name:'远程 IRR', short:'R', hi:14, lo:14, kind:'flag', desc:'Remote IRR：只读；电平触发中断已发出、尚未收到 EOI 时为 1。', values:[['0','没有等待 EOI 的电平中断'],['1','已发出电平中断，正在等待 EOI（只读）']]},
+      {name:'输入极性', short:'P', hi:13, lo:13, kind:'flag', desc:'Input Polarity：LINT0 引脚的有效电平。', values:POLARITY_VALUES},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'', hi:11, lo:11, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递模式', short:'DM', hi:10, lo:8, kind:'mode', desc:'Delivery Mode：LINT0 的投递模式；接 8259A 时通常设为 ExtINT。', values:LVT_DM_VALUES},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'普通投递模式使用的向量号；ExtINT 模式下向量由外部 8259A 提供。'}
+    ]
+  },
+  lvtLint1: {
+    name:'LVT LINT1', offset:'0x360', width:32, summary:'LINT1 引脚的向量、屏蔽、极性与触发方式',
+    desc:'Local Vector Table 的 LINT1 引脚表项，位布局与 LINT0 相同。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:17, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许 LINT1 中断。', values:MASK_VALUES},
+      {name:'触发方式', short:'T', hi:15, lo:15, kind:'flag', desc:'Trigger Mode：指定 LINT1 是边沿触发还是电平触发。', values:TRIGGER_VALUES},
+      {name:'远程 IRR', short:'R', hi:14, lo:14, kind:'flag', desc:'Remote IRR：只读；电平触发中断已发出、尚未收到 EOI 时为 1。', values:[['0','没有等待 EOI 的电平中断'],['1','已发出电平中断，正在等待 EOI（只读）']]},
+      {name:'输入极性', short:'P', hi:13, lo:13, kind:'flag', desc:'Input Polarity：LINT1 引脚的有效电平。', values:POLARITY_VALUES},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'', hi:11, lo:11, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递模式', short:'DM', hi:10, lo:8, kind:'mode', desc:'Delivery Mode：LINT1 的投递模式；历史上 LINT1 常接 NMI。', values:LVT_DM_VALUES},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'普通投递模式使用的向量号。'}
+    ]
+  },
+  lvtError: {
+    name:'LVT Error', offset:'0x370', width:32, summary:'LAPIC 错误中断的向量与屏蔽',
+    desc:'Local Vector Table 的错误中断表项。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:17, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'屏蔽', short:'M', hi:16, lo:16, kind:'flag', desc:'Mask：屏蔽或允许 LAPIC 错误中断。', values:MASK_VALUES},
+      {name:'保留', short:'', hi:15, lo:13, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'投递状态', short:'S', hi:12, lo:12, kind:'flag', desc:'Delivery Status：只读，表示中断是否仍在发送。', values:STATUS_VALUES},
+      {name:'保留', short:'保留', hi:11, lo:8, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'向量', short:'向量', hi:7, lo:0, kind:'vector', desc:'LAPIC 错误中断使用的 8 位向量号。'}
+    ]
+  },
+  initCount: {
+    name:'Initial Count', offset:'0x380', width:32, summary:'定时器初始计数值',
+    desc:'Timer Initial Count Register：写入后作为本地定时器的计数起点。',
+    fields:[{name:'初始计数值', short:'初始计数值', hi:31, lo:0, kind:'field', desc:'本地定时器的 32 位初始计数值。'}]
+  },
+  curCount: {
+    name:'Current Count', offset:'0x390', width:32, summary:'定时器当前计数值，只读',
+    desc:'Timer Current Count Register：只读，返回本地定时器当前计数。',
+    fields:[{name:'当前计数值', short:'当前计数值', hi:31, lo:0, kind:'field', desc:'本地定时器的 32 位当前计数值；只读。'}]
+  },
+  divide: {
+    name:'Divide Config', offset:'0x3E0', width:32, summary:'定时器分频配置',
+    desc:'Timer Divide Configuration Register：用 bit 3 和 bits 1:0 一起编码分频值。',
+    fields:[
+      {name:'保留', short:'保留', hi:31, lo:4, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'分频编码高位', short:'N', hi:3, lo:3, kind:'flag', desc:'分频编码的 bit 3。它和 bits 1:0 一起决定分频值。', values:DIVIDE_VALUES},
+      {name:'保留', short:'', hi:2, lo:2, kind:'reserved', desc:'保留位。软件应写 0，读取值不应依赖。'},
+      {name:'分频编码低位', short:'N', hi:1, lo:0, kind:'field', desc:'分频编码的 bits 1:0。它和 bit 3 一起决定分频值。', values:DIVIDE_VALUES}
+    ]
+  },
+  isr: {
+    name:'ISR', offset:'0x100–0x170', width:256, kind:'bitmap', base:0x100, summary:'正在服务的向量位图，每个向量一位',
+    desc:'In-Service Register：8 个 32 位寄存器，共 256 位；第 N 位为 1 表示向量 N 正在服务，收到 EOI 后清除。',
+    bitDesc:n => `ISR 第 ${n} 位：1 表示向量 0x${n.toString(16).padStart(2,'0').toUpperCase()} 正在服务；CPU 写 EOI 后该位清除。`
+  },
+  tmr: {
+    name:'TMR', offset:'0x180–0x1F0', width:256, kind:'bitmap', base:0x180, summary:'在服务向量的触发方式位图（0 边沿 / 1 电平）',
+    desc:'Trigger Mode Register：8 个 32 位寄存器，共 256 位；记录在服务向量的触发方式，0 为边沿触发，1 为电平触发。',
+    bitDesc:n => `TMR 第 ${n} 位：记录向量 0x${n.toString(16).padStart(2,'0').toUpperCase()} 的触发方式，0 为边沿触发，1 为电平触发。`
+  },
+  irr: {
+    name:'IRR', offset:'0x200–0x270', width:256, kind:'bitmap', base:0x200, summary:'等待投递的中断请求位图，每个向量一位',
+    desc:'Interrupt Request Register：8 个 32 位寄存器，共 256 位；第 N 位为 1 表示向量 N 有中断请求正在等待投递。',
+    bitDesc:n => `IRR 第 ${n} 位：1 表示向量 0x${n.toString(16).padStart(2,'0').toUpperCase()} 有中断请求正在等待投递。`
+  }
+};
+
+let selectedReg = null;
+let selectedField = null;
+let overviewScroll = 0;
+
+const hex2 = n => n.toString(16).padStart(2,'0').toUpperCase();
+const rangeText = (hi, lo) => hi === lo ? String(hi) : `${hi}:${lo}`;
+const bitWidth = f => f.hi - f.lo + 1;
+
+function renderOverview() {
+  const root = $('overview');
+  root.textContent = '';
+  for (const group of GROUPS) {
+    const card = document.createElement('div');
+    card.className = 'group';
+    const head = document.createElement('div');
+    head.className = 'groupHead';
+    head.innerHTML = `<h3>${group.title}</h3><small>${group.hint}</small>`;
+    card.appendChild(head);
+    const list = document.createElement('div');
+    list.className = 'regList';
+    for (const id of group.regs) {
+      const reg = REGS[id];
+      const btn = document.createElement('button');
+      btn.className = 'regRow';
+      btn.dataset.reg = id;
+      btn.innerHTML = `<span class="regName">${reg.name}<em>${reg.width}b</em></span><span class="regOff">${reg.offset}</span><span class="regPurpose">${reg.summary}</span>`;
+      btn.addEventListener('click', () => openRegister(id));
+      list.appendChild(btn);
+    }
+    card.appendChild(list);
+    root.appendChild(card);
+  }
+}
+
+function markActiveOverview() {
+  document.querySelectorAll('.regRow').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.reg === selectedReg);
+  });
+}
+
+function clearFieldSelection() {
+  document.querySelectorAll('.fieldCell.selected, .bitCell.selected').forEach(el => el.classList.remove('selected'));
+  document.querySelectorAll('.fieldCell.dimmed').forEach(el => el.classList.remove('dimmed'));
+}
+
+function showEmptyDetail() {
+  $('fieldDetail').innerHTML = '<div class="detailEmpty">点击上方寄存器布局里的任意字段，查看它的 bit 位置和取值含义。</div>';
+}
+
+function openRegister(id) {
+  selectedReg = id;
+  selectedField = null;
+  markActiveOverview();
+  const reg = REGS[id];
+  $('regTitle').innerHTML = `${reg.name}<span>${reg.offset}</span>`;
+  $('regDesc').textContent = reg.desc;
+  $('regWidth').textContent = `${reg.width} bit`;
+  $('regOffset').textContent = `MMIO ${reg.offset}`;
+  overviewScroll = window.scrollY;
+  $('overviewSection').hidden = true;
+  $('explorer').hidden = false;
+  showEmptyDetail();
+
+  if (reg.kind === 'bitmap') {
+    $('wordHeads').hidden = true;
+    $('bitRow').hidden = true;
+    $('bitmapScroll').hidden = false;
+    $('layoutFoot').textContent = '每行是一个 32 位寄存器；每个格子 1 bit，按 bit 31 → bit 0 排列。点击任意 bit 查看对应向量。';
+    renderBitmap(reg);
+  } else {
+    $('wordHeads').hidden = !reg.words;
+    $('bitmapScroll').hidden = true;
+    $('bitRow').hidden = false;
+    $('layoutFoot').textContent = '字段宽度按 bit 数等比例分配，左侧为高位；点击字段查看位含义。';
+    renderFields(reg);
+  }
+  window.scrollTo(0, 0);
+}
+
+function renderFields(reg) {
+  if (reg.words) {
+    $('wordHeads').innerHTML = reg.words.map(w => `<div class="wordHead"><span>${w.label}</span><span>${w.range}</span></div>`).join('');
+  }
+  const row = $('bitRow');
+  row.className = 'bitRow' + (reg.width === 64 ? ' wide' : '');
+  row.style.gridTemplateColumns = reg.fields.map(f => `${bitWidth(f)}fr`).join(' ');
+  row.textContent = '';
+  reg.fields.forEach((field, index) => {
+    const btn = document.createElement('button');
+    btn.className = 'fieldCell ' + field.kind;
+    btn.type = 'button';
+    btn.dataset.index = String(index);
+    btn.title = `${field.name} · bits ${rangeText(field.hi, field.lo)} (${bitWidth(field)} bit)`;
+    btn.innerHTML = `<span class="fieldMain">${field.short || ''}</span><span class="fieldBits">${rangeText(field.hi, field.lo)}</span>`;
+    btn.addEventListener('click', () => selectField(index));
+    row.appendChild(btn);
+  });
+}
+
+function selectField(index) {
+  const reg = REGS[selectedReg];
+  const field = reg.fields[index];
+  selectedField = field;
+  clearFieldSelection();
+  const cells = $('bitRow').children;
+  for (let i = 0; i < cells.length; i++) {
+    cells[i].classList.toggle('selected', i === index);
+    cells[i].classList.toggle('dimmed', i !== index);
+  }
+  renderFieldDetail(reg, field);
+}
+
+function renderFieldDetail(reg, field) {
+  const width = bitWidth(field);
+  let values = '';
+  if (field.values) {
+    values = `<table class="valueTable"><thead><tr><th>值</th><th>含义</th></tr></thead><tbody>${field.values.map(([v, d]) => `<tr><td>${v}</td><td>${d}</td></tr>`).join('')}</tbody></table>`;
+  }
+  $('fieldDetail').innerHTML = `
+    <div class="detailHead">
+      <div><h3>${field.name}</h3><div class="detailBits">bits ${rangeText(field.hi, field.lo)} · ${width} bit</div></div>
+      <span class="detailReg">${reg.name} · ${reg.offset}</span>
+    </div>
+    <p class="detailDesc">${field.desc}</p>
+    ${values}`;
+}
+
+function renderBitmap(reg) {
+  const rows = $('bitmapRows');
+  rows.textContent = '';
+  for (let row = 0; row < 8; row++) {
+    const baseVector = row * 32;
+    const offset = reg.base + row * 0x10;
+    const wrap = document.createElement('div');
+    wrap.className = 'bitmapRow';
+    const label = document.createElement('div');
+    label.className = 'bitmapLabel';
+    label.innerHTML = `0x${offset.toString(16).toUpperCase()}<small>0x${hex2(baseVector)}–0x${hex2(baseVector + 31)}</small>`;
+    const cells = document.createElement('div');
+    cells.className = 'bitCells';
+    for (let bit = 31; bit >= 0; bit--) {
+      const vector = baseVector + bit;
+      const btn = document.createElement('button');
+      btn.className = 'bitCell';
+      btn.type = 'button';
+      btn.dataset.vector = String(vector);
+      btn.textContent = hex2(vector);
+      btn.title = `${reg.name} · 向量 0x${hex2(vector)} · ${reg.name} 第 ${vector} 位`;
+      btn.addEventListener('click', () => selectBitmapBit(vector, btn));
+      cells.appendChild(btn);
+    }
+    wrap.appendChild(label);
+    wrap.appendChild(cells);
+    rows.appendChild(wrap);
+  }
+}
+
+function selectBitmapBit(vector, btn) {
+  const reg = REGS[selectedReg];
+  selectedField = null;
+  clearFieldSelection();
+  btn.classList.add('selected');
+  const bit = vector & 31;
+  const offset = reg.base + (vector >> 5) * 0x10;
+  $('fieldDetail').innerHTML = `
+    <div class="detailHead">
+      <div><h3>向量 0x${hex2(vector)}</h3><div class="detailBits">${reg.name} bit ${vector} · 位于 0x${offset.toString(16).toUpperCase()} 的 bit ${bit}</div></div>
+      <span class="detailReg">${reg.name} · ${reg.offset}</span>
+    </div>
+    <p class="detailDesc">${reg.bitDesc(vector)}</p>`;
+}
+
+$('closeBtn').addEventListener('click', () => {
+  $('explorer').hidden = true;
+  $('overviewSection').hidden = false;
+  selectedReg = null;
+  selectedField = null;
+  markActiveOverview();
+  window.scrollTo(0, overviewScroll);
+});
+
+renderOverview();
+</script>
+</body>
+</html>

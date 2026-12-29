@@ -1,0 +1,40 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="326" viewBox="0 0 840 326" role="img" aria-labelledby="title desc">
+  <title id="title">运行模式与特权级是两个独立的维度</title>
+  <desc id="desc">Host 和 Guest 内核都在 ring 0，用户态都在 ring 3。示例中的两个系统均未使用 ring 1 和 ring 2。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .muted { fill: #4c6481; }
+    .rule { fill: none; stroke: #bdcbd9; }
+  </style>
+  <rect x="1" y="1" width="838" height="324" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">运行模式与特权级是两个独立的维度</text>
+  <rect x="28" y="69" width="784" height="198" rx="10" class="panel"/>
+  <text x="115" y="98" class="bold" text-anchor="middle">运行模式 / CPL</text>
+  <text x="292" y="98" class="bold" text-anchor="middle">ring 0</text>
+  <text x="434" y="98" class="bold" text-anchor="middle">ring 1</text>
+  <text x="534" y="98" class="bold" text-anchor="middle">ring 2</text>
+  <text x="696" y="98" class="bold" text-anchor="middle">ring 3</text>
+  <path d="M28 113H812 M28 190H812 M202 69V267 M384 69V267 M484 69V267 M584 69V267" class="rule"/>
+  <text x="115" y="158" class="head" text-anchor="middle">Host 模式</text>
+  <rect x="211" y="122" width="164" height="59" rx="7" class="blue"/>
+  <rect x="593" y="122" width="210" height="59" rx="7" class="blue"/>
+  <text x="293" y="158" class="bold" text-anchor="middle">Host 内核与 KVM</text>
+  <text x="698" y="158" class="bold" text-anchor="middle">Host 用户态（含 VMM）</text>
+  <text x="434" y="157" class="muted" text-anchor="middle">—</text>
+  <text x="534" y="157" class="muted" text-anchor="middle">—</text>
+  <text x="115" y="235" class="head" text-anchor="middle">Guest 模式</text>
+  <rect x="211" y="199" width="164" height="59" rx="7" class="teal"/>
+  <rect x="593" y="199" width="210" height="59" rx="7" class="teal"/>
+  <text x="293" y="235" class="bold" text-anchor="middle">Guest 内核</text>
+  <text x="698" y="235" class="bold" text-anchor="middle">Guest 用户态</text>
+  <text x="434" y="234" class="muted" text-anchor="middle">—</text>
+  <text x="534" y="234" class="muted" text-anchor="middle">—</text>
+  <text x="32" y="301" class="muted">两个内核都运行在 ring 0。横线表示示例中未使用的特权级。</text>
+</svg>

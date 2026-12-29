@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="396" viewBox="0 0 840 396" role="img" aria-labelledby="title desc">
+  <title id="title">进程和虚拟机各自看到了什么？</title>
+  <desc id="desc">OS 内核向进程提供系统调用等抽象；Hypervisor 向 Guest OS 和应用提供 CPU、内存与设备。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .navy { fill: #183a5a; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .rule { fill: none; stroke: #bdcbd9; }
+  </style>
+  <rect x="1" y="1" width="838" height="394" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">进程和虚拟机各自看到了什么？</text>
+  <rect x="28" y="68" width="380" height="302" rx="10" class="panel"/>
+  <rect x="40" y="80" width="356" height="47" rx="7" class="blue"/>
+  <text x="218" y="110" class="head" text-anchor="middle">进程抽象</text>
+  <text x="52" y="159" class="bold">进程 A 看到的是</text>
+  <rect x="54" y="181" width="7" height="7" rx="2" class="navy"/>
+  <text x="76" y="191">虚拟地址空间</text>
+  <rect x="54" y="207" width="7" height="7" rx="2" class="navy"/>
+  <text x="76" y="217">read / write</text>
+  <rect x="54" y="233" width="7" height="7" rx="2" class="navy"/>
+  <text x="76" y="243">socket</text>
+  <rect x="54" y="259" width="7" height="7" rx="2" class="navy"/>
+  <text x="76" y="269">信号</text>
+  <rect x="54" y="285" width="7" height="7" rx="2" class="navy"/>
+  <text x="76" y="295">独占一颗 CPU</text>
+  <path d="M50 318h336" class="rule"/>
+  <text x="218" y="350" class="head" text-anchor="middle">由 OS 内核 提供</text>
+  <rect x="432" y="68" width="380" height="302" rx="10" class="panel"/>
+  <rect x="444" y="80" width="356" height="47" rx="7" class="teal"/>
+  <text x="622" y="110" class="head" text-anchor="middle">机器抽象</text>
+  <text x="456" y="159" class="bold">Guest OS 和应用 看到的是</text>
+  <rect x="458" y="181" width="7" height="7" rx="2" class="navy"/>
+  <text x="480" y="191">Guest 物理地址空间</text>
+  <rect x="458" y="207" width="7" height="7" rx="2" class="navy"/>
+  <text x="480" y="217">磁盘控制器</text>
+  <rect x="458" y="233" width="7" height="7" rx="2" class="navy"/>
+  <text x="480" y="243">网卡寄存器</text>
+  <rect x="458" y="259" width="7" height="7" rx="2" class="navy"/>
+  <text x="480" y="269">中断控制器</text>
+  <rect x="458" y="285" width="7" height="7" rx="2" class="navy"/>
+  <text x="480" y="295">独占多颗虚拟 CPU</text>
+  <path d="M454 318h336" class="rule"/>
+  <text x="622" y="350" class="head" text-anchor="middle">由 Hypervisor 提供</text>
+</svg>

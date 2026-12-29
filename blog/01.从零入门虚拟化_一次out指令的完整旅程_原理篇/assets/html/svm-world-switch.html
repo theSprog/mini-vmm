@@ -1,0 +1,438 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>一颗 CPU，两个世界 · AMD SVM</title>
+<style>
+:root {
+  --ink:#152f45;--muted:#526a7f;--line:#ccd9e3;--paper:#f6f9fb;
+  --host:#19558a;--guest:#096953;--accent:#99480c;--mono:ui-monospace,Consolas,'Liberation Mono',monospace;
+  color:var(--ink);background:var(--paper);font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;
+}
+* {box-sizing:border-box}
+body {margin:auto;padding:0 24px 24px;max-width:1150px;--live:var(--host)}
+body.guest {--live:var(--guest)}
+header,nav,.heading,.slot,.reg,.tools,.bar,.choice {display:flex;align-items:center;gap:12px}
+header,.heading,.slot,.reg,.bar {justify-content:space-between}
+header {padding:22px 0 18px;border-bottom:1px solid var(--line)}
+h1,h2,h3,p {margin:0}h1 {font-size:23px;letter-spacing:.02em} h2 {font-size:22px} h3 {font-size:15px}
+code,.value,.pc,.asm,.unit {font-family:var(--mono)}
+header code {font-size:15px;color:var(--muted);letter-spacing:.08em;margin-right:16px}
+button,summary,input {cursor:pointer}button {font:inherit;line-height:1.4;font-weight:600;color:inherit;background:white;border:1px solid #b9cbd9;border-radius:8px;padding:10px 15px;min-height:44px;touch-action:manipulation}
+button:hover:not(:disabled) {border-color:var(--live)} button:active:not(:disabled) {transform:translateY(1px)}
+button:disabled {cursor:default;color:#7c8d9b;background:transparent}
+:focus-visible {outline:3px solid #dd892e;outline-offset:3px}
+details {position:relative;color:var(--muted);font-size:14px}
+article {position:absolute;background:white;top:32px;right:0;width:min(545px,90vw);max-height:76vh;overflow:auto;z-index:5;border:1px solid var(--line);border-radius:12px;box-shadow:0 8px 40px #142f4620;padding:16px 22px;color:var(--ink);line-height:1.7}
+article p+p {margin-top:12px}
+#board {display:grid;grid-template-columns:1fr minmax(260px,31%) 1fr;grid-template-areas:'host cpu guest';gap:4.5%;position:relative;padding:clamp(26px,5vh,56px) 0 30px}
+#host {grid-area:host;--color:var(--host);--tint:#e3effc}
+#guest {grid-area:guest;--color:var(--guest);--tint:#daf2e9}
+.world {min-width:0;color:var(--muted)}
+.heading {padding:0 10px;height:35px}
+.heading small {font-size:14px;font-weight:500;margin-left:8px}
+.status {font-size:14px} .running .status,.running h2 {color:var(--color)}
+.running .status:before {content:'';display:inline-block;width:8px;height:8px;border-radius:50%;background:currentColor;margin-right:6px}
+.program {margin:12px 0 17px;padding:8px 0;min-height:240px;position:relative;border-block:1px solid var(--line)}
+.inst {display:flex;align-items:center;height:32px;gap:12px;font-size:15px;white-space:nowrap;border-radius:5px;padding:0 10px}
+.running .inst {color:var(--ink)}.inst .pc {color:var(--muted);font-size:14px;min-width:22px}
+.inst.current {color:white;background:var(--color);font-weight:700}
+.inst.current .pc {color:white}
+@media(min-width:1011px){
+  .inst.current {position:relative}
+  .inst.current::after {content:'';position:absolute;top:calc(50% - 1px);width:21%;height:2px;background:var(--color);opacity:.62}
+  #host .current::after {left:100%}#guest .current::after {right:100%}
+}
+.inst.parked {box-shadow:inset 3px 0 #8598aa;background:#e8eef3}
+.inst.parked .pc {font-weight:700}
+.inst.skip .asm {text-decoration:line-through}
+.inst em {margin-left:auto;font-style:normal;font-size:14px}
+.inst:not(.parked) em {display:none}
+#guest .program {display:flex;flex-direction:column}
+.port {margin:13px 10px 0;padding-top:10px;border-top:1px dashed var(--line);font-size:15px}
+.port b {color:var(--ink)}#port:not(:empty) {font:bold 20px var(--mono);color:var(--accent)}
+#delivery {font-size:14px;margin-top:3px}
+.storage {padding:0 10px;color:var(--muted)}
+.storage h3 {margin-bottom:5px;color:var(--ink)}
+#software {margin-top:6px;border-top:1px dashed var(--line);padding-top:6px}
+#software h3 {margin:0}#slot {padding:0 5px;border-radius:4px}
+.compare #slot,.compare #rbx {color:#693500;background:#ffe7ac;box-shadow:0 0 0 3px #ffe7ac;border-radius:2px}
+.compare #software h3 {color:var(--accent)}
+.slot {min-height:31px;font-size:15px;gap:6px}
+.value {color:var(--ink);font-weight:600;white-space:nowrap;font-size:15px}
+#center {grid-area:cpu;display:flex;flex-direction:column;justify-content:flex-start;align-items:center;min-width:0;position:relative}
+#chip {margin-top:41px;position:relative;padding:18px 22px 16px;color:white;width:90%;max-width:290px;border-radius:15px;background:var(--live);box-shadow:inset 0 0 0 5px #071f3526,0 10px 24px #18395419;transition:background .32s;isolation:auto}
+#chip::before,#chip::after {content:'';position:absolute;z-index:-1;inset:-10px 10%;background:repeating-linear-gradient(90deg,#94a9b9 0 5px,transparent 5px 14px)}
+#chip::after {inset:10% -10px;background:repeating-linear-gradient(#94a9b9 0 5px,transparent 5px 14px)}
+#cpuLabel {font-size:15px;font-weight:600;letter-spacing:.03em;text-align:center;border-bottom:1px solid #ffffff56;padding-bottom:10px}
+#mode {font:bold 20px var(--mono);margin-left:6px}
+.reg {font:16px/1.4 var(--mono);height:39px;border-radius:4px;gap:4px}
+.reg b {font-size:17px;font-weight:600}
+#cpuLabel + .reg {margin-top:4px}
+#chip .reg:last-child {height:32px}
+#chip .reg small {font-size:14px;font-family:system-ui,sans-serif}
+#stack {font-family:system-ui,sans-serif}
+#cause {font-size:17px;text-align:center;margin-top:32px;color:var(--ink);max-width:300px;line-height:1.65;text-wrap:pretty}
+#cause b {color:var(--live)}#cause .loss {color:var(--accent)}
+#cause p:not(.visible),[hidden] {display:none!important}
+#bottom {border-top:1px solid var(--line);padding:16px 0}
+.bar {gap:18px;min-height:53px} .tools,nav {gap:10px}
+#step {min-width:185px;background:var(--live);color:white;border-color:transparent}
+#step {font-variant-numeric:tabular-nums}
+nav {margin-left:auto}
+#step:hover {filter:brightness(1.12)}
+#reset {background:transparent;border-color:transparent;color:var(--muted);font-size:15px}
+.choice {gap:7px;font-size:15px}
+.choice span {margin-right:6px;color:var(--muted)}
+.choice button {padding:8px 12px;min-height:40px;font-size:15px}
+.choice button[aria-pressed=true] {color:var(--live);background:#fff;border-color:var(--live);box-shadow:inset 0 0 0 1px var(--live)}
+.iopmHeading {display:flex;justify-content:space-between;align-items:baseline;margin-top:17px}
+.iopmHeading small {font-size:12px;font-weight:400;color:var(--muted)}
+.bits {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;margin-top:5px;font:14px var(--mono)}
+.bits>div,.bits>button {display:flex;align-items:center;justify-content:space-between;gap:4px;background:#f1f5f9;border:1px solid transparent;border-radius:5px;padding:5px 7px;min-height:36px;color:var(--muted);font:14px var(--mono)}
+.bits>button {cursor:pointer}
+.bits>button:hover {border-color:var(--live)}
+.bits b {font-weight:600;color:var(--ink)}
+.bits .selected {background:var(--live);color:white}
+.bits .selected b {color:white}
+#skip[aria-pressed=true] {background:#fff2dc;color:var(--accent);border-color:var(--accent);box-shadow:inset 0 0 0 1px var(--accent)}
+.packet {position:fixed;top:0;left:0;z-index:3;background:#fff0cf;border:1px solid #d7993f;color:#703506;font:bold 15px var(--mono);padding:6px 10px;border-radius:7px;box-shadow:0 4px 10px #4c341425;pointer-events:none}
+@media(max-width:1010px){
+ body {padding:0 14px 16px}#board {gap:3%;grid-template-columns:1fr 240px 1fr}
+ .inst {gap:5px;font-size:14px;padding:0 6px}.heading,.storage {padding:0 5px}.heading small {display:none}
+ .inst.parked em {font-size:13px}.reg b {font-size:16px}#chip {padding:16px}#cause {font-size:16px}
+ #step {min-width:158px}button {padding:10px}.tools,nav {gap:6px}.bar {gap:8px;flex-wrap:wrap}
+}
+@media(max-width:800px){
+ header {padding:14px 0}header code {display:none}h1 {font-size:20px}
+ #board {grid-template-columns:1fr 1fr;grid-template-areas:'cpu cpu' 'host guest';gap:12px 18px;padding:18px 0}
+ #center {display:grid;grid-template-columns:48% 1fr;gap:14px}
+ #chip {margin:0;width:100%;max-width:none;padding:10px 14px;border-radius:10px}
+ #chip::after,#chip::before {display:none}#cpuLabel {font-size:14px;padding-bottom:4px}#mode {font-size:16px}
+ .reg,#chip .reg:last-child {height:25px;font-size:14px}.reg b {font-size:14px}
+ #cause {margin:0;font-size:16px;text-align:left;max-width:none}
+ .heading {height:29px}.heading h2 {font-size:18px}.status {font-size:14px}
+ .program {margin:5px 0 9px;min-height:205px;padding:5px 0}.inst {height:28px}
+ .port {margin:7px 5px 0;padding-top:6px}#delivery {margin:0}
+ .slot {font-size:14px;min-height:25px}.value {font-size:14px}
+ #bottom {position:sticky;bottom:0;background:var(--paper);padding:9px 0 12px;z-index:2}
+ .bar {flex-direction:column;gap:8px}.tools {justify-content:center;min-height:40px}
+ nav {width:100%;justify-content:center}#step {min-width:0;flex:1;max-width:240px}
+}
+@media(max-width:560px){
+ body {padding:0 10px}#board {column-gap:10px;padding:12px 0}#center {gap:10px}
+ #chip {padding:8px 10px}.reg b {font-size:14px}.reg small {display:none}
+ .heading {gap:2px;padding:0 2px}.heading .status {font-size:13px}
+ .inst {font-size:14px;padding:0 4px;gap:4px}.inst .pc {font-size:12px;min-width:18px}
+ .inst em {display:none}.wide {display:none}.storage {padding:0 2px}
+ .storage h3 {font-size:14px}.slot {font-size:13px}.slot .value {font-size:14px}
+ .port {font-size:14px}.port .slot {font-size:14px}#cause {font-size:15px;line-height:1.55}
+ #reset,button {font-size:14px}button {padding:8px 9px}
+ .bits {grid-template-columns:1fr 1fr}.bits>div,.bits>button{padding:4px 6px;min-height:32px}
+ .iopmHeading {margin-top:10px}.iopmHeading small{font-size:11px}
+}
+@media(max-width:370px){
+ body {padding:0 6px}#chip {padding:7px}#board {column-gap:6px}.inst {gap:1px;padding:0 2px}.inst .pc {min-width:17px}
+ #cause {font-size:14px}.reg b {font-size:13px}#cpuLabel {font-size:13px}button {padding:7px}#step {font-size:13px}
+}
+@media(max-width:800px) and (max-height:755px){
+  header {padding:6px 0}h1 {font-size:18px}
+  #board {padding:7px 0;row-gap:6px}
+  #chip {padding:5px 10px}#cpuLabel {padding-bottom:1px}
+  .reg,#chip .reg:last-child {height:21px}
+  .program {min-height:0;padding:3px 0;margin:3px 0 5px}.inst {height:23px}
+  .port {padding:2px 0;margin-top:5px}.slot {min-height:21px}
+  #software {margin-top:3px;padding-top:3px}
+  #bottom {position:static;padding:4px 0}.bar {gap:4px}.tools {min-height:38px}
+  .choice button {min-height:36px;padding:5px 10px}
+}
+@media(prefers-reduced-motion:reduce){* {transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1><code>AMD SVM</code>一颗 CPU，两个世界</h1>
+  <details><summary>怎么玩</summary>
+    <article>
+      <p>按 → 下一步，按 ← 上一步。点击 IOPM 的 0xE9 位切换拦截，再执行 OUT。</p>
+      <p><b>谁写出了 A？</b> 在 OUT 前切换 0xE9 位，比较两条路径。</p>
+      <p><b>谁保住了 8？</b> 让 OUT 陷出，尝试「跳过保存（bug）」，看再次进入 Guest 时的值。</p>
+      <p>普通 x86-64 SVM 的教学模型，不含 SEV-ES 和嵌套虚拟化。H、G 编号是指令地址的代号，方括号中的 slot 表示 KVM 软件副本。Host 程序合并了准备、分发和循环控制，RAX 在 VMRUN 前已指向 VMCB，DX 已含端口 0xE9，只演示 14 个软件搬运寄存器中的 RBX。Host 保存区是逻辑快照，实际可能保存在芯片内部。</p>
+      <p>假设 Guest 在 ring 0，IOIO_PROT 和 HLT 拦截开启。OUT 前的选择比较两种初始 IOPM 配置。放行和模拟写入共用一个示例接收端，网页不访问真实端口。HLT 由 Host 处理，本例停在等待唤醒处。</p>
+      <p>依据：AMD64 Architecture Programmer’s Manual Vol. 2（24593）的 Secure Virtual Machine 章；Linux arch/x86/kvm/svm/ 下 vmenter.S 的 __svm_vcpu_run、svm.c 的 svm_vcpu_run 和 io_interception。</p>
+    </article>
+  </details>
+</header>
+<main>
+  <div id="board">
+    <section id="host" class="world">
+      <div class="heading"><h2>Host<small>KVM</small></h2><span class="status"></span></div>
+      <div class="program">
+        <div class="inst" id="H1"><code>CLGI</code></div>
+        <div class="inst" id="H2"><code>MOV RBX, [slot]</code></div>
+        <div class="inst" id="H3"><code>VMRUN RAX</code></div>
+        <div class="inst" id="H4"><code>MOV [slot], RBX</code><em>返回点</em></div>
+        <div class="inst" id="H5"><code>XOR EBX, EBX</code></div>
+        <div class="inst" id="H6"><code>STGI</code></div>
+        <div class="inst" id="H7"><code>处理退出</code></div>
+      </div>
+      <div class="storage">
+        <h3>Host 保存区 · 硬件</h3>
+        <div class="slot">返回位置<b id="resume" class="value"></b></div>
+        <div class="slot">栈指针<b class="value" id="hostStack"></b></div>
+        <div id="software" class="slot"><h3>KVM <code>slot</code> · 软件</h3><b id="slot" class="value"></b></div>
+      </div>
+    </section>
+    <section id="center">
+      <div id="chip">
+        <h2 id="cpuLabel">物理 CPU <span id="mode"></span></h2>
+        <div class="reg"><span>RIP <small>下一条</small></span><b id="rip"></b></div>
+        <div class="reg"><span>RSP <small>当前栈</small></span><b id="stack"></b></div>
+        <div class="reg"><span>RBX</span><b id="rbx"></b></div>
+        <div class="reg"><span>RAX</span><b id="rax"></b></div>
+        <div class="reg"><span>GIF</span><b id="gif"></b></div>
+      </div>
+      <div id="cause" aria-live="polite" aria-atomic="true">
+        <p id="start">先看 <b>Host 的 H3</b>。执行 VMRUN 后，下一条还会是 H4 吗？</p>
+        <p id="lock">GIF 清零，推迟中断。现在可以换入 Guest 的寄存器了。</p>
+        <p id="load">RBX 已经是 Guest 的值，但 <b>CPU 还在 Host</b>，用的也是 Host 栈。</p>
+        <p id="enter">Host 的返回点留在 H4。CPU 从 VMCB 取出入口和栈，开始跑 <b>Guest</b>。</p>
+        <p id="letter">Guest 把字符 <b>A</b> 放进 AL，也就是 RAX 的低 8 位。</p>
+        <p id="inc">CPU 里的 RBX 变成了 <b>8</b>，Host 的软件副本还是 7。</p>
+        <p id="trap"><b>VMEXIT</b>：OUT 还没写出 A，CPU 已回到 H4，RBX 里仍是 Guest 的 8。</p>
+        <p id="direct">端口收到 <b>A</b>。CPU 还在 Guest，Host 的返回点没动。</p>
+        <p id="halt">HLT 触发 <b>VMEXIT</b>。CPU 回到 H4，VMCB 记下 Guest 停在 G4。</p>
+        <p id="save">KVM 已把物理 RBX 存入 <b>slot</b>，现在可以复用这个寄存器。</p>
+        <p id="omitted">跳过了保存。<b class="loss">8 只在物理 RBX 里</b>，下一条会清空它。</p>
+        <p id="reuse">Host 清空了 RBX，Guest 的值仍在软件副本里。</p>
+        <p id="lost">Host 清空了 RBX。<b class="loss">8 已经丢了</b>，软件副本里只剩 7。</p>
+        <p id="unlock">STGI 把 GIF 置 1。接下来 KVM 要读 VMCB 里的退出原因。</p>
+        <p id="emulate">Host 模拟写出 <b>A</b>，把 Guest 的入口推进到 G4，避免重复执行 OUT。</p>
+        <p id="again">再次进入 Guest，从 <b>G4</b> 继续。刚才算出的 8 也回来了。</p>
+        <p id="stale">Guest 从 G4 继续，但 <b class="loss">RBX 又变回了 7</b>。VMRUN 不会替软件找回丢失的 8。</p>
+        <p id="done">KVM 处理 HLT，Guest 等待唤醒。A 只写了一次。</p>
+      </div>
+    </section>
+    <section id="guest" class="world">
+      <div class="heading"><h2>Guest<small>示例程序</small></h2><span class="status"></span></div>
+      <div class="program">
+        <div class="inst" id="G1"><code>MOV AL, 'A'</code></div>
+        <div class="inst" id="G2"><code>INC RBX</code></div>
+        <div class="inst" id="G3"><code>OUT DX, AL</code></div>
+        <div class="inst" id="G4"><code>HLT</code></div>
+        <div class="port">
+          <div class="slot"><b>端口 0xE9</b><span id="port"></span></div>
+          <div id="delivery"><span>等待写入</span><span>Guest 直接写入</span><span>Host 模拟写入</span></div>
+        </div>
+      </div>
+      <div class="storage">
+        <h3>VMCB</h3>
+        <div class="slot">保存的 RIP<b class="value" id="savedRip"></b></div>
+        <div class="slot">栈指针<b class="value" id="guestStack"></b></div>
+        <div class="slot">保存的 RAX<b class="value" id="savedRax"></b></div>
+        <div class="slot">exit_code<b id="exit" class="value"></b></div>
+        <div class="iopmHeading"><h3>IOPM</h3><small>1 拦截 · 0 放行</small></div>
+        <div class="bits" aria-label="端口 0xE8 到 0xEB 的权限位">
+          <div><span>0xE8</span><b>1</b></div>
+          <button type="button" class="selected" id="bitE9" aria-label="切换端口 0xE9 的权限位"><span>0xE9</span><b id="bitValue"></b></button>
+          <div><span>0xEA</span><b>1</b></div><div><span>0xEB</span><b>1</b></div>
+        </div>
+      </div>
+    </section>
+  </div>
+  <div id="bottom">
+    <div class="bar">
+      <div class="tools" id="tools">
+        <div class="choice" id="saveChoice" hidden>
+          <span>退出实验</span><button id="keep">保存 RBX</button><button id="skip">跳过保存（bug）</button>
+        </div>
+      </div>
+      <nav aria-label="运行控制">
+        <button id="reset">重置</button><button id="back">上一步</button>
+                <button id="step"><span>下一步 (<span id="progress"></span>)</span><span hidden>再跑一次</span></button>
+      </nav>
+    </div>
+  </div>
+</main>
+<template id="labels"><span>运行中</span><span>等待进入</span><span>已暂停</span><span>已停机</span><span>等待唤醒</span></template>
+<script>
+'use strict';
+// RIP 是执行的唯一入口。Host 的续点由 VMRUN 保存，Guest 的续点由退出和模拟结果决定。
+function powerOn() {
+  return {
+    cpu:{rip:'H1',rsp:'H.stack',rax:'PA(VMCB)',rbx:0,gif:1},
+    vmcb:{rip:'G1',rsp:'G.stack',rax:0,exit:null,next:null},
+    host:null,slot:7,port:'',writer:null,intercept:true,save:true,done:false,event:'start'
+  };
+}
+function enter(s) {
+  const {cpu,vmcb}=s;
+  s.host={rip:'H4',rsp:cpu.rsp,rax:cpu.rax};
+  Object.assign(cpu,{rip:vmcb.rip,rsp:vmcb.rsp,rax:vmcb.rax,gif:1});
+  // 旧的退出原因不是本次运行的结果，隐藏它而非假定硬件会清空字段。
+  vmcb.exit=null;
+  return cpu.rip==='G1' ? 'enter' : cpu.rbx===8 ? 'again' : 'stale';
+}
+function leave(s,reason) {
+  const {cpu,vmcb}=s;
+  Object.assign(vmcb,{rip:cpu.rip,rsp:cpu.rsp,rax:cpu.rax,exit:reason,next:reason==='IOIO'?'G4':null});
+  Object.assign(cpu,s.host,{gif:0});
+  return reason==='IOIO'?'trap':'halt';
+}
+function writePort(s,source,rax) {
+  s.port+=String.fromCharCode(rax & 0xff);
+  s.writer=source;
+}
+function dispatch(s) {
+  if (s.vmcb.exit==='HLT') {
+    s.done=true;
+    return 'done';
+  }
+  writePort(s,'Host',s.vmcb.rax);
+  s.vmcb.rip=s.vmcb.next;
+  s.cpu.rip='H1';
+  return 'emulate';
+}
+const execute={
+  H1(s) {s.cpu.gif=0;s.cpu.rip='H2';return 'lock'},
+  H2(s) {s.cpu.rbx=s.slot;s.cpu.rip='H3';return 'load'},
+  H3:enter,
+  H4(s) {
+    s.cpu.rip='H5';
+    if (!s.save && s.vmcb.exit==='IOIO') return 'omitted';
+    s.slot=s.cpu.rbx;
+    return 'save';
+  },
+  H5(s) {s.cpu.rbx=0;s.cpu.rip='H6';return s.event==='omitted'?'lost':'reuse'},
+  H6(s) {s.cpu.gif=1;s.cpu.rip='H7';return 'unlock'},
+  H7:dispatch,
+  G1(s) {s.cpu.rax=0x41;s.cpu.rip='G2';return 'letter'},
+  G2(s) {s.cpu.rbx++;s.cpu.rip='G3';return 'inc'},
+  G3(s) {
+    if (s.intercept) return leave(s,'IOIO');
+    writePort(s,'Guest',s.cpu.rax);
+    s.cpu.rip='G4';
+    return 'direct';
+  },
+  G4(s) {return leave(s,'HLT')}
+};
+function tick(previous) {
+  const s=structuredClone(previous);
+  s.event=execute[s.cpu.rip](s);
+  return s;
+}
+const historyStack=[];
+let state=powerOn();
+const $=id=>document.getElementById(id);
+const names=[...$('labels').content.children].map(e=>e.textContent);
+for (const inst of document.querySelectorAll('.inst')) {
+  const pc=document.createElement('span');
+  pc.className='pc';pc.textContent=inst.id;
+  inst.querySelector('code').className='asm';
+  inst.prepend(pc);
+}
+const transfers={
+  load:[['slot','rbx']],save:[['rbx','slot']],
+  enter:[['rip','resume'],['savedRip','rip']],
+  trap:[['rip','savedRip'],['resume','rip']],
+  direct:[['rax','port']],emulate:[['savedRax','port']]
+};
+transfers.halt=transfers.trap;
+transfers.again=transfers.stale=transfers.enter;
+function animate(event) {
+  document.querySelectorAll('.packet').forEach(el=>el.remove());
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  for (const [i,[from,to]] of (transfers[event]||[]).entries()) {
+    const el=document.createElement('div');
+    el.className='packet';el.setAttribute('aria-hidden','true');el.textContent=$(to).textContent;
+    document.body.append(el);
+    const point=id=>{
+      const r=$(id).getBoundingClientRect();
+      return `translate(${r.x+(r.width-el.offsetWidth)/2}px,${r.y+(r.height-el.offsetHeight)/2}px)`;
+    };
+    const flight=el.animate([
+      {transform:point(from),opacity:0},{opacity:1,offset:.15},
+      {opacity:1,offset:.8},{transform:point(to),opacity:0}
+    ],{duration:620,delay:i*330,easing:'ease-in-out',fill:'both'});
+    flight.onfinish=()=>el.remove();
+  }
+}
+function choices(s) {
+  const save=s.cpu.rip==='H4' && s.vmcb.exit==='IOIO';
+  $('saveChoice').hidden=!save;
+  $('tools').hidden=!save;
+  $('bitValue').textContent=Number(s.intercept);
+  $('bitE9').setAttribute('aria-pressed',s.intercept);
+  for (const [id,value] of Object.entries({keep:s.save,skip:!s.save})) {
+    $(id).setAttribute('aria-pressed',value);
+  }
+  $('H4').classList.toggle('skip',save&&!s.save);
+}
+function render(moving=false) {
+  const s=state,{cpu,vmcb}=s;
+  const guest=cpu.rip.startsWith('G');
+  document.body.classList.toggle('guest',guest);
+  document.body.classList.toggle('compare',['load','inc','trap','omitted','save','lost','reuse','stale','again'].includes(s.event));
+  $('host').classList.toggle('running',!guest&&!s.done);
+  $('guest').classList.toggle('running',guest);
+  $('host').querySelector('.status').textContent=names[s.done?4:guest?2:0];
+  $('guest').querySelector('.status').textContent=names[s.done?3:guest?0:s.host?2:1];
+  const parked=guest?s.host.rip:vmcb.rip;
+  for (const node of document.querySelectorAll('.inst')) {
+    node.classList.toggle('current',!s.done&&node.id===cpu.rip);
+    node.classList.toggle('parked',node.id===parked);
+  }
+  const fields={
+    mode:guest?'Guest':'Host',rip:s.done?'—':cpu.rip,stack:cpu.rsp,rbx:cpu.rbx,gif:cpu.gif,
+    rax:guest?'0x'+cpu.rax.toString(16).padStart(2,'0'):cpu.rax,
+    resume:s.host?.rip,hostStack:s.host?.rsp,slot:s.slot,savedRip:vmcb.rip,guestStack:vmcb.rsp,
+    savedRax:'0x'+vmcb.rax.toString(16).padStart(2,'0'),exit:vmcb.exit,port:s.port
+  };
+  for (const [id,value] of Object.entries(fields)) $(id).textContent=value??'—';
+  [...$('delivery').children].forEach((node,i)=>node.hidden=i!==[null,'Guest','Host'].indexOf(s.writer));
+  for (const p of $('cause').children) p.classList.toggle('visible',p.id===s.event);
+  choices(s);
+  $('back').disabled=historyStack.length===0;
+  $('step').firstElementChild.hidden=s.done;
+  $('step').lastElementChild.hidden=!s.done;
+  if (!s.done) {
+    // 用同一套指令推演剩余步数，切换拦截策略后总数无需另行维护。
+    const next=historyStack.length+1;
+    let total=historyStack.length;
+    for (let future=s; !future.done; future=tick(future)) total++;
+    $('progress').textContent=`${next}/${total}`;
+  }
+  animate(moving?s.event:null);
+}
+function advance() {
+  if (state.done) return;
+  historyStack.push(state);
+  state=tick(state);
+  render(true);
+}
+function reset() {historyStack.length=0;state=powerOn();render()}
+function back() {if(historyStack.length) {state=historyStack.pop();render()}}
+$('step').onclick=()=>state.done?reset():advance();
+$('back').onclick=back;
+$('reset').onclick=reset;
+for (const [id,key,value] of [['keep','save',true],['skip','save',false]]) {
+  $(id).onclick=()=>{state[key]=value;render()};
+}
+$('bitE9').onclick=()=>{state.intercept=!state.intercept;render()};
+document.addEventListener('keydown',e=>{
+  const help=document.querySelector('details');
+  if (e.key==='Escape') help.open=false;
+  if (help.open||e.altKey||e.ctrlKey||e.metaKey||e.repeat) return;
+  if (e.key==='ArrowRight') advance();
+  else if (e.key==='ArrowLeft') back();
+  else return;
+  e.preventDefault();
+});
+document.addEventListener('click',e=>{
+  if(!e.target.closest('details')) document.querySelector('details').open=false;
+});
+render();
+</script>
+</body>
+</html>

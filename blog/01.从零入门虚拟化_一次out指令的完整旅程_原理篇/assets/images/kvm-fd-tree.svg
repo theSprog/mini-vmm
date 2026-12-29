@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="660" viewBox="0 0 840 660" role="img" aria-labelledby="title desc">
+  <title id="title">KVM 的三层文件描述符</title>
+  <desc id="desc">打开 /dev/kvm 获得 system fd，用它创建 VM，再从 VM fd 创建两个 vCPU。每个 vCPU 独立运行，并拥有独立的共享映射。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .gold { fill: #fff2df; stroke: #c2a174; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .brown { fill: #784417; }
+    .muted { fill: #4c6481; }
+    .small { font-size: 14px; }
+    .code { font-family: 'DejaVu Sans Mono', Consolas, monospace; font-size: 15px; }
+    .arrow { fill: none; stroke: #395b7e; stroke-width: 2; marker-end: url(#tip); }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#395b7e"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="838" height="658" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">KVM 的三层文件描述符</text>
+  <text x="420" y="84" class="code bold" text-anchor="middle">open("/dev/kvm")</text>
+  <path d="M420 94V118" class="arrow"/>
+  <rect x="118" y="120" width="604" height="106" rx="10" class="blue"/>
+  <text x="241" y="165" class="head" text-anchor="middle">system fd</text>
+  <text x="241" y="193" text-anchor="middle">全局能力</text>
+  <text x="379" y="152" class="code">KVM_GET_API_VERSION</text>
+  <text x="379" y="178" class="code">KVM_CHECK_EXTENSION</text>
+  <text x="379" y="204" class="code">KVM_GET_VCPU_MMAP_SIZE</text>
+  <rect x="118" y="282" width="604" height="106" rx="10" class="teal"/>
+  <text x="241" y="327" class="head" text-anchor="middle">VM fd</text>
+  <text x="241" y="355" text-anchor="middle">一台虚拟机</text>
+  <text x="379" y="314" class="code">KVM_SET_USER_MEMORY_REGION</text>
+  <text x="379" y="340" class="code">KVM_CREATE_IRQCHIP</text>
+  <text x="379" y="366" class="code">KVM_IOEVENTFD / KVM_IRQFD</text>
+  <path d="M420 226V280" class="arrow"/>
+  <text x="440" y="258" class="code">ioctl: KVM_CREATE_VM</text>
+  <path d="M420 388V408 M220 408H620" fill="none" stroke="#395b7e" stroke-width="2"/>
+  <path d="M220 408V454" class="arrow"/>
+  <text x="234" y="438" class="small muted">vCPU ID = 0</text>
+  <rect x="30" y="456" width="380" height="111" rx="10" class="panel"/>
+  <text x="220" y="485" class="head" text-anchor="middle">vCPU fd 0</text>
+  <text x="220" y="512" class="code" text-anchor="middle">KVM_GET_REGS / KVM_SET_REGS</text>
+  <text x="220" y="535" class="code" text-anchor="middle">KVM_GET_SREGS / KVM_SET_SREGS</text>
+  <text x="220" y="557" class="code bold" text-anchor="middle">KVM_RUN</text>
+  <path d="M220 567V593" class="arrow"/>
+  <text x="234" y="586" class="code">mmap</text>
+  <rect x="30" y="595" width="380" height="42" rx="10" class="gold"/>
+  <text x="220" y="622" class="bold brown" text-anchor="middle">vCPU 0 与内核的共享区</text>
+  <path d="M620 408V454" class="arrow"/>
+  <text x="634" y="438" class="small muted">vCPU ID = 1</text>
+  <rect x="430" y="456" width="380" height="111" rx="10" class="panel"/>
+  <text x="620" y="485" class="head" text-anchor="middle">vCPU fd 1</text>
+  <text x="620" y="512" class="code" text-anchor="middle">KVM_GET_REGS / KVM_SET_REGS</text>
+  <text x="620" y="535" class="code" text-anchor="middle">KVM_GET_SREGS / KVM_SET_SREGS</text>
+  <text x="620" y="557" class="code bold" text-anchor="middle">KVM_RUN</text>
+  <path d="M620 567V593" class="arrow"/>
+  <text x="634" y="586" class="code">mmap</text>
+  <rect x="430" y="595" width="380" height="42" rx="10" class="gold"/>
+  <text x="620" y="622" class="bold brown" text-anchor="middle">vCPU 1 与内核的共享区</text>
+  <text x="38" y="436" class="code">KVM_CREATE_VCPU</text>
+  <text x="438" y="436" class="code">KVM_CREATE_VCPU</text>
+</svg>

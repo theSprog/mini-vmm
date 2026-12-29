@@ -1,0 +1,226 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>memslot · 两段等长的地址范围</title>
+<style>
+:root {
+  --ink:#142d48; --muted:#4c6481; --line:#cbd9e5; --paper:#f5f8fc;
+  --blue:#205a9a; --ice:#dbeafe; --blueLine:#85a9d5;
+  --green:#096957; --mint:#d9eee9; --greenLine:#78aca5;
+  --amber:#9a4d10; --warm:#fff2df; --warmLine:#c2a174;
+  --mono:ui-monospace,Consolas,'Liberation Mono',monospace;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;
+  color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body {max-width:1080px;margin:auto;padding:24px 26px 28px}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(21px,2.4vw,27px);line-height:1.3;letter-spacing:.01em}
+h1 span {color:var(--muted);font:600 16px var(--mono);margin-right:12px;letter-spacing:.03em}
+header {display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+details {position:relative;flex:none;color:var(--muted);font-size:14px}
+summary {cursor:pointer;font-weight:600}
+details article {position:absolute;right:0;top:30px;width:min(380px,80vw);background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #142f461c;padding:13px 16px;z-index:5;color:var(--ink);line-height:1.6}
+details article p+p {margin-top:8px}
+code,.value {font-family:var(--mono)}
+.diagram {display:grid;grid-template-columns:1fr;gap:10px;margin-top:24px}
+.panel {min-width:0;background:white;border:1px solid var(--line);border-radius:12px;padding:16px 18px 14px}
+.panel h2 {font-size:17px;line-height:1.4}
+.panel h2 small {display:block;font:14px var(--mono);font-weight:400;color:var(--muted);margin-top:4px}
+.bar {position:relative;height:112px;margin-top:14px;border-radius:8px;background:#eef4fa;border:1px solid #d6e2ed;overflow:hidden;isolation:isolate}
+#gpaBar {cursor:crosshair;background:white;border-color:#cfdeea}
+#gpaBar:focus-visible {outline:3px solid #dd892e;outline-offset:3px}
+.fill {position:absolute;top:0;bottom:0;left:0;width:0;background:var(--ice);border-right:1px solid var(--blueLine);}
+#gpaBar .fill {background:var(--mint);border-left:1px solid var(--greenLine);border-right:1px solid var(--greenLine)}
+.fill {overflow:hidden}
+.fill span {position:absolute;left:10px;top:10px;z-index:3;padding:0 4px;background:var(--ice);font-size:13px;font-weight:600;white-space:nowrap;color:var(--blue)}
+#gpaBar .fill span {background:var(--mint);color:var(--green)}
+.marker {position:absolute;top:0;bottom:0;width:0;border-left:2px dashed var(--amber);pointer-events:none;z-index:2;display:none}
+.marker::before {content:'';position:absolute;left:-5px;top:-1px;width:8px;height:8px;border-radius:50%;background:var(--amber)}
+.marker.hit {border-color:var(--green)}
+.marker.hit::before {background:var(--green)}
+.limits {display:flex;justify-content:space-between;gap:12px;margin-top:10px;font-size:13px;color:var(--muted);line-height:1.5}
+.limits span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.limits code {font-size:13px}
+.limits b {font:600 13px var(--mono);color:var(--ink)}
+.link {display:flex;align-items:center;justify-content:center;gap:10px;color:var(--muted);font-size:14px;line-height:1.4}
+.link strong {color:var(--ink);font:700 17px var(--mono)}
+.link .arrow {color:var(--blue);font:20px var(--mono);letter-spacing:-1px;transform:rotate(90deg)}
+.controls {display:grid;grid-template-columns:1fr 1fr;gap:24px;margin-top:22px}
+.control {background:white;border:1px solid var(--line);border-radius:12px;padding:14px 18px 12px}
+.control label {display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.control label span {font-size:15px;font-weight:600}
+.control small {font-size:13px;color:var(--muted);font-weight:400;margin-left:5px}
+.control output {font:600 15px var(--mono);color:var(--blue);white-space:nowrap}
+.control input {display:block;width:100%;height:30px;margin:9px 0 0;accent-color:var(--blue);cursor:pointer}
+.control.size input {accent-color:var(--green)}
+.result {margin-top:18px;border-top:1px solid var(--line);padding-top:16px;display:flex;align-items:baseline;justify-content:space-between;gap:16px;flex-wrap:wrap}
+.probe {font-size:15px}
+.probe code {font-weight:600}
+#verdict {font-weight:700;color:var(--green)}
+#verdict.trap {color:var(--amber)}
+#formula {width:100%;color:var(--muted);font:14px/1.6 var(--mono);overflow-wrap:anywhere}
+button:focus-visible,input:focus-visible {outline:3px solid #dd892e;outline-offset:3px}
+@media(max-width:760px){
+  body {padding:16px 12px 22px}
+  .diagram {gap:8px;margin-top:18px}
+  .link {gap:8px}
+  .bar {height:96px}.limits {font-size:12px;gap:6px}.limits b {font-size:12px}
+  .controls {grid-template-columns:1fr;gap:12px;margin-top:16px}
+  .control {padding:12px 14px 9px}
+  .result {padding-top:13px;gap:10px}.probe {width:100%}
+}
+@media(prefers-reduced-motion:reduce){* {transition:none!important}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>memslot</span>两段等长的地址范围</h1>
+  <details><summary>怎么玩</summary>
+    <article><p>拖动 <code>guest_phys_addr</code> 和 <code>memory_size</code>，点击上方 Guest 地址条查看一次访问会落到哪里。</p></article>
+  </details>
+</header>
+<main>
+  <section class="diagram" aria-label="memslot 地址映射">
+    <div class="panel">
+      <h2>Guest 物理地址空间 · GPA</h2>
+      <div class="bar" id="gpaBar" tabindex="0" role="slider" aria-label="选择要访问的 GPA" aria-valuemin="0" aria-valuemax="16777215">
+        <div class="fill" id="gpaFill"><span>Guest RAM</span></div>
+        <div class="marker" id="gpaMarker"></div>
+      </div>
+      <div class="limits">
+        <span><code>guest_phys_addr</code> <b id="gpaBase"></b></span>
+        <span><code>+ size</code> <b id="gpaEnd"></b></span>
+      </div>
+    </div>
+    <div class="link" aria-hidden="true">
+      <strong>memslot</strong>
+      <span class="arrow">←→</span>
+      <span>偏移相同</span>
+    </div>
+    <div class="panel">
+      <h2>VMM 虚拟地址空间 · HVA<small>userspace_addr = 0x7f0000000000（固定示例）</small></h2>
+      <div class="bar" id="hvaBar">
+        <div class="fill" id="hvaFill"><span>mmap 匿名内存</span></div>
+        <div class="marker" id="hvaMarker"></div>
+      </div>
+      <div class="limits">
+        <span><code>addr</code> <b id="hvaBase"></b></span>
+        <span><code>addr + size</code> <b id="hvaEnd"></b></span>
+      </div>
+    </div>
+  </section>
+
+  <section class="controls" aria-label="memslot 参数">
+    <div class="control">
+      <label for="gpaRange"><span><code>guest_phys_addr</code><small>GPA 起点</small></span><output id="gpaOut"></output></label>
+      <input type="range" id="gpaRange" min="0" max="8388608" step="4096" value="0">
+    </div>
+    <div class="control size">
+      <label for="sizeRange"><span><code>memory_size</code><small>memslot 大小</small></span><output id="sizeOut"></output></label>
+      <input type="range" id="sizeRange" min="1048576" max="8388608" step="262144" value="2097152">
+    </div>
+  </section>
+
+  <section class="result" aria-live="polite" aria-atomic="true">
+    <div class="probe">访问 GPA <code id="probeAddr"></code></div>
+    <div id="verdict"></div>
+    <div id="formula"></div>
+  </section>
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const PAGE = 4096;
+const WINDOW = 16 * 1024 * 1024;
+const HVA_BASE = 0x7f0000000000;
+const MAX_GPA = 8 * 1024 * 1024;
+const MAX_SIZE = 8 * 1024 * 1024;
+const hex = (n, width = 8) => '0x' + n.toString(16).padStart(width, '0');
+const formatSize = n => {
+  const mib = n / (1024 * 1024);
+  return (Number.isInteger(mib) ? mib : Number(mib.toFixed(2))) + ' MiB';
+};
+let state = {gpaBase:0, size:2 * 1024 * 1024, probe:1024 * 1024};
+
+function setProbe(value) {
+  state.probe = Math.max(0, Math.min(WINDOW - PAGE, Math.floor(value / PAGE) * PAGE));
+  render();
+}
+function render() {
+  const {gpaBase, size, probe} = state;
+  const inside = probe >= gpaBase && probe < gpaBase + size;
+  const hva = HVA_BASE + (probe - gpaBase);
+  const pct = n => (n / WINDOW * 100) + '%';
+  $('hvaFill').style.width = pct(size);
+  $('gpaFill').style.left = pct(gpaBase);
+  $('gpaFill').style.width = pct(size);
+  $('hvaBase').textContent = hex(HVA_BASE, 12);
+  $('hvaEnd').textContent = hex(HVA_BASE + size, 12);
+  $('gpaBase').textContent = hex(gpaBase);
+  $('gpaEnd').textContent = hex(gpaBase + size);
+  $('gpaOut').textContent = hex(gpaBase);
+  $('sizeOut').textContent = formatSize(size);
+  $('probeAddr').textContent = hex(probe);
+  $('gpaMarker').style.display = 'block';
+  $('gpaMarker').style.left = pct(probe);
+  $('gpaMarker').classList.toggle('hit', inside);
+  $('hvaMarker').style.display = inside ? 'block' : 'none';
+  if (inside) {
+    $('hvaMarker').style.left = pct(probe - gpaBase);
+    $('hvaMarker').classList.add('hit');
+    $('verdict').textContent = '命中 Guest RAM，不陷出';
+    $('verdict').classList.remove('trap');
+    $('formula').textContent = `HVA = ${hex(HVA_BASE, 12)} + (${hex(probe)} - ${hex(gpaBase)}) = ${hex(hva, 12)}`;
+  } else {
+    $('hvaMarker').style.display = 'none';
+    $('verdict').textContent = '没有 memslot → #NPF → KVM 判定为 MMIO';
+    $('verdict').classList.add('trap');
+    $('formula').textContent = `GPA ${hex(probe)} 不在 [${hex(gpaBase)}, ${hex(gpaBase + size)}) 内`;
+  }
+  $('gpaBar').setAttribute('aria-valuenow', probe);
+  syncLabels();
+  $('gpaBar').setAttribute('aria-valuetext', `${hex(probe)}，${inside ? '命中 Guest RAM' : '没有 memslot，访问陷出'}`);
+}
+
+let barWidth = $('gpaBar').clientWidth;
+function syncLabels() {
+  const wide = barWidth * state.size / WINDOW >= 105;
+  $('hvaFill').querySelector('span').hidden = !wide;
+  $('gpaFill').querySelector('span').hidden = !wide;
+}
+if (typeof ResizeObserver === 'function') new ResizeObserver(() => {
+  barWidth = $('gpaBar').clientWidth;
+  syncLabels();
+}).observe($('gpaBar'));
+$('gpaRange').addEventListener('input', e => {
+  state.gpaBase = Number(e.target.value);
+  render();
+});
+$('sizeRange').addEventListener('input', e => {
+  state.size = Number(e.target.value);
+  render();
+});
+$('gpaBar').addEventListener('click', e => {
+  const rect = e.currentTarget.getBoundingClientRect();
+  setProbe((e.clientX - rect.left) / rect.width * WINDOW);
+});
+$('gpaBar').addEventListener('keydown', e => {
+  const step = e.shiftKey ? 1024 * 1024 : 64 * 1024;
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+    e.preventDefault();
+    setProbe(state.probe + (e.key === 'ArrowRight' ? step : -step));
+  } else if (e.key === 'Home') {
+    e.preventDefault();
+    setProbe(0);
+  } else if (e.key === 'End') {
+    e.preventDefault();
+    setProbe(WINDOW - PAGE);
+  }
+});
+render();
+</script>
+</body>
+</html>

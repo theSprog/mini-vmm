@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="372" viewBox="0 0 840 372" role="img" aria-labelledby="title desc">
+  <title id="title">两级地址翻译：从 Guest 指针到物理内存</title>
+  <desc id="desc">Guest CR3 指向第一级页表，翻译 GVA 到 GPA。Hypervisor 管理的 NPT 或 EPT 将 GPA 翻译到 HPA。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .muted { fill: #4c6481; }
+    .arrow { fill: none; stroke: #395b7e; stroke-width: 2; marker-end: url(#tip); }
+  </style>
+  <defs>
+    <marker id="tip" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto">
+      <path d="M0 0 10 5 0 10Z" fill="#395b7e"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="838" height="370" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">两级地址翻译：从 Guest 指针到物理内存</text>
+  <rect x="32" y="68" width="776" height="62" rx="10" class="teal"/>
+  <text x="107" y="106" class="head" text-anchor="middle">GVA</text>
+  <text x="186" y="105" class="bold">Guest Virtual Address</text>
+  <text x="514" y="105">Guest 程序使用的虚拟地址</text>
+  <rect x="32" y="175" width="776" height="62" rx="10" class="blue"/>
+  <text x="107" y="213" class="head" text-anchor="middle">GPA</text>
+  <text x="186" y="212" class="bold">Guest Physical Address</text>
+  <text x="514" y="212">Guest 看到的物理地址</text>
+  <rect x="32" y="282" width="776" height="62" rx="10" class="panel"/>
+  <text x="107" y="320" class="head" text-anchor="middle">HPA</text>
+  <text x="186" y="319" class="bold">Host Physical Address</text>
+  <text x="514" y="319">Host 物理内存地址</text>
+  <path d="M107 130V173" class="arrow"/>
+  <path d="M107 237V280" class="arrow"/>
+  <text x="186" y="158" class="muted">Guest 页表，根地址由 Guest CR3 给出</text>
+  <text x="186" y="265" class="muted">第二级页表，由 Hypervisor 管理（AMD NPT / Intel EPT）</text>
+</svg>

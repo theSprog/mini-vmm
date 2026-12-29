@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="585" viewBox="0 0 840 585" role="img" aria-labelledby="title desc">
+  <title id="title">x86 · 一个 vCPU 的共享映射</title>
+  <desc id="desc">从 vCPU fd 的偏移 0 开始映射。第 0 页是 kvm_run，第 1 页为 PIO 数据，可选第 2 页为 coalesced MMIO。dirty ring 另行映射。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .gold { fill: #fff2df; stroke: #c2a174; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .brown { fill: #784417; }
+    .muted { fill: #4c6481; }
+    .small { font-size: 14px; }
+    .code { font-family: 'DejaVu Sans Mono', Consolas, monospace; font-size: 15px; }
+    .rule { fill: none; stroke: #bdcbd9; }
+    .dash { fill: none; stroke: #879db3; stroke-dasharray: 5 5; }
+  </style>
+  <rect x="1" y="1" width="838" height="583" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">x86 · 一个 vCPU 的共享映射</text>
+  <text x="32" y="75" class="muted">从 vCPU fd 的偏移 0 开始，映射长度由 KVM_GET_VCPU_MMAP_SIZE 返回。</text>
+  <rect x="140" y="95" width="672" height="375" rx="10" class="panel"/>
+  <text x="158" y="125" class="head">第 0 页 · struct kvm_run</text>
+  <text x="650" y="124" class="small muted">仅列出部分字段</text>
+  <rect x="156" y="143" width="640" height="65" rx="7" class="blue"/>
+  <text x="173" y="181.5" class="bold">用户态写，内核读</text>
+  <text x="407" y="169" class="code">request_interrupt_window</text>
+  <text x="407" y="192" class="code">immediate_exit</text>
+  <rect x="156" y="217" width="640" height="84" rx="7" class="teal"/>
+  <text x="173" y="265" class="bold">内核写，用户态读</text>
+  <text x="407" y="241" class="code">exit_reason</text>
+  <text x="407" y="264" class="code">ready_for_interrupt_injection</text>
+  <text x="407" y="287" class="code">if_flag</text>
+  <rect x="156" y="310" width="640" height="55" rx="7" class="panel"/>
+  <text x="173" y="343.5" class="bold">按 exit_reason 解释</text>
+  <text x="407" y="342.5" class="code">union: io, mmio, hypercall, …</text>
+  <path d="M140 379H812 M140 425H812" class="rule"/>
+  <text x="158" y="408" class="bold">第 1 页 · PIO 数据</text>
+  <text x="406" y="408" class="code">映射起点 + io.data_offset</text>
+  <text x="158" y="454" class="bold">第 2 页 · 可选</text>
+  <text x="406" y="454">coalesced MMIO ring</text>
+  <text x="111" y="124" class="muted bold" text-anchor="end">0 字节</text>
+  <text x="111" y="408" class="muted bold" text-anchor="end">4096 字节</text>
+  <text x="111" y="454" class="muted bold" text-anchor="end">8192 字节</text>
+  <path d="M32 490H810" class="dash"/>
+  <rect x="140" y="509" width="672" height="52" rx="10" class="gold"/>
+  <text x="158" y="541" class="bold brown">可选 · dirty ring</text>
+  <text x="406" y="541" class="small brown">在 KVM_DIRTY_LOG_PAGE_OFFSET 处另行映射</text>
+  <text x="32" y="541" class="muted bold">页偏移 64</text>
+</svg>

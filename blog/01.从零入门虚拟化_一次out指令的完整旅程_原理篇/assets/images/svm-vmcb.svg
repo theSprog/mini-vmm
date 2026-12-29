@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" xml:lang="zh-CN" width="840" height="704" viewBox="0 0 840 704" role="img" aria-labelledby="title desc">
+  <title id="title">AMD SVM · 一页 VMCB 里的两类信息</title>
+  <desc id="desc">控制区从字节偏移 0 开始，既有 Hypervisor 填写的控制字段，也有硬件写回的退出信息。状态保存区从 0x400 开始。</desc>
+  <style>
+    text { font-family: system-ui, 'Noto Sans CJK SC', 'Microsoft YaHei', sans-serif; font-size: 16px; fill: #142d48; }
+    .surface { fill: #f5f8fc; stroke: #c8d5e5; }
+    .panel { fill: #fff; stroke: #a5b8cc; }
+    .blue { fill: #dbeafe; stroke: #85a9d5; }
+    .teal { fill: #d9eee9; stroke: #78aca5; }
+    .gold { fill: #fff2df; stroke: #c2a174; }
+    .title { font-size: 23px; font-weight: 700; }
+    .head { font-size: 18px; font-weight: 700; }
+    .bold { font-weight: 700; }
+    .green { fill: #20534a; }
+    .brown { fill: #784417; }
+    .muted { fill: #4c6481; }
+    .code { font-family: 'DejaVu Sans Mono', Consolas, monospace; font-size: 15px; }
+    .rule { fill: none; stroke: #bdcbd9; }
+  </style>
+  <rect x="1" y="1" width="838" height="702" rx="19" class="surface"/>
+  <text x="32" y="44" class="title">AMD SVM · 一页 VMCB 里的两类信息</text>
+  <text x="32" y="73" class="muted">4 KiB 物理页，按页对齐。偏移以字节计，字段按用途分组，省略保留空间。</text>
+  <rect x="28" y="94" width="784" height="359" rx="10" class="panel"/>
+  <text x="48" y="126" class="head">控制区 · Control Area</text>
+  <text x="646" y="125" class="code">0x000 – 0x3FF</text>
+  <path d="M48 142H792" class="rule"/>
+  <rect x="46" y="158" width="175" height="182" rx="10" class="blue"/>
+  <text x="134" y="240" class="bold" text-anchor="middle">Hypervisor → CPU</text>
+  <text x="134" y="268" text-anchor="middle">设置运行条件</text>
+  <rect x="46" y="353" width="175" height="86" rx="10" class="gold"/>
+  <text x="134" y="388" class="bold brown" text-anchor="middle">CPU → Hypervisor</text>
+  <text x="134" y="414" class="brown" text-anchor="middle">写回退出信息</text>
+  <text x="242" y="179" class="code">intercepts[]</text>
+  <text x="242" y="204" class="code">iopm_base_pa</text>
+  <text x="242" y="229" class="code">msrpm_base_pa</text>
+  <text x="242" y="254" class="code">asid</text>
+  <text x="242" y="279" class="code">int_ctl / int_vector</text>
+  <text x="242" y="304" class="code">nested_cr3</text>
+  <text x="242" y="329" class="code">clean</text>
+  <text x="484" y="179">指令与事件拦截位图</text>
+  <text x="484" y="204">I/O 端口权限位图物理地址</text>
+  <text x="484" y="229">MSR 权限位图物理地址</text>
+  <text x="484" y="254">地址空间标识符（供 TLB 区分）</text>
+  <text x="484" y="279">虚拟中断控制与向量</text>
+  <text x="484" y="304">嵌套页表根（NPT）</text>
+  <text x="484" y="329">可复用缓存状态的字段组掩码</text>
+  <text x="242" y="375" class="code">exit_code</text>
+  <text x="242" y="400" class="code">exit_info_1 / exit_info_2</text>
+  <text x="242" y="425" class="code">exit_int_info</text>
+  <text x="484" y="375">退出原因</text>
+  <text x="484" y="400">与退出原因相关的附加信息</text>
+  <text x="484" y="425">退出时正在递送的事件信息</text>
+  <rect x="28" y="469" width="784" height="211" rx="10" class="panel"/>
+  <text x="48" y="502" class="head">状态保存区 · State Save Area</text>
+  <text x="646" y="501" class="code">0x400 – 0xFFF</text>
+  <path d="M48 518H792" class="rule"/>
+  <rect x="46" y="532" width="175" height="133" rx="10" class="teal"/>
+  <text x="134" y="575" class="bold green" text-anchor="middle">Guest 状态</text>
+  <text x="134" y="604" class="green" text-anchor="middle">进入时装入</text>
+  <text x="134" y="631" class="green" text-anchor="middle">退出时保存</text>
+  <text x="242" y="551" class="code">es/cs/ss/ds/fs/gs</text>
+  <text x="242" y="578" class="code">gdtr/idtr/ldtr/tr</text>
+  <text x="242" y="605" class="code">cr0/cr2/cr3/cr4/efer</text>
+  <text x="242" y="632" class="code">rip/rsp/rflags/rax</text>
+  <text x="242" y="659" class="code">cpl, dr6/dr7</text>
+  <text x="484" y="551">段选择子、基址、界限和属性</text>
+  <text x="484" y="578">描述符表与任务寄存器</text>
+  <text x="484" y="605">控制寄存器与 EFER</text>
+  <text x="484" y="632">指令指针、栈指针、标志与 RAX</text>
+  <text x="484" y="659">当前特权级与调试寄存器</text>
+</svg>
