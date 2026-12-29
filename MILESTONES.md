@@ -49,7 +49,7 @@
 2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
 3. pcie-ecam → sriov-emu → virtio-admin-vq
 
-`workloads/` 里的项目随时可以开工，和上面的里程碑并行：它们在 guest 里运行，只用到共享目录和同步点，不等别的设备。
+`workloads/` 里的项目独立排期，可以和 VMM 并行推进。具体实验需要的设备和内核能力由各项目在 `前提` 中声明。
 
 ---
 
