@@ -171,7 +171,7 @@ EXAMPLE:
   tools/check_milestones.py              check dependencies and the layer table
   tools/check_milestones.py --write      regenerate the layer table in place
   tools/check_milestones.py --print      print the computed layer table to stdout
-  tools/check_milestones.py --deps-only workloads/mini-fuse/MILESTONES.md
+  tools/check_milestones.py --deps-only workloads/mini-fs/MILESTONES.md
                                          check a list that has no layer table
 
 NOTE:

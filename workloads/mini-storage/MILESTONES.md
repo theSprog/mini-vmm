@@ -46,6 +46,16 @@
 - [ ] 请求的页直接用于底层文件和网络的 I/O，服务进程不接触数据；用 perf 证明复制消失
 - [ ] 请求完成与页的归还顺序正确，服务进程中途死掉时没有页被写入别人的数据
 
+### volume-qos — 限的是发起进程还是替它写盘的进程
+
+依赖: ublk-disk · 参考: Linux `Documentation/admin-guide/cgroup-v2.rst`（IO、Writeback、IO Latency）、`block/blk-iocost.c`、`block/blk-iolatency.c`、fio 文档（Rate、Verify）
+
+前提: cgroup v2 启用 io 控制器，测试卷和后端盘能按设备号区分。按内核和设备实际支持情况分别启用带宽限制、比例控制和延迟保护，缺失的策略不能算通过。
+
+- [ ] 两组进程竞争同一卷，分别在卷和底层盘设置 `io.max`，改变块大小区分 IOPS 与字节限额。核对提交者、ublk 服务线程和底层设备的 `io.stat`，指出在哪一层失去原发起者的归属
+- [ ] 对照直接 I/O、不同文件的缓冲写和共写一个 inode 的回写归属。限额期间与解除后均核对内容，后台回写排空后再对账
+- [ ] 有比例控制时交换同级组的 `io.weight`，对照饱和与空闲时的份额；有 `io.latency` 时用受保护组的延迟和同级组节流记录验证触发条件。权重不是带宽上限，延迟目标也不是每个请求的硬期限
+
 ### volume-torture — 存储栈的长时间压力
 
 依赖: volume-replica, volume-zerocopy · 参考: xfstests、blktests、Linux `Documentation/admin-guide/device-mapper/dm-flakey.rst`

@@ -39,6 +39,14 @@
 - [ ] 跨线程、跨容器跟踪一次请求：沿着唤醒关系找到真正在等的那一个
 - [ ] 只在出现慢请求时保留它前后的详细事件，平时的开销足够小，能一直开着
 
+### trace-qos — 请求慢是因为被限额还是设备忙
+
+依赖: trace-latency · 参考: Linux `Documentation/admin-guide/cgroup-v2.rst`（IO）、`Documentation/accounting/psi.rst`、`include/trace/events/block.h`、`tc(8)`
+
+- [ ] 用相同输入分别制造出口整形、块 I/O 节流和底层服务变慢，另跑不加限制的对照。隐藏场景标签后，报告由排队位置、派发与完成时间判断是哪一段变慢，再与注入记录核对
+- [ ] 按租户核对有效吞吐、持续积压期间的份额、最长无进展区间和尾延迟。对照接收端序号、应用完成记录和内核计数，区分没需求与得不到服务，不能把未使用的份额算成不公平
+- [ ] 将整形规则挂在不经过的接口，报告不能仅凭规则存在就认定被节流。缺少归属或丢事件时标明证据不足，撤销限制后重放对照
+
 ### trace-host — 连同虚拟机外面一起看
 
 依赖: trace-latency · 参考: Linux `Documentation/virt/kvm/x86/msr.rst`（steal time）、`Documentation/trace/`

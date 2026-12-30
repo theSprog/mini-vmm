@@ -52,7 +52,7 @@ done
 head1 "对照：注入错误必须被发现"
 
 f="$(mutate project 's.replace("依赖: fuse-mount · ", "依赖: fuse-mnt · ", 1)' \
-    "$ROOT/workloads/mini-fuse/MILESTONES.md")" || exit 1
+    "$ROOT/workloads/mini-fs/MILESTONES.md")" || exit 1
 run_case "misspelled dependency in a project list" python3 "$TOOL" --deps-only "$f"
 expect_rc 1
 expect_has "unknown dependency 'fuse-mnt'"

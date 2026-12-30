@@ -46,8 +46,10 @@
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
 1. 全系统体检：找出偶然复杂度，每一处写明证据、改了能省什么、风险多大，由用户圈定重构的范围
-2. bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus
-3. pcie-ecam → sriov-emu → virtio-admin-vq
+2. 存储路径：nvme → io-uring → spdk-blk。固定磁盘和负载，分别换设备前端、提交方式和完成通知方式，区分并发、轮询和减少 VM exit 的收益。
+3. 网络路径：virtio-net-coal、virtio-net-uso。先看通知和分段在 guest 与后端之间怎样分工，再用短请求与批量传输对照延迟和 CPU 开销。
+4. 设备分配：pcie-ecam → sriov-emu，再分别做 virtio-admin-vq 和 guest-vfio。区分 PF 管理 VF 与 guest 进程直接驱动 VF 两条路径。
+5. 图形与输入：bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus。
 
 `workloads/` 里的项目独立排期，可以和 VMM 并行推进。具体实验需要的设备和内核能力由各项目在 `前提` 中声明。
 
