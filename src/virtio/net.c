@@ -74,27 +74,44 @@ static int outside_set_rx(struct virtio_net *n, unsigned pairs)
     return n->handler ? n->handler->ops->set_rx(n->handler, pairs) : VMM_OK;
 }
 
+/* 命令中途停过接收，按 n->pairs 恢复。恢复不了时只回错误的话，网卡从此收不到包而驱动不知道，
+ * 所以要求复位 */
+static int resume_rx(struct virtio_net *n)
+{
+    if (outside_set_rx(n, n->pairs) == VMM_OK)
+        return VMM_OK;
+    virtio_data_error(&n->vd, "receiving cannot be resumed");
+    return VMM_ERR_SYS;
+}
+
 /* guest 改了自己接受的 offload，TAP 跟着改。TAP 改不了时保持原样并返回错误；
  * 收到的每一帧仍按 guest_offloads 检查，所以两边短暂不一致也不会把 guest 不接受
  * 的帧交给它 */
 static int set_guest_offloads(struct virtio_net *n, uint64_t offloads)
 {
     /* vhost-net 把 TAP 里的帧原样交给 guest，排着的帧可能用了要关掉的 offload，
-     * 所以关掉之后、恢复接收之前把它们排空。没启动时停和恢复都不做事 */
-    bool drain = n->net->vhost && (n->guest_offloads & ~offloads);
+     * 所以关掉之后、恢复接收之前把它们排空。没启动时没有谁在接收，启动时它自己会排空 */
+    bool drain = n->net->vhost && (n->vd.status & VIRTIO_CONFIG_S_DRIVER_OK) &&
+                 (n->guest_offloads & ~offloads);
     int r;
 
-    if (drain && outside_set_rx(n, 0) != VMM_OK)
+    if (drain && outside_set_rx(n, 0) != VMM_OK) {
+        resume_rx(n);
         return VMM_ERR_SYS;
+    }
     r = netdev_set_offload(n->net, tun_offloads(offloads));
     if (r == VMM_OK) {
         vmm_dbg("%s: guest offloads 0x%llx", n->vd.name, (unsigned long long)offloads);
         n->guest_offloads = offloads;
     }
-    if (drain && ((r == VMM_OK && netdev_rx_drain(n->net) != VMM_OK) ||
-                  outside_set_rx(n, n->pairs) != VMM_OK))
+    if (!drain)
+        return r;
+    if (r == VMM_OK && netdev_rx_drain(n->net) != VMM_OK) {
+        /* 还排着的帧不能给 guest，所以不恢复接收 */
+        virtio_data_error(&n->vd, "frames queued in the TAP cannot be dropped");
         return VMM_ERR_SYS;
-    return r;
+    }
+    return resume_rx(n) == VMM_OK ? r : VMM_ERR_SYS;
 }
 
 /* ------------------------------------------------------------------ */
@@ -628,21 +645,23 @@ static uint8_t ctrl_offloads(struct virtio_net *n, uint8_t cmd, struct ctrl_read
  *
  * 队列在本进程之外处理时，对方可能手里已经有帧要放进多出来的接收队列（vhost-net 会从 TAP
  * 预取），所以减少时先停它的接收，vhost-net 预取的帧退回 TAP、随着摘下一起清空，否则它们会在
- * 命令归还之后才进接收队列。增加时反过来，挂上之后才开始接收 */
+ * 命令归还之后才进接收队列。增加时反过来，挂上之后才开始接收，对方不肯开始时由调用者退回 */
 static int set_pairs(struct virtio_net *n, unsigned v)
 {
     int r;
 
-    if (v < n->pairs && outside_set_rx(n, v) != VMM_OK)
+    if (v < n->pairs && outside_set_rx(n, v) != VMM_OK) {
+        resume_rx(n);
         return VMM_ERR_SYS;
+    }
     r = netdev_set_queues(n->net, v);
-    if (r == VMM_OK)
-        n->pairs = v;
-    else
+    if (r != VMM_OK) {
         netdev_set_queues(n->net, n->pairs);
-    if (outside_set_rx(n, n->pairs) != VMM_OK)
-        return VMM_ERR_SYS;
-    return r;
+        resume_rx(n);
+        return r;
+    }
+    n->pairs = v;
+    return outside_set_rx(n, v);
 }
 
 /* 改成用 pairs 对、按 c 分流，c 为 NULL 时是自动分流。对数增加时先挂上队列再换规则，减少时反过

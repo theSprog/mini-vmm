@@ -194,12 +194,19 @@ static void io_run(int ms)
 /* 网络后端替身                                                        */
 /* ------------------------------------------------------------------ */
 
-static bool g_setq_fail, g_offload_fail;
+static bool g_setq_fail, g_offload_fail, g_drain_fail;
+static unsigned long g_fail_req;    /* 这个请求在实例 g_fail_inst 上返回 EFAULT */
+static unsigned g_fail_inst;
+static bool g_no_resume;            /* TAP 失败之后 vhost 也不肯再接上 */
 
 int netdev_set_queues(struct netdev *nd, unsigned n)
 {
     (void)nd;
     act("TAPQ:%u", n);
+    if (g_no_resume) {
+        g_fail_req = VHOST_NET_SET_BACKEND;
+        g_fail_inst = 1;
+    }
     return g_setq_fail ? VMM_ERR_SYS : VMM_OK;
 }
 
@@ -216,7 +223,7 @@ int netdev_rx_drain(struct netdev *nd)
 {
     (void)nd;
     act("DRAIN");
-    return VMM_OK;
+    return g_drain_fail ? VMM_ERR_SYS : VMM_OK;
 }
 
 /* 地址只记最后一个字节，广播是 ff */
@@ -277,8 +284,6 @@ static struct inst {
 } g_in[PAIRS];
 static uint64_t g_vhost_features = VHOST_FEATURES;
 static uint32_t g_max_regions = 8;  /* 内核的 max_mem_regions */
-static unsigned long g_fail_req;    /* 这个请求在实例 g_fail_inst 上返回 EFAULT */
-static unsigned g_fail_inst;
 
 static int refuse(int err)
 {
@@ -717,6 +722,37 @@ static void case_offloads(void)
               VIRTIO_NET_ERR, "the TAP refuses");
     g_offload_fail = false;
     CHECK_LOG("BE0.0:- OFFLOAD:1 BE0.0:+", "receiving again");
+
+    T_CASE("GUEST_OFFLOADS_SET: with old frames still queued nothing is received until a reset");
+    g_drain_fail = true;
+    CHECK_U64(ctrl(VIRTIO_NET_CTRL_GUEST_OFFLOADS, VIRTIO_NET_CTRL_GUEST_OFFLOADS_SET, &csum, 8),
+              VIRTIO_NET_ERR, "the TAP cannot be drained");
+    CHECK_LOG("BE0.0:- OFFLOAD:1 DRAIN", "stays stopped");
+    CHECK_U64(g_n.vd.status, 0xF | VIRTIO_CONFIG_S_NEEDS_RESET, "the driver is told");
+    virtio_set_status(&g_n.vd, 0);
+    g_drain_fail = false;
+    start(F_BASE | F_OFFL);
+    CHECK_U64(g_n.vd.status, 0xF, "the device works again after the reset");
+}
+
+static void case_rx_lost(void)
+{
+    T_CASE("VQ_PAIRS_SET: a queue vhost does not let go of keeps receiving");
+    CHECK_U64(device(2), VMM_OK, "init");
+    start(F_MQ);
+    CHECK_U64(pairs_set(2), VIRTIO_NET_OK, "two pairs");
+    g_fail_req = VHOST_NET_SET_BACKEND;
+    g_fail_inst = 1;
+    CHECK_U64(pairs_set(1), VIRTIO_NET_ERR, "one pair");
+    g_fail_req = 0;
+    CHECK_U64(g_n.vd.status, 0xF, "nothing changed");
+
+    T_CASE("VQ_PAIRS_SET: receiving that cannot be resumed after a failure needs a reset");
+    g_setq_fail = g_no_resume = true;
+    CHECK_U64(pairs_set(1), VIRTIO_NET_ERR, "the TAP refuses, then vhost does");
+    g_setq_fail = g_no_resume = false;
+    g_fail_req = 0;
+    CHECK_U64(g_n.vd.status, 0xF | VIRTIO_CONFIG_S_NEEDS_RESET, "the driver is told");
 }
 
 static void case_filter(void)
@@ -950,6 +986,7 @@ int main(int argc, char **argv)
     case_start_no_mq();
     case_pairs();
     case_offloads();
+    case_rx_lost();
     case_filter();
     case_irq();
     case_errors();
