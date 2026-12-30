@@ -12,6 +12,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <pthread.h>
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -78,21 +79,32 @@ static struct usernet_error g_last_error;
 static unsigned g_nr_ready, g_nr_flushes;
 static int g_client;                    /* 另一端是 g_conns[0] */
 static sem_t g_changed;                 /* 每次 flush 一下 */
+/* 上面这些由 I/O 线程写、主线程读。sem 只说明又 flush 了一次，主线程可能在它之前就看到一半的
+ * 结果，所以两边都持这把锁 */
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCKED(stmt)                                                            \
+    do {                                                                        \
+        pthread_mutex_lock(&g_lock);                                            \
+        stmt;                                                                   \
+        pthread_mutex_unlock(&g_lock);                                          \
+    } while (0)
 static struct event_loop g_loop;
 
 struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
                                          struct in6_addr from, uint16_t from_port,
                                          struct in6_addr guest, uint16_t port)
 {
-    struct usernet_conn *c = &g_conns[g_nr_conns];
+    struct usernet_conn *c = NULL;
 
     (void)un;
+    pthread_mutex_lock(&g_lock);
     if (g_full || g_nr_conns == MAX_CONNS) {
         g_nr_refused++;
-        return NULL;
+    } else {
+        c = &g_conns[g_nr_conns++];
+        *c = (struct usernet_conn){ s, addr_to_v4(from), addr_to_v4(guest), from_port, port };
     }
-    *c = (struct usernet_conn){ s, addr_to_v4(from), addr_to_v4(guest), from_port, port };
-    g_nr_conns++;
+    pthread_mutex_unlock(&g_lock);
     return c;
 }
 
@@ -100,26 +112,27 @@ void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct 
                            uint16_t port, const struct usernet_dgram *d)
 {
     (void)un;
+    pthread_mutex_lock(&g_lock);
     g_dgram.sock = s;
     g_dgram.guest = addr_to_v4(guest);
     g_dgram.port = port;
     g_dgram.d = *d;
     memcpy(g_dgram.data, d->data, d->len < sizeof(g_dgram.data) ? d->len : sizeof(g_dgram.data));
     g_nr_dgrams++;
+    pthread_mutex_unlock(&g_lock);
 }
 
 void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
                            const struct usernet_error *e)
 {
     (void)un; (void)s;
-    g_last_error = *e;
-    g_nr_errors++;
+    LOCKED(g_last_error = *e; g_nr_errors++);
 }
 
 void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
 {
     (void)un; (void)s;
-    g_nr_closed++;
+    LOCKED(g_nr_closed++);
 }
 
 bool usernet_is_guest(struct in6_addr addr)
@@ -152,13 +165,13 @@ void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
 void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
 {
     (void)un; (void)c;
-    g_nr_ready++;
+    LOCKED(g_nr_ready++);
 }
 
 static void on_flush(void *opaque)
 {
     (void)opaque;
-    g_nr_flushes++;
+    LOCKED(g_nr_flushes++);
     sem_post(&g_changed);
 }
 
@@ -171,11 +184,17 @@ static struct user_sockets g_us = { .id = "n0", .loop = &g_loop, .flush = on_flu
                                                                                 \
         clock_gettime(CLOCK_REALTIME, &limit_);                                 \
         limit_.tv_sec += 10;                                                    \
-        while (!(cond))                                                         \
+        for (;;) {                                                              \
+            bool met_;                                                          \
+                                                                                \
+            LOCKED(met_ = (cond));                                              \
+            if (met_)                                                           \
+                break;                                                          \
             if (sem_timedwait(&g_changed, &limit_) < 0) {                       \
                 CHECK(false, "%s did not happen", #cond);                       \
                 break;                                                          \
             }                                                                   \
+        }                                                                       \
     } while (0)
 
 /* ------------------------------------------------------------------ */
@@ -330,7 +349,7 @@ static void case_accept(void)
     WAIT_UNTIL(user_stream_read(g_conns[0].stream, &iov, 1) == 3);
 
     T_CASE("tcp: when the stack has no room the client is cut off");
-    g_full = true;
+    LOCKED(g_full = true);
     refused = client(SOCK_STREAM, LOOPBACK, 40001, LOOPBACK, 2222);
     if (refused >= 0) {
         CHECK(recv(refused, buf, 1, 0) < 0 && errno == ECONNRESET, "the client got: %s",
@@ -339,7 +358,7 @@ static void case_accept(void)
     } else {
         CHECK_U64(-refused, ECONNRESET, "the client got");
     }
-    g_full = false;
+    LOCKED(g_full = false);
     g_client = c;
 }
 

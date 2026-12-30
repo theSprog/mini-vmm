@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sched.h>
+#include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdarg.h>
@@ -56,6 +57,15 @@ static struct usernet_conn *g_conn;
 static unsigned g_flushes;
 static volatile sig_atomic_t g_sigpipe;
 static sem_t g_changed;                     /* 每次 flush 一下 */
+/* 上面这些由 I/O 线程写、主线程读。sem 只说明又 flush 了一次，主线程可能在它之前就看到一半的
+ * 结果，所以两边都持这把锁 */
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+#define LOCKED(stmt)                                                            \
+    do {                                                                        \
+        pthread_mutex_lock(&g_lock);                                            \
+        stmt;                                                                   \
+        pthread_mutex_unlock(&g_lock);                                          \
+    } while (0)
 static struct event_loop g_loop;
 
 void usernet_set_time(struct usernet *un, uint64_t now_ms)
@@ -76,8 +86,7 @@ void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct
 void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
 {
     (void)un;
-    c->reported = true;
-    c->connect_err = err;
+    LOCKED(c->reported = true; c->connect_err = err);
 }
 
 void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
@@ -126,6 +135,7 @@ static void on_flush(void *opaque)
     ssize_t n = 0;
 
     (void)opaque;
+    pthread_mutex_lock(&g_lock);
     g_flushes++;
     while (!c->connect_err && c->sent < c->to_send &&
            (n = user_stream_write(c->stream, iov, 2)) > 0)
@@ -139,6 +149,7 @@ static void on_flush(void *opaque)
         else
             break;
     }
+    pthread_mutex_unlock(&g_lock);
     sem_post(&g_changed);
 }
 
@@ -151,11 +162,17 @@ static struct user_sockets g_us = { .id = "n0", .loop = &g_loop, .flush = on_flu
                                                                                 \
         clock_gettime(CLOCK_REALTIME, &limit_);                                 \
         limit_.tv_sec += 10;                                                    \
-        while (!(cond))                                                         \
+        for (;;) {                                                              \
+            bool met_;                                                          \
+                                                                                \
+            LOCKED(met_ = (cond));                                              \
+            if (met_)                                                           \
+                break;                                                          \
             if (sem_timedwait(&g_changed, &limit_) < 0) {                       \
                 CHECK(false, "%s did not happen", #cond);                       \
                 break;                                                          \
             }                                                                   \
+        }                                                                       \
     } while (0)
 
 /* ------------------------------------------------------------------ */
