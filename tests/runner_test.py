@@ -5,9 +5,11 @@ import contextlib
 import io
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -348,6 +350,37 @@ class MakeTest(unittest.TestCase):
             r = self.make(*goals)
             self.assertEqual(r.returncode, 0, r.stderr)
             self.assertIn(" ".join(["./tests/run.py", *goals]), r.stdout)
+
+
+class MonitorClient(Dir):
+    """A reply that is cut off is not a success; an ERR that arrived is an answer."""
+
+    def client(self, answers, step):
+        path = str(self.dir / "mon")
+
+        def serve():
+            conn, _ = server.accept()
+            with conn, conn.makefile("r") as lines:
+                for a in answers:
+                    lines.readline()
+                    conn.sendall(a)
+
+        with socket.socket(socket.AF_UNIX) as server:
+            server.bind(path)
+            server.listen(1)
+            t = threading.Thread(target=serve)
+            t.start()
+            r = subprocess.run([sys.executable, run.ROOT / "tests/monitor_client.py", path, step],
+                               text=True, capture_output=True, timeout=60)
+            t.join()
+        os.unlink(path)
+        return r.returncode
+
+    def test_exit_code(self):
+        self.assertEqual(self.client([b"  half\n"], "info status"), 3)
+        self.assertEqual(self.client([b"OK\n", b""], "@repeat:2:info status"), 3)
+        self.assertEqual(self.client([b"ERR no such command\n"], "bogus"), 0)
+        self.assertEqual(self.client([b"OK\n", b"ERR no\n"], "@repeat:2:info status"), 0)
 
 
 class MutantVerdict(Dir):

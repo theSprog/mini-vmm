@@ -57,6 +57,11 @@ class Conn:
         self.send(cmd.encode() + b"\n")
         return self.reply()
 
+    def answered(self, end):
+        """没有结束行的回复是断开的连接，不能算成功，也不能算 ERR"""
+        if end is None:
+            raise ConnectionError("the connection closed before the end of the reply")
+
     def close(self):
         self.s.close()
 
@@ -91,6 +96,7 @@ def main(argv):
                 first_err = None
                 for _ in range(int(n)):
                     _, end = conn.command(cmd)
+                    conn.answered(end)
                     if end == "OK":
                         ok += 1
                     else:
@@ -101,7 +107,9 @@ def main(argv):
             elif st.startswith("@"):
                 p.error(f"unknown test action {st!r}")
             else:
-                show(st, *conn.command(st))
+                body, end = conn.command(st)
+                show(st, body, end)
+                conn.answered(end)
     except socket.timeout:
         print(f"TIMEOUT waiting for the monitor after step {st!r}")
         return TIMEOUT_RC
