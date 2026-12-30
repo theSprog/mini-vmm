@@ -181,6 +181,12 @@ clean:
 # suite。只在命令行里有 test 时才问，别的 make 调用不多起一个 shell。
 ifneq ($(filter test,$(MAKECMDGOALS)),)
 TEST_SUITES := $(shell ./tests/run.py --names)
+# 拼错的名字要在这里就停下：留给 make 的话，它会先跑完默认集合才报没有这个目标，名字恰好是一个
+# 目录时还会当成已经做好
+TEST_UNKNOWN := $(filter-out test $(TEST_SUITES),$(MAKECMDGOALS))
+ifneq ($(TEST_UNKNOWN),)
+$(error no such suite: $(TEST_UNKNOWN) (make test-list shows them))
+endif
 endif
 
 # `make test smp` 里的 smp 对 make 来说也是一个 goal，不声明的话

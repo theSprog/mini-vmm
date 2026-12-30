@@ -328,6 +328,28 @@ class Runner(Dir):
         self.assertFalse(run.BY_NAME.keys() & run.GROUPS.keys())
 
 
+class MakeTest(unittest.TestCase):
+    """`make test NAME` runs what was asked for or nothing."""
+
+    def make(self, *goals):
+        return subprocess.run(["make", "-n", "test", *goals], cwd=run.ROOT, text=True,
+                              capture_output=True, env=dict(os.environ, MAKEFLAGS=""))
+
+    def test_a_wrong_name_starts_nothing(self):
+        # src 是真实存在的目录，make 会把它当成已经做好的目标
+        for goals in (["unti"], ["unit", "unti"], ["src"]):
+            r = self.make(*goals)
+            self.assertNotEqual(r.returncode, 0, goals)
+            self.assertIn(f"no such suite: {goals[-1]}", r.stderr)
+            self.assertNotIn("run.py", r.stdout)
+
+    def test_names_reach_the_runner(self):
+        for goals in ([], ["unit", "smp"], ["all"]):
+            r = self.make(*goals)
+            self.assertEqual(r.returncode, 0, r.stderr)
+            self.assertIn(" ".join(["./tests/run.py", *goals]), r.stdout)
+
+
 class MutantVerdict(Dir):
     """A mutant is caught when a test always notices it, not when it does so by luck."""
 
