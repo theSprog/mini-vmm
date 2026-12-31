@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="300" viewBox="0 0 870 300" role="img" aria-label="guest 补 buffer 的三种时机，只有夹在设备看一眼和睡下之间的那一种会出错">
+<title>guest 补 buffer 的三种时机，只有夹在设备看一眼和睡下之间的那一种会出错</title>
+<defs>
+<marker id="g" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#38835b"/></marker>
+<marker id="r" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#b8483f"/></marker>
+</defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16" text-anchor="middle">
+<rect width="870" height="300" rx="12" fill="#fff"/>
+<text x="24" y="44" text-anchor="start" font-size="14" fill="#556474">guest 补 buffer</text>
+<text x="235" y="44" font-weight="600">早一点</text>
+<text x="455" y="44" font-weight="600" fill="#b8483f">正好夹在中间</text>
+<text x="690" y="44" font-weight="600">晚一点</text>
+<rect x="430" y="142" width="50" height="40" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<rect x="100" y="142" width="330" height="40" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<rect x="480" y="142" width="360" height="40" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="52" y="168" font-size="14" fill="#556474">设备</text>
+<text x="380" y="168">看一眼</text>
+<text x="522" y="168">睡下</text>
+<path d="M235 58 L235 138" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<path d="M455 58 L455 138" fill="none" stroke="#b8483f" stroke-width="2.2" marker-end="url(#r)"/>
+<path d="M690 58 L690 138" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<text x="235" y="222" fill="#38835b" font-weight="600">看一眼就看到了</text>
+<text x="455" y="222" fill="#b8483f" font-weight="600">没看到，也没人再叫它</text>
+<text x="455" y="248" fill="#b8483f" font-weight="600">一直睡下去</text>
+<text x="690" y="222" fill="#38835b" font-weight="600">通知把它叫醒</text>
+<text x="435" y="282" font-size="14" fill="#556474">红色这一段实际只有几条指令那么长，图里放大了很多</text>
+</g></svg>

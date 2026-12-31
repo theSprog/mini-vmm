@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>virtio-console · 一条流的两端</title>
+<style>
+:root {
+  --ink:#142d48; --muted:#4c6481; --line:#cbd9e5; --paper:#f5f8fc;
+  --blue:#19558a; --ice:#dbeafe; --green:#096957; --mint:#d9eee9;
+  --amber:#9a4d10; --warm:#fff2df; --red:#9b2f2f; --rose:#fde8e8;
+  --mono:ui-monospace,Consolas,'Liberation Mono',monospace;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;
+  color:var(--ink); background:var(--paper);
+}
+* {box-sizing:border-box}
+body {max-width:1080px;margin:auto;padding:24px 26px 28px}
+h1,h2,p {margin:0}
+h1 {font-size:clamp(21px,2.4vw,27px);line-height:1.3;letter-spacing:.01em}
+h1 span {color:var(--muted);font:600 16px var(--mono);margin-right:12px;letter-spacing:.03em}
+header {display:flex;justify-content:space-between;align-items:flex-start;gap:12px}
+details {position:relative;flex:none;color:var(--muted);font-size:14px}
+summary {cursor:pointer;font-weight:600}
+details article {position:absolute;right:0;top:30px;width:min(390px,80vw);background:white;border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 28px #142f461c;padding:13px 16px;z-index:5;color:var(--ink);line-height:1.6}
+details article p+p {margin-top:8px}
+.card {min-width:0;background:white;border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.card h2 {font-size:17px}
+.card h2 small {display:block;color:var(--muted);font-size:13px;font-weight:400}
+.tabs {display:flex;flex-wrap:wrap;gap:8px;margin-top:20px}
+button {font:600 15px system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;border-radius:8px;min-height:42px;padding:8px 12px;cursor:pointer;border:1px solid var(--line);background:white;color:var(--ink)}
+button:hover:not(:disabled) {border-color:var(--blue)}
+button:disabled {opacity:.42;cursor:default}
+button.primary {background:var(--blue);color:white;border-color:var(--blue)}
+.tabs button[aria-pressed=true] {background:var(--ice);border-color:var(--blue);color:var(--blue)}
+.status {margin-top:16px;background:white;border:1px solid var(--line);border-left:4px solid var(--blue);border-radius:8px;padding:12px 15px;font-size:15px;min-height:72px}
+.status.bad {border-left-color:var(--red);background:#fffafa}
+.status.good {border-left-color:var(--green)}
+button:focus-visible,summary:focus-visible,input:focus-visible {outline:3px solid #dd892e;outline-offset:3px}
+
+.stage {display:grid;grid-template-columns:1fr 1.35fr 1.1fr 1fr;gap:12px;margin-top:16px;align-items:stretch}
+.card {display:flex;flex-direction:column;gap:10px;padding:14px 14px}
+.slots {display:flex;flex-wrap:wrap;gap:6px;min-height:42px;align-content:flex-start}
+.slot {width:42px;height:42px;border-radius:7px;border:1.5px dashed #b9cbd9;display:flex;align-items:center;justify-content:center;font:700 16px var(--mono);color:var(--muted)}
+.slot.full {border-style:solid;border-color:#85a9d5;background:var(--ice);color:var(--blue)}
+.slot.got {border-style:solid;border-color:#78aca5;background:var(--mint);color:var(--green)}
+.slot.lost {border-style:solid;border-color:#d18a8a;background:var(--rose);color:var(--red)}
+.tag {align-self:flex-start;border-radius:20px;padding:2px 11px;font-size:13px;font-weight:600;background:#eef2f6;color:var(--muted)}
+.tag.on {background:var(--mint);color:var(--green)}
+.tag.warn {background:var(--warm);color:var(--amber)}
+.actions {display:grid;gap:7px;margin-top:auto}
+.rule {display:flex;gap:10px;align-items:center;margin-top:14px;font-size:15px;font-weight:600;cursor:pointer}
+.rule input {width:19px;height:19px;accent-color:var(--blue)}
+@media(max-width:860px){body{padding:16px 12px 22px}.stage{grid-template-columns:1fr 1fr}}
+@media(max-width:430px){.stage{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1><span>端口</span>一条流的两端</h1>
+  <details><summary>怎么玩</summary><article><p>host 程序、设备、guest 程序是三个各走各的角色，谁先动由你决定。</p><p>上面三个场景会摆好局面，照着提示走；也可以点「从头开始」自己试。每个方块是一段数据。为了看得清，每一级的容量都画得很小。</p></article></details>
+</header>
+<main>
+  <div class="tabs" id="tabs">
+    <button data-scene="slow">不读，对方就停</button>
+    <button data-scene="left">人走了，话还在</button>
+    <button data-scene="race">关闭抢跑</button>
+    <button data-scene="empty">从头开始</button>
+  </div>
+  <div class="stage">
+    <section class="card"><h2>host 程序<small>往 socket 里写</small></h2>
+      <span class="tag" id="hostTag"></span>
+      <div class="actions"><button id="connect">连上</button><button id="write" class="primary">写一段</button><button id="hclose">关闭连接</button></div></section>
+    <section class="card"><h2>设备<small>还没送进 guest 的数据</small></h2>
+      <div class="slots" id="staged"></div><span class="tag" id="devTag"></span>
+      <div class="actions"><button id="move" class="primary">把数据搬进队列</button></div></section>
+    <section class="card"><h2>接收队列<small>guest 摆好的空 buffer</small></h2>
+      <div class="slots" id="ring"></div><span class="tag" id="seenTag"></span></section>
+    <section class="card"><h2>guest 程序<small>读到的内容</small></h2>
+      <div class="slots" id="got"></div><span class="tag" id="guestTag"></span>
+      <div class="actions"><button id="open">打开端口</button><button id="read" class="primary">读一段</button><button id="gclose">关闭端口</button></div></section>
+  </div>
+  <label class="rule"><input type="checkbox" id="safe">设备守规矩：数据全部送进队列之后，才说“host 一侧没人了”</label>
+  <div class="status" id="status" aria-live="polite"></div>
+
+</main>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const STAGED = 4, RING = 3;
+let s, safe = true, scene = 'slow';
+
+const fresh = () => ({next:1, connected:false, staged:[], ring:[], got:[], lost:[], seen:false, open:false, closing:false});
+const act = {
+  connect() {
+    s.connected = true; s.seen = true;
+    return '连上了。设备用一条控制消息告诉驱动：<b>host 一侧有人了</b>。';
+  },
+  write() {
+    s.staged.push(s.next++);
+    if (s.staged.length === STAGED) return '写进去了，但缓冲也满了：下一次写会<b>停住</b>，直到设备搬走一些。';
+    return s.open ? '数据到了设备手里，等它搬进队列。' : '数据到了设备手里。guest 还没有打开端口，送进去会被驱动扔掉，所以<b>先留在 host</b>。';
+  },
+  hclose() {
+    s.connected = false; s.closing = true;
+    if (!safe || !s.staged.length) return tellClosed(s.staged.length ? `设备一看到断开就发消息，可是手里<b>还有 ${s.staged.length} 段数据</b>没送。` : '数据早就送完了，');
+    return `host 程序走了。设备手里还有 ${s.staged.length} 段，所以先不说：驱动眼里<b>对面仍然有人</b>。`;
+  },
+  move() {
+    let n = 0;
+    while (s.staged.length && s.ring.length < RING) { s.ring.push(s.staged.shift()); n++; }
+    let m = `搬了 ${n} 段。`;
+    if (s.staged.length) m += '空 buffer 用完了，剩下的<b>留在设备手里</b>。没有任何消息说“请停”，只是没有地方放。';
+    if (s.closing && !s.staged.length) m += tellClosed('全部送完了，');
+    return m;
+  },
+  open() { s.open = true; return '端口打开了。驱动告诉设备：<b>guest 一侧有人了</b>，数据可以送了。'; },
+  read() {
+    if (s.ring.length) {
+      s.got.push(s.ring.shift());
+      return '读到一段，空出来的 buffer 重新摆回队列，<b>对方又多了一份额度</b>。';
+    }
+    if (s.seen) return '队列是空的，但对面有人：<code>read</code> <b>睡着等</b>。';
+    if (s.staged.length) {
+      s.lost = s.staged.slice();
+      return ['bad', `<code>read</code> 返回 0，程序以为读完了。其实还有 <b>${s.lost.length} 段</b>在设备手里：关闭消息走的是另一条队列，<b>跑到了数据前面</b>。勾上「设备守规矩」，同样的局面再走一遍。`];
+    }
+    if (!s.got.length) return '<code>read</code> 返回 0：对面没人。驱动分不出这是“<b>已经走了</b>”还是“<b>还没来</b>”。';
+    return ['good', '<code>read</code> 返回 0：数据读完了，对面也确实走了。<b>一段不少</b>。'];
+  },
+  gclose() {
+    s.open = false;
+    const n = s.ring.length; s.ring = [];
+    return n ? ['bad', `端口关了，队列里已经送到、还没读的 <b>${n} 段</b>被驱动扔掉。`] : '端口关了，设备不再往里送。';
+  },
+};
+function tellClosed(why) {
+  s.closing = false; s.seen = false;
+  return why + '控制消息：<b>host 一侧没人了</b>。';
+}
+const can = {
+  connect:() => !s.connected && !s.closing && !s.staged.length,
+  write:() => s.connected && s.staged.length < STAGED,
+  hclose:() => s.connected,
+  move:() => s.open && s.staged.length > 0 && s.ring.length < RING,
+  open:() => !s.open, read:() => s.open, gclose:() => s.open,
+};
+const run = names => names.split(' ').forEach(n => act[n]());
+const scenes = {
+  slow:() => { run('connect open'); return 'guest 打开了端口，但一直不读。反复点「写一段」和「把数据搬进队列」，看 host 程序<b>写到第几段写不动</b>；再读一段，看它怎样重新动起来。'; },
+  left:() => { run('connect write write hclose'); return 'host 程序写了两段就走了，guest 还没有打开端口。依次打开端口、搬数据、读到返回 0。注意驱动<b>什么时候才知道对面没人</b>。'; },
+  race:() => { run('connect open write write write write move write hclose'); return safe
+    ? '同样的局面，这次设备守规矩。把数据全部读完，看最后一次 <code>read</code> 返回什么。'
+    : 'host 写了 5 段就走，队列只装下 3 段，而设备已经抢先说了“没人了”。现在<b>连续读</b>，读到返回 0 为止。'; },
+  empty:() => '两边都没人。从任何一边开始都可以，例如先让 guest 打开端口去读。',
+};
+function load(name, keepRule) {
+  if (!keepRule) safe = name !== 'race';
+  scene = name; s = fresh();
+  render(scenes[name]());
+}
+function slots(id, items, cap, cls) {
+  $(id).replaceChildren(...Array.from({length:Math.max(cap, items.length)}, (_, i) => {
+    const d = document.createElement('div');
+    const v = items[i];
+    d.className = 'slot' + (v === undefined ? '' : ' ' + (s.lost.includes(v) ? 'lost' : cls));
+    d.textContent = v === undefined ? '' : v;
+    return d;
+  }));
+}
+function tag(id, text, cls) { $(id).textContent = text; $(id).className = 'tag ' + (cls || ''); }
+function render(message) {
+  const [cls, text] = Array.isArray(message) ? message : ['', message];
+  slots('staged', s.staged, STAGED, 'full');
+  slots('ring', s.ring, RING, 'full');
+  slots('got', s.got, 0, 'got');
+  const stuck = s.connected && s.staged.length === STAGED;
+  tag('hostTag', stuck ? '写不动了' : s.connected ? '在' : '不在', stuck ? 'warn' : s.connected ? 'on' : '');
+  tag('devTag', s.closing ? '知道对方已走，还没说' : !s.staged.length ? '手里没有数据' : !s.open ? '等 guest 打开端口' : s.ring.length === RING ? '等空 buffer' : '可以搬', s.staged.length ? 'warn' : '');
+  tag('seenTag', s.seen ? '驱动眼里：host 有人' : '驱动眼里：host 没人', s.seen ? 'on' : '');
+  tag('guestTag', s.open ? '端口打开' : '端口没打开', s.open ? 'on' : '');
+  for (const n in can) $(n).disabled = !can[n]();
+  document.querySelectorAll('[data-scene]').forEach(b => b.setAttribute('aria-pressed', b.dataset.scene === scene));
+  $('safe').checked = safe;
+  $('status').className = 'status ' + cls;
+  $('status').innerHTML = text;
+}
+for (const n in act) $(n).addEventListener('click', () => { s.lost = []; render(act[n]()); });
+document.querySelectorAll('[data-scene]').forEach(b => b.addEventListener('click', () => load(b.dataset.scene, b.dataset.scene === scene)));
+$('safe').addEventListener('change', e => { safe = e.target.checked; load(scene, true); });
+load('slow');
+</script>
+</body>
+</html>

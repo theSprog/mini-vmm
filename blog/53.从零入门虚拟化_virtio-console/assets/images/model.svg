@@ -1,0 +1,54 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="404" viewBox="0 0 870 404" role="img" aria-label="三条互不影响的字节流共用一条控制通道">
+<title>三条互不影响的字节流共用一条控制通道</title>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="404" rx="12" fill="#fff"/>
+<rect x="20" y="20" width="830" height="96" rx="9" fill="#f7f8fa" stroke="#8795a3" stroke-width="1.5" />
+<text x="38" y="74" text-anchor="start" font-size="14" fill="#556474">guest</text>
+<rect x="20" y="288" width="830" height="96" rx="9" fill="#f7f8fa" stroke="#8795a3" stroke-width="1.5" />
+<text x="38" y="342" text-anchor="start" font-size="14" fill="#556474">host</text>
+<rect x="100" y="44" width="150" height="48" rx="9" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5" />
+<text x="175" y="74" text-anchor="middle" font-size="16" font-weight="600">驱动</text>
+<rect x="100" y="312" width="150" height="48" rx="9" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5" />
+<text x="175" y="342" text-anchor="middle" font-size="16" font-weight="600">设备</text>
+<rect x="100" y="164" width="150" height="76" rx="9" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5" />
+<text x="175" y="196" text-anchor="middle" font-size="16" font-weight="600">控制通道</text>
+<text x="175" y="222" text-anchor="middle" font-size="14" fill="#556474">整台设备一条</text>
+<path d="M155 162 L155 96" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M195 94 L195 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M155 310 L155 244" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M195 242 L195 308" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<rect x="290" y="44" width="160" height="48" rx="9" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5" />
+<text x="370" y="74" text-anchor="middle" font-size="16" font-weight="600">登录 shell</text>
+<rect x="290" y="312" width="160" height="48" rx="9" fill="#f4efff" stroke="#7964a8" stroke-width="1.5" />
+<text x="370" y="342" text-anchor="middle" font-size="16" font-weight="600">终端</text>
+<rect x="290" y="164" width="160" height="76" rx="9" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5" />
+<text x="370" y="196" text-anchor="middle" font-size="16" font-weight="600">端口</text>
+<text x="370" y="222" text-anchor="middle" font-size="14" fill="#556474">console</text>
+<path d="M350 162 L350 96" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M390 94 L390 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M350 310 L350 244" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M390 242 L390 308" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<rect x="480" y="44" width="160" height="48" rx="9" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5" />
+<text x="560" y="74" text-anchor="middle" font-size="16" font-weight="600">助手程序</text>
+<rect x="480" y="312" width="160" height="48" rx="9" fill="#f4efff" stroke="#7964a8" stroke-width="1.5" />
+<text x="560" y="342" text-anchor="middle" font-size="16" font-weight="600">管理程序</text>
+<rect x="480" y="164" width="160" height="76" rx="9" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5" />
+<text x="560" y="196" text-anchor="middle" font-size="16" font-weight="600">端口</text>
+<text x="560" y="222" text-anchor="middle" font-size="14" fill="#556474">helper</text>
+<path d="M540 162 L540 96" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M580 94 L580 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M540 310 L540 244" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M580 242 L580 308" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<rect x="670" y="44" width="160" height="48" rx="9" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5" />
+<text x="750" y="74" text-anchor="middle" font-size="16" font-weight="600">剪贴板</text>
+<rect x="670" y="312" width="160" height="48" rx="9" fill="#f4efff" stroke="#7964a8" stroke-width="1.5" />
+<text x="750" y="342" text-anchor="middle" font-size="16" font-weight="600">桌面窗口</text>
+<rect x="670" y="164" width="160" height="76" rx="9" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5" />
+<text x="750" y="196" text-anchor="middle" font-size="16" font-weight="600">端口</text>
+<text x="750" y="222" text-anchor="middle" font-size="14" fill="#556474">clipboard</text>
+<path d="M730 162 L730 96" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M770 94 L770 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M730 310 L730 244" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+<path d="M770 242 L770 308" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#a)" />
+</g></svg>
