@@ -290,7 +290,12 @@ static bool ctrl_tx(struct virtio_serial *s)
 /* 数据：guest -> host                                                 */
 /* ------------------------------------------------------------------ */
 
-/* 把 e 从 p->tx_off 开始写给 chardev。写不全时返回 false，tx_off 记下进度 */
+/* 把 e 从 p->tx_off 开始写给 chardev，返回 false 表示要等 chardev 可写再续，
+ * tx_off 记下进度。
+ *
+ * console 端口从不等，写不下的丢掉并计数：Linux 的 hvc 驱动送出输出时拿着
+ * 自旋锁忙等 buffer 被用掉，让它等一个不读的对端，整个 guest 就停在那里。
+ * 也不能先收下再慢慢送，guest 可以一直写，VMM 的内存会跟着一直涨 */
 static bool tx_write(struct vser_port *p, const struct vq_elem *e)
 {
     uint64_t total = vq_seg_len(e->seg, e->n_out);
@@ -303,8 +308,12 @@ static bool tx_write(struct vser_port *p, const struct vq_elem *e)
 
         p->tx_off += (uint32_t)w;
         p->tx_bytes += w;
-        if (w < iov[i].iov_len)
-            return false;
+        if (w < iov[i].iov_len) {
+            if (!p->console)
+                return false;
+            p->tx_dropped += total - p->tx_off;
+            break;
+        }
     }
     p->tx_off = 0;
     return true;

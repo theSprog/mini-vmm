@@ -665,6 +665,28 @@ static void case_tx(void)
     free_three();
 }
 
+static void case_console_tx_full(void)
+{
+    T_CASE("console output never waits: what a full chardev does not take is dropped");
+    three_ports();
+    start(F_SIZE | F_MULTI);
+    g_f0->room = 3;
+    tx(0, "o2 o4 o3", "abcdefghi");
+    CHECK(g_f0->out_len == 3 && !memcmp(g_f0->out, "abc", 3), "3 bytes fit");
+    CHECK(used_idx(txq(0)) == 1 && used_len(txq(0), 0) == 0,
+          "chain used while the chardev is still full");
+    CHECK_U64(g_p0->tx_bytes, 3, "bytes written counted");
+    CHECK_U64(g_p0->tx_dropped, 6, "rest counted as dropped");
+    tx(0, "o4", "jklm");
+    CHECK_U64(used_idx(txq(0)), 2, "the next chain does not wait either");
+    CHECK_U64(g_p0->tx_dropped, 10, "all of it dropped");
+    g_f0->room = 100;
+    tx(0, "o4", "nopq");
+    CHECK(g_f0->out_len == 7 && !memcmp(g_f0->out + 3, "nopq", 4),
+          "output continues with new data once there is room");
+    free_three();
+}
+
 static void case_resize(void)
 {
     struct virtio_console_config cfg;
@@ -953,6 +975,7 @@ int main(int argc, char **argv)
     case_short_ctrl_buffer();
     case_input_gate();
     case_tx();
+    case_console_tx_full();
     case_resize();
     case_non_multiport();
     case_hotplug();

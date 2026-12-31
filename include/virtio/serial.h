@@ -66,7 +66,7 @@ struct vser_port {
     bool        ready;              /* 驱动发了 PORT_READY 1 */
     bool        guest_open;         /* 驱动发了 PORT_OPEN 1 */
     uint32_t    tx_off;             /* 发送队列头一个 chain 已经写出的字节 */
-    bool        tx_wait;            /* chardev 写不下，等它可写 */
+    bool        tx_wait;            /* chardev 写不下，等它可写；console 端口不等 */
     /* host 一侧 */
     bool        host_open;
     uint16_t    cols, rows;         /* console 端口的终端大小，0 表示不知道 */

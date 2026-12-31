@@ -184,6 +184,31 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="console-tx-waits",
+        breaks="console output the chardev cannot take is dropped, the hvc driver spins until "
+               "the buffer is used",
+        file=SER,
+        old="            if (!p->console)\n                return false;",
+        new="            return false;",
+        tests=T,
+    ),
+    dict(
+        name="serial-tx-dropped",
+        breaks="a port that is not a console waits for a full chardev and loses nothing",
+        file=SER,
+        old="            if (!p->console)\n                return false;",
+        new="",
+        tests=T,
+    ),
+    dict(
+        name="console-tx-drop-uncounted",
+        breaks="dropped console output shows up in the port's statistics",
+        file=SER,
+        old="            p->tx_dropped += total - p->tx_off;",
+        new="",
+        tests=T,
+    ),
+    dict(
         name="config-irq-with-multiport",
         breaks="with MULTIPORT the driver ignores the config size, the size goes in RESIZE only",
         file=SER,

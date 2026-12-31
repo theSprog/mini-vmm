@@ -8,6 +8,7 @@
 #       的 RESIZE 消息，multiport=off 时经配置空间 + 配置变更中断
 #     命名端口接 host 的 unix socket：两个方向传随机数据比对哈希；host 断开
 #       后 guest 读到 EOF；host 重新连上照样收发
+#     console 端口的对端连着却不读：输出丢掉，guest 不停下来等
 #     monitor 的 chardev-add / device_add 运行时加端口，guest 出现新节点，
 #       名字正确、数据能收；reboot -f 后重新握手，端口还在；device_del 后
 #       节点消失，同一个端口号可以再加
@@ -207,6 +208,30 @@ end_case
 }
 
 # ------------------------------------------------------------------
+# hvc 驱动送出输出时拿着自旋锁忙等 buffer 被用掉，设备如果等对端来读，这个
+# vCPU 就再也不往下走，后面的 echo 不会出现
+stalled_console_case() {
+local sock="$WORK/stall.sock" mon="$WORK/stall-mon.sock"
+boot_case "console 端口的对端连着却不读：发送缓冲满了之后输出丢掉，guest 继续运行" \
+    --cmd "mount -t debugfs none /sys/kernel/debug" \
+    --host "$PEER --timeout $BOOT_TIMEOUT $sock --stall > /dev/null 2>&1 &" \
+    --cmd "$(host_conn_cmd 0)" \
+    --cmd "head -c 262144 /dev/zero > /dev/hvc0; echo WROTE-RC-\$?" \
+    --host "$CLIENT $mon 'info virtio-serial'" \
+    --stop 'poweroff -f' \
+    -- "$VMM" --mode linux --mem 256M --monitor "$mon" \
+       --chardev socket,id=s0,path="$sock",server=on,wait=off \
+       --device virtio-serial-pci --device virtconsole,chardev=s0 \
+       --initrd "$INITRD" "$VMLINUX"
+expect_rc 0
+expect_has "P0-host_connected:1"
+expect_has "WROTE-RC-0"
+expect_re "port 0 console .* tx [1-9][0-9]* tx-dropped [1-9]"
+expect_not "Kernel panic"
+end_case
+}
+
+# ------------------------------------------------------------------
 hotplug_case() {
 local mon="$WORK/mon.sock" hs="$WORK/h3.sock"
 echo "hot-data" > "$WORK/hot"
@@ -322,6 +347,7 @@ console_case on
 console_case off
 data_case pci
 data_case mmio
+stalled_console_case
 hotplug_case
 
 head1 "发行版"
