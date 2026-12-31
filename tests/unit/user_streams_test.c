@@ -16,7 +16,6 @@
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -35,10 +34,7 @@
 
 int vmm_log_level = 3;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 /* ------------------------------------------------------------------ */
 /* 替身：协议栈。通知在 I/O 线程上来                                   */

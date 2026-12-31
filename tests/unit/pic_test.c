@@ -10,7 +10,6 @@
  *
  * 所有访问都经过 PIO 回调，INTA 经 i8259_inta，INT 输出经回调记录。
  */
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -20,10 +19,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 static struct {
     int level;          /* INT 输出当前电平 */

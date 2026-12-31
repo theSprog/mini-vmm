@@ -10,7 +10,6 @@
  * KVM_SET_CPUID2 的表。用真 KVM 测不了失败路径：这两个 ioctl 在能创建
  * VM 的 host 上不会失败。
  */
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,15 +24,7 @@
 int vmm_log_level = 0;
 static char g_last_log[256];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "log_last.h"
 
 #define CPUID_1_ECX_HYPERVISOR (1u << 31)
 

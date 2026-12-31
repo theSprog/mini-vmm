@@ -31,10 +31,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 /* ---- 总线、中断和事件循环 ---- */
 static struct vmm_io_dev g_dev;

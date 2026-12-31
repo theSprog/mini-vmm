@@ -49,17 +49,7 @@
 int vmm_log_level = -1;
 static char g_last_log[512];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-    if (level <= vmm_log_level)
-        fprintf(stderr, "       [vmm] %s\n", g_last_log);
-}
+#include "log_echo.h"
 
 /* 依次追加一个记号，空格分隔 */
 static void logf_(char *log, size_t cap, const char *fmt, ...)

@@ -14,7 +14,6 @@
  * 与 Linux 的已知差异：mdelay()/锁/RSA 探测省略，它们不改变寄存器序列的判定。
  */
 #define _GNU_SOURCE
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -29,10 +28,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 static struct vmm_io_dev g_dev;
 

@@ -9,7 +9,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <semaphore.h>
-#include <stdarg.h>
 #include <stdatomic.h>
 #include <stdbool.h>
 #include <stdio.h>
@@ -31,10 +30,7 @@
 
 int vmm_log_level = 3;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 /* ------------------------------------------------------------------ */
 /* 替身：协议栈。只在 I/O 线程上被调用                                 */

@@ -12,7 +12,6 @@
  * 所有访问都经过 MMIO 回调（IOREGSEL 写下标、IOWIN 读写数据），和 guest
  * 驱动走同一条路。投递回调是一个记录器，可以设定“有几个 LAPIC 收下”。
  */
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,10 +21,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 /* ------------------------------------------------------------------ */
 /* 记录器                                                              */

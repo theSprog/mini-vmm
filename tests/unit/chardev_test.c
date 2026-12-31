@@ -13,7 +13,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,17 +30,7 @@
 int vmm_log_level = -1;
 static char g_last_log[512];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-    if (level <= vmm_log_level)
-        fprintf(stderr, "       [vmm] %s\n", g_last_log);
-}
+#include "log_echo.h"
 
 /* ------------------------------------------------------------------ */
 /* poll 实现的事件循环桩                                                */

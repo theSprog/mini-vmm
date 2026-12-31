@@ -22,10 +22,7 @@
 #include "harness.h"
 
 int vmm_log_level = 0;
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 #define MSR_DATA 0x1122334455667788ULL
 

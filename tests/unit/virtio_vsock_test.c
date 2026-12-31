@@ -10,7 +10,6 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
-#include <stdarg.h>
 #include <sys/socket.h>
 #include <sys/timerfd.h>
 
@@ -20,10 +19,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 int evl_del(struct event_loop *loop, int fd) { (void)loop; (void)fd; return VMM_OK; }
 

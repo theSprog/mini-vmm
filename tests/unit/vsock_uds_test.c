@@ -13,7 +13,6 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <pthread.h>
-#include <stdarg.h>
 #include <stdlib.h>
 #include <sys/epoll.h>
 #include <sys/socket.h>
@@ -28,15 +27,7 @@
 int vmm_log_level = -1;
 static char g_last_log[512];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "log_last.h"
 
 /* ------------------------------------------------------------------ */
 /* 手动驱动的事件循环                                                   */

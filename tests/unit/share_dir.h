@@ -6,7 +6,6 @@
 #ifndef TEST_SHARE_DIR_H
 #define TEST_SHARE_DIR_H
 
-#include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,15 +19,7 @@ static char g_last_log[512];
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "log_last.h"
 
 /* 在共享目录里执行一条 shell 命令，失败说明测试自己有问题 */
 static void sh(const char *cmd)

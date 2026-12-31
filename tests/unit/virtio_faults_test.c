@@ -8,7 +8,6 @@
  * 设备复位之后不再碰队列；网卡一个包的几个 buffer 一起可见（5.1.9.4）。
  */
 #define _GNU_SOURCE
-#include <stdarg.h>
 #include <sys/timerfd.h>
 
 #include "virtio/faults.h"
@@ -17,15 +16,7 @@
 int vmm_log_level = -1;
 static char g_last_log[512];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "log_last.h"
 
 int evl_del(struct event_loop *loop, int fd)
 {

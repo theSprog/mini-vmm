@@ -14,7 +14,6 @@
 #include <dlfcn.h>
 #include <pthread.h>
 #include <signal.h>
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -30,8 +29,7 @@
 #define WINDOW_MS  300
 
 int vmm_log_level = -1;
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{ (void)level; (void)file; (void)line; (void)fmt; }
+#include "log_silent.h"
 enum arch_vendor arch_detect_vendor(char vendor[13]) { (void)vendor; return ARCH_VENDOR_UNKNOWN; }
 void arch_cpuid(uint32_t leaf, uint32_t subleaf, uint32_t r[4])
 { (void)leaf; (void)subleaf; memset(r, 0, 16); }

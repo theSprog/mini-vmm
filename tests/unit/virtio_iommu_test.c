@@ -10,7 +10,6 @@
  * 字节保留；PROBE 是 le32 endpoint、64 字节保留。状态 4 字节，第一个字节有意义。
  */
 #define _GNU_SOURCE
-#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -39,15 +38,7 @@ enum { REQ, EVENT };
 int vmm_log_level = -1;
 static char g_last_log[512];
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    va_list ap;
-
-    (void)level; (void)file; (void)line;
-    va_start(ap, fmt);
-    vsnprintf(g_last_log, sizeof(g_last_log), fmt, ap);
-    va_end(ap);
-}
+#include "log_last.h"
 
 /* ------------------------------------------------------------------ */
 /* transport、总线和 monitor 的替身                                    */

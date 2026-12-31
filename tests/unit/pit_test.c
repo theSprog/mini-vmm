@@ -15,7 +15,6 @@
  * 说“在 tick k 写”就是脉冲 k 已经发生、k+1 还没有时写，数据手册的“next
  * CLK pulse”就是 k+1。BASE 让 tick 号远离 0，避免掩盖减法回绕的错误。
  */
-#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,10 +24,7 @@
 
 int vmm_log_level = -1;
 
-void vmm_log(int level, const char *file, int line, const char *fmt, ...)
-{
-    (void)level; (void)file; (void)line; (void)fmt;
-}
+#include "log_silent.h"
 
 #define BASE    1000000ull
 
