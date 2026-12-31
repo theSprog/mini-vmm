@@ -29,13 +29,13 @@
 | 6 | system-reset ✓ |
 | 7 | arch-distro ✓ |
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
-| 9 | acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
+| 9 | vm-pause · acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · guest-agent · dirty-log · tee-io |
+| 12 | virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · libvirt-driver · guest-agent · dirty-log · live-update · tee-io |
 | 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · postcopy · vfio-migration |
-| 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting |
+| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · vhost-migration · migration-multifd · storage-migration · migration-lab · postcopy · vfio-migration |
+| 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting · libvirt-migration |
 | 16 | vf-migration · guest-runner ✓ |
 | 17 | virtio-fault-inject ✓ |
 
@@ -212,6 +212,16 @@ mkinitcpio 的 autodetect hook 按构建机（host）的 sysfs 挑选模块，�
 - [x] 未知命令和参数错误返回明确的错误信息，不影响 guest 运行
 - [x] 命令注册接口和具体命令分离，后面的热插拔、迁移、balloon 等里程碑直接往上加命令
 
+### vm-pause — 暂停与继续运行
+
+依赖: monitor, smp · 参考: `linux/kvm.h`（`KVM_KVMCLOCK_CTRL`、`immediate_exit`）
+
+保存状态、迁移、换掉 VMM 进程都要先让虚拟机停在一个确定的位置：没有 vCPU 在运行，也没有哪个 I/O 线程还在读写 guest 内存。只停 vCPU 不够，已经提交的磁盘请求仍会往 guest 内存里写。
+
+- [ ] monitor 命令暂停 VM：所有 vCPU 停在 `KVM_RUN` 外，后端 I/O 全部排空，暂停期间 guest 内存的内容不再变化
+- [ ] 恢复后 guest 继续运行，磁盘和网络读写中暂停也不丢数据，guest 不报 soft lockup
+- [ ] 可以让 VM 启动后停在第一条指令之前，等 monitor 命令再运行；暂停期间 `info status` 等查询照常可用
+
 ### acpi-events — ACPI 事件通知
 
 依赖: monitor · 参考: ACPI spec（SCI、PM1 事件寄存器、GPE、Notify）
@@ -297,6 +307,7 @@ guest 侧内核模块这条线的起点。设备的寄存器规范由本项目�
 依赖: smp · 参考: Intel SDM / AMD APM（CPUID、MSR）、`linux/kvm.h`（`KVM_SET_CPUID2`、`KVM_X86_SET_MSR_FILTER`、`KVM_CAP_X86_USER_SPACE_MSR`）
 
 - [ ] 可以按配置屏蔽或保留 CPUID feature，guest `/proc/cpuinfo` 与配置一致，所有 vCPU 看到的 feature 相同
+- [ ] 可以选一个固定的 CPU 型号，guest 看到的 CPUID 只由型号决定，不随 host 变化；host 缺少其中的 feature 时启动失败并列出缺哪些。能查询当前 host 支持哪些型号
 - [ ] 指定的 MSR 经 MSR filter 交给用户态处理并有日志，guest 访问未知 MSR 时的行为（注入 #GP 或忽略）是配置决定的，不是偶然结果
 
 ### pv-features — KVM 半虚拟化特性
@@ -437,7 +448,7 @@ guest 的时间由两类部件拼成：clocksource 回答“现在几点”，�
 
 ### kvmclock — KVM 半虚拟化时钟
 
-依赖: pv-features, tsc, acpi-pm-timer, hpet · 参考: Linux `Documentation/virt/kvm/x86/msr.rst`、`timekeeping.rst`、`arch/x86/include/asm/pvclock-abi.h`、`linux/kvm.h`（`KVM_GET_CLOCK`、`KVM_SET_CLOCK`）
+依赖: vm-pause, pv-features, tsc, acpi-pm-timer, hpet · 参考: Linux `Documentation/virt/kvm/x86/msr.rst`、`timekeeping.rst`、`arch/x86/include/asm/pvclock-abi.h`、`linux/kvm.h`（`KVM_GET_CLOCK`、`KVM_SET_CLOCK`）
 
 - [ ] guest 模块直接读取 pvclock 结构，算出的时间和 guest 时钟一致；master clock 生效时 `PVCLOCK_TSC_STABLE_BIT` 置位，失效的条件依据 host 内核源码写进笔记
 - [ ] `KVM_GET_CLOCK` 读到的值和 guest 内读到的 kvmclock 一致
@@ -1161,15 +1172,34 @@ vfio-pci 让 VMM 用 IOMMU 的一套页表把 GPA 翻译成 HPA，guest 想要�
 
 ---
 
+## 接入管理工具
+
+### libvirt-driver — 用 virsh 管理虚拟机
+
+依赖: vm-pause, acpi-events, pvpanic, virtio-blk, virtio-net, virtio-console · 参考: libvirt 文档 `docs/daemons.rst`、`docs/formatdomain.rst`，源码 `src/driver-hypervisor.h`；Cloud Hypervisor 驱动 `src/ch/` 作实现参考
+
+前提: libvirt 源码树和它的编译依赖。开始前先核对 libvirt 能不能加载树外编译的驱动：不能时驱动只能放在 libvirt 源码树的分支里，本仓库只放 VMM 一侧的改动和测试。
+
+VMM 只管一台正在运行的虚拟机，libvirt 管一台机器上所有的虚拟机：配置写成 XML 保存下来，启动时准备好资源再拉起 VMM 进程，之后经控制接口查询和操作它。为 mini-vmm 写一个驱动，要学的是这两层怎样分工：谁保存配置，谁创建 TAP，谁知道虚拟机还活着，管理进程重启之后凭什么找回它。
+
+不伪装成 QEMU（把 `<emulator>` 指向 mini-vmm），因为那样要模仿 QEMU 的命令行、QMP 和能力探测，它们随 QEMU 版本变化，学到的是 QEMU 的历史而不是管理层的设计。驱动直接用 monitor 的文本协议，不需要 JSON 接口。
+
+- [ ] `virsh -c minivmm:///session` 能定义、启动、列出虚拟机，正常关机（ACPI 电源按钮）和强制停止都生效，不需要特权
+- [ ] XML 里的 vCPU 数、内存、磁盘和网卡在 guest 里看得到；XML 里有 mini-vmm 不支持的设备或属性时，定义或启动失败并指出是哪一个，不会悄悄忽略
+- [ ] TAP 由管理虚拟机的守护进程创建，把 fd 传给 VMM，VMM 自己不需要创建网卡的权限
+- [ ] `virsh suspend` 和 `virsh resume` 生效
+- [ ] `virsh console` 能登录 guest，断开后可以再次连接
+- [ ] 虚拟机自己关机、VMM 被杀死、guest panic 之后，`virsh list --all` 的状态和 `virsh domstate --reason` 的原因正确
+- [ ] 管理虚拟机的守护进程重启时，运行中的虚拟机不受影响，重启后能重新接管并正常关机
+
 ## 状态保存与迁移
 
 ### snapshot — 暂停、保存与恢复
 
-依赖: monitor, smp, kvmclock · 参考: `linux/kvm.h`（vCPU、irqchip、PIT、clock 状态相关 ioctl，`KVM_VCPU_TSC_CTRL`、`KVM_CLOCK_REALTIME`）
+依赖: vm-pause, kvmclock · 参考: `linux/kvm.h`（vCPU、irqchip、PIT、clock 状态相关 ioctl，`KVM_VCPU_TSC_CTRL`、`KVM_CLOCK_REALTIME`）
 
 前提: 恢复 TSC offset 和墙钟需要 host 内核提供 `KVM_VCPU_TSC_CTRL` 和 `KVM_CLOCK_REALTIME`，开始前查 host 的 `linux/kvm.h`。
 
-- [ ] monitor 命令暂停 VM：所有 vCPU 停在 `KVM_RUN` 外，后端 I/O 全部排空；恢复后 guest 无感知
 - [ ] vCPU 寄存器、LAPIC/IOAPIC/PIT、kvmclock、TSC offset、所有已实现设备的状态都能序列化，格式带版本号
 - [ ] 保存后在新进程里恢复，guest 继续运行，网络和磁盘 I/O 正常
 - [ ] 恢复后 guest 的 TSC 和 kvmclock 不回退，`CLOCK_REALTIME` 按 kvmclock 里程碑定下的暂停语义衔接
@@ -1193,19 +1223,101 @@ vfio-pci 让 VMM 用 IOMMU 的一套页表把 GPA 翻译成 HPA，guest 想要�
 
 ### live-migration — 预拷贝热迁移
 
-依赖: dirty-log
+依赖: dirty-log · 参考: QEMU `docs/devel/migration/`（只看机制，格式自己定）
+
+guest 运行的同时把内存传过去，传输期间被写过的页再传一遍，剩下的够少时停机传完最后一批。难点不在传输：guest 写得比网络快时永远传不完，途中任何一步都可能失败，而目标端收到的每个字节都来自网络，不能相信。
 
 - [ ] 本机两个进程之间，预拷贝迭代传输脏页，停机阶段传送剩余页和设备状态，目标进程接着运行 guest
 - [ ] 迁移期间 guest 内的网络连接不断，迁移后磁盘内容一致，停机时间可以测量
 - [ ] 虚拟机换了位置之后，交换机还按旧的端口转发：目标进程经 `VIRTIO_NET_F_GUEST_ANNOUNCE` 请 guest 发出免费 ARP 和主动的邻居通告，外面主动发来的包不用等地址表过期就能送到新的位置
 - [ ] 迁移后 guest 的 TSC 不回退，墙钟和 host 的偏差不超过停机时间
+- [ ] 可以设停机时间和带宽的上限，预计剩余的停机时间不超过上限才切换；monitor 能查到已传、剩余和脏页产生的速度；全零页不传内容
+- [ ] guest 持续写内存、一直达不到停机时间上限时，VMM 逐步降低 vCPU 的速度让传输收敛，迁移结束后速度恢复
+- [ ] 切换之前随时可以取消；目标端被杀死、连接断开或加载失败时，源端继续运行，之后还能再迁移一次
+- [ ] 两端的配置（内存大小、设备、feature）或状态格式的版本号不一致时，在传内存之前就拒绝并指出哪一项不同
+- [ ] 有状态留在 host 上、带不走的设备（文件共享、用户态网络协议栈、没有迁移支持的 vhost 后端）时，开始迁移就报错并指出是哪个设备
+- [ ] 目标端先启动等待，切换时才取得磁盘的锁：源端停止写盘、刷盘并放开锁之后目标端才打开，任何时刻只有一端能写
+- [ ] 把迁移数据截断或随机改动后交给目标端，它只会报错退出，不会越界访问或卡住
+- [ ] 源端和目标端各有自己的网络，经 TCP 传输，磁盘在共享存储上：迁移后磁盘内容一致，第三方到 guest 的连接不断
+
+### vhost-migration — vhost 后端的脏页与队列位置
+
+依赖: live-migration, vhost-net, vhost-user-blk, vhost-vsock · 参考: `linux/vhost.h`、`linux/vhost_types.h`（`VHOST_F_LOG_ALL`、`VHOST_SET_LOG_BASE`、`VHOST_VRING_F_LOG`、`VHOST_GET_VRING_BASE`）、Linux `drivers/vhost/vhost.c`（`vhost_log_write`）、QEMU `docs/interop/vhost-user.rst`（Migration、Inflight I/O tracking）、OASIS VirtIO Spec（Socket Device 的 transport reset 事件）
+
+队列交给 vhost 之后，往 guest 内存写数据的是 host 内核线程或另一个进程。它们不经过 guest 的页表，KVM 的脏页跟踪看不到；也不经过 VMM，VMM 没法补记。漏掉这些页不会报错，只会让迁移后的 guest 内存悄悄损坏，所以由处理队列的一方自己记录写过哪些页。
+
+- [ ] vhost-net 收包过程中迁移：vhost 把写过的 buffer 和 used ring 记进 VMM 给的位图，VMM 合并进脏页集合，迁移后 TCP 连接不断，下载内容的校验和正确
+- [ ] 不打开 vhost 的脏页记录重做一次，能看到迁移后的 guest 内存与源端不一致，说明这一项是必要的
+- [ ] 切换时先停下 vhost，取回队列位置，再在目标端从同一位置接着处理，没有丢失或重复处理的描述符
+- [ ] `build/vhost-user-blk` 经共享内存记录脏页，读写负载下迁移后磁盘和 guest 内存一致，已提交未完成的请求不丢
+- [ ] vhost-vsock 迁移后 guest 收到 transport reset，已有连接明确断开，新连接正常建立
+
+### migration-multifd — 多条连接并行传输
+
+依赖: live-migration
+
+一条 TCP 连接的发送和接收各在一个线程里，网络够快时先占满的是 CPU。多条连接能并行，但页之间没有了先后次序：同一页的旧内容可能比新内容晚到。
+
+- [ ] 用 N 条连接传输内存，每条连接在两端各有自己的线程；同一次运行里比较不同的 N，能指出瓶颈在 CPU 还是在网络
+- [ ] guest 持续写内存时，迁移后的内存与源端一致，同一页的旧内容不会盖掉新内容
+- [ ] 其中一条连接断开时整个迁移失败，源端继续运行，两端的线程和连接都被清理
+
+### storage-migration — 不用共享存储的迁移
+
+依赖: live-migration, virtio-blk
+
+磁盘在本机时要连磁盘一起搬。磁盘比内存大得多、写得慢得多，所以先复制磁盘，两边追平以后，guest 的每次写同时写两边，再开始迁移内存。
+
+- [ ] 两个 VMM 进程各用自己的磁盘文件，guest 写盘负载下迁移，切换后两边的磁盘内容一致，guest 里的文件系统不需要 fsck 修复
+- [ ] 复制途中 guest 的写不丢：同一扇区正在复制时被 guest 改写，目标端最后是新内容
+- [ ] 取消或目标端断开后，源端的磁盘照常读写，没有残留的双写
+
+### live-update — 换掉运行中的 VMM 进程
+
+依赖: snapshot, mem-backend, virtio-net · 参考: QEMU `docs/devel/migration/CPR.rst`、`unix(7)`（`SCM_RIGHTS`）
+
+给 VMM 换新的程序时不需要搬内存：guest 内存是一个 memfd，把它和 TAP 的 fd 经 unix socket 交给新进程，新进程映射同一块内存，恢复 vCPU 和设备状态后接着运行。KVM 的 fd 不能这样交，因为内核只允许创建它的地址空间使用，所以虚拟机要在新进程里重新建立。
+
+- [ ] 新进程接手运行中的 guest，guest 里的进程和 TCP 连接都在，内存没有被复制，停机时间与内存大小无关
+- [ ] 新进程启动或恢复失败时，旧进程继续运行 guest
+- [ ] 交接的任何时刻都只有一个进程在运行 vCPU 和读写磁盘
+
+### migration-lab — 两台 host 的实验环境
+
+依赖: live-migration, cpu-model
+
+前提: host 支持嵌套虚拟化。
+
+同一台机器上的两个进程共用内核、时钟、CPU 和文件缓存，很多迁移问题在那里不会出现。这里用两台小虚拟机充当 host，各有自己的内核，里面运行 minivmm；中间是一个网桥，磁盘在 NFS 上，网桥上再接一个客户端，从外面观察 guest。`tools/nested_kvm.sh` 已经能在虚拟机里运行 minivmm，在它的基础上做。
+
+- [ ] 一条命令启动两台 host、NFS 服务和客户端，结束后全部清理；内存占用在普通开发机上放得下，也不需要改动开发机的网络配置
+- [ ] 能用命令断开和恢复任意一条连接，能给两台 host 不同的 CPU feature 和有偏差的时钟
+- [ ] 在两台 host 之间完成一次 live-migration：客户端到 guest 的连接不断，guest 的墙钟偏差不超过停机时间，磁盘内容一致
+- [ ] guest 使用目标 host 没有的 CPU feature 时，迁移被拒绝；换成两边都支持的固定型号后能迁移
+
+### libvirt-migration — 用 virsh 热迁移
+
+依赖: libvirt-driver, migration-lab, cpu-model · 参考: libvirt 文档 `docs/migration.rst`，源码 `src/libvirt-domain.c`（迁移的各个阶段）、`src/driver-hypervisor.h`；QEMU 驱动 `src/qemu/qemu_migration.c` 作实现参考
+
+VMM 只会把一台虚拟机的状态传给另一个 VMM 进程，不知道目标机器合不合适，也不知道传完以后谁该活着。这些由管理层决定：先在目标端检查并准备好虚拟机，再让两边的 VMM 传输，最后确认只留下一个。要学的是这个分布式的切换过程：两边各自可能在任何一步失败，而两边同时运行会写坏共享的磁盘。
+
+- [ ] `virsh migrate --live` 把运行中的虚拟机迁到另一个 libvirt 实例，guest 里的网络连接不断，迁移后源端不再有这台虚拟机
+- [ ] 目标端缺少磁盘，或者 CPU 特性不满足时，在传输开始之前就拒绝并指出原因，源端不受影响
+- [ ] 传输中途目标端的 VMM 被杀死或者迁移被取消，源端的虚拟机继续运行，目标端不留下残余的进程和配置
+- [ ] `virsh domjobinfo` 显示进度，`virsh domjobabort` 取消迁移，`virsh migrate-setmaxdowntime` 设置停机时间上限
+- [ ] 在迁移的每个阶段分别让一方失败，都没有出现两边的 vCPU 同时运行的时刻
+- [ ] 在 migration-lab 的两台 host 之间完成一次 `virsh migrate --live`，磁盘在 NFS 上，第三台机器到 guest 的连接不断
+- [ ] 传输途中和最后切换时分别断开两台 host 之间的网络，guest 最多只在一边运行，并且断网之后有确定的恢复办法：切换的瞬间源端无法知道目标端是否已经开始运行，这时两边都停好过两边都跑
 
 ### postcopy — 后拷贝热迁移
 
 依赖: live-migration, mem-backend · 参考: `userfaultfd(2)`、`Documentation/admin-guide/mm/userfaultfd.rst`
 
+前提: guest 内存的缺页会发生在 KVM 里，所以 userfaultfd 要能处理内核态的缺页：需要读写 `/dev/userfaultfd` 的权限，或者打开 `vm.unprivileged_userfaultfd`。
+
 - [ ] 目标端先运行 guest，缺页经 userfaultfd 按需向源端拉取，后台同时推送剩余页
 - [ ] 高写入负载下预拷贝无法收敛时，切换到后拷贝能完成迁移
+- [ ] 后拷贝途中断开网络：最新的内存分散在两端，任何一端都不能单独继续，guest 暂停而不是退出；重新连接后接着传完，guest 继续运行
 
 ### vfio-migration — 带直通设备热迁移
 
