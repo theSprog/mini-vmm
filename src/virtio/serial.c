@@ -300,6 +300,8 @@ static bool tx_write(struct vser_port *p, const struct vq_elem *e)
 {
     uint64_t total = vq_seg_len(e->seg, e->n_out);
     struct iovec iov[VSER_QUEUE_SIZE];
+    /* 没有对端时 chardev_write 丢掉数据，也返回全部长度，不能算成送到了 */
+    uint64_t *count = chardev_connected(p->chr) ? &p->tx_bytes : &p->tx_dropped;
     int i, n;
 
     n = vq_seg_slice(iov, e->seg, e->n_out, p->tx_off, total - p->tx_off);
@@ -307,7 +309,7 @@ static bool tx_write(struct vser_port *p, const struct vq_elem *e)
         size_t w = chardev_write(p->chr, iov[i].iov_base, iov[i].iov_len);
 
         p->tx_off += (uint32_t)w;
-        p->tx_bytes += w;
+        *count += w;
         if (w < iov[i].iov_len) {
             if (!p->console)
                 return false;

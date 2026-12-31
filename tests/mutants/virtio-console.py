@@ -201,6 +201,14 @@ MUTANTS = [
         tests=T,
     ),
     dict(
+        name="tx-no-peer-counted-as-sent",
+        breaks="output discarded for want of a peer is reported as dropped, not as sent",
+        file=SER,
+        old="chardev_connected(p->chr) ? &p->tx_bytes : &p->tx_dropped;",
+        new="&p->tx_bytes;",
+        tests=T,
+    ),
+    dict(
         name="console-tx-drop-uncounted",
         breaks="dropped console output shows up in the port's statistics",
         file=SER,

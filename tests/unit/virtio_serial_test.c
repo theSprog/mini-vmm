@@ -658,6 +658,9 @@ static void case_tx(void)
     tx(1, "o3", "abc");
     CHECK(g_f1->out_len == 0 && used_idx(txq(1)) == 1,
           "chardev without a peer: data discarded, chain used");
+    CHECK(g_p1->tx_bytes == 0 && g_p1->tx_dropped == 3,
+          "discarded data counts as dropped, not as sent: %llu %llu",
+          (unsigned long long)g_p1->tx_bytes, (unsigned long long)g_p1->tx_dropped);
     tx(2, "o3", "abc");
     CHECK_U64(used_idx(txq(2)), 1, "port that does not exist: chain used");
     tx(3, "i3", "");
