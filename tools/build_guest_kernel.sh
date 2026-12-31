@@ -16,8 +16,9 @@ readonly EXIT_FAIL=1
 readonly EXIT_USAGE=2
 readonly EXIT_INTERRUPTED=130   # shell 对 SIGINT 的约定 128+2
 
-# guest 内核钉在上游 mainline 的一个 commit 上：片段按它编写和验证，测试
-# 期望里的内核文本（dmesg 措辞、驱动的 sysfs 取值）也以它为准。用最新上游
+# 测试用的 guest 内核钉在上游 mainline 的一个 commit 上：片段按它编写和验证，测试
+# 期望里的内核文本（dmesg 措辞、驱动的 sysfs 取值）也以它为准。这只是测试的要求，
+# 别的版本照样构建，只提示一句。用最新上游
 # 而不是某个 LTS，是为了让 guest 侧的新行为和上游回归尽早暴露；钉住 commit
 # 是为了让同一份仓库在任何时候构建出同一个内核。升级时改这两行，重新构建，
 # 跑一遍完整的 make test 和 IRQCHIP=split make test，逐条确认变红的期望是
@@ -34,37 +35,37 @@ readonly BASE_FRAGMENT="$ROOT/tools/guest-kernel.config"
 
 usage() {
     cat <<EOF
-Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [--fragment FILE]... [--any-version] [-j N]
+Usage: tools/build_guest_kernel.sh --src DIR [--out DIR] [--fragment FILE]... [-j N]
 
 Build the guest kernel used by mini-vmm's e2e tests: $BASE_DEFCONFIG plus
 tools/guest-kernel.config, built out of tree. Prints the paths of vmlinux and
 bzImage on stdout when done; progress goes to stderr.
 
 Options:
-  --src DIR        Linux source tree at commit $KERNEL_COMMIT
-                   ($KERNEL_VERSION), or set LINUX_SRC; it is never written to
+  --src DIR        Linux source tree of any version, or set LINUX_SRC; it is
+                   never written to
   --out DIR        build directory (default: guest-kernel/ in the repository)
   --fragment FILE  extra Kconfig fragment applied after tools/guest-kernel.config,
                    for debug configurations such as KASAN (see
                    tools/debug-kernel.config); may be repeated
-  --any-version    accept a source tree that is not the pinned commit, for a
-                   kernel under test (mainline tip, a maintainer tree). The
-                   fragments are still checked option by option; the e2e tests'
-                   expected kernel messages are only valid for the pinned one
   -j N             parallel jobs (default: number of CPUs, at most 8)
   -h, --help       show this help
 
 EXAMPLE:
+  tools/build_guest_kernel.sh --src ~/linux
+  tools/build_guest_kernel.sh --src ~/linux-next \\
+      --fragment tools/debug-kernel.config --out ~/build/next-debug
+  # exactly the kernel the tests are written for
   git -C ~/linux worktree add --detach ~/linux-guest $KERNEL_COMMIT
   tools/build_guest_kernel.sh --src ~/linux-guest
-  tools/build_guest_kernel.sh --src ~/linux-next --any-version \\
-      --fragment tools/debug-kernel.config --out ~/build/next-debug
   LINUX_SRC=~/linux-guest tools/build_guest_kernel.sh -j 4
   VMLINUX=guest-kernel/vmlinux make test linux-boot
 
 NOTE:
   The e2e tests pick up guest-kernel/vmlinux and guest-kernel/arch/x86/boot/bzImage
-  automatically when VMLINUX / BZIMAGE are not set.
+  automatically when VMLINUX / BZIMAGE are not set. Some of them compare kernel
+  messages word by word, as Linux $KERNEL_VERSION at $KERNEL_COMMIT
+  prints them, and may fail with another version.
   The default build directory is outside build/ so that 'make clean' does not
   throw away a kernel build.
   .config is regenerated from scratch on every run; options listed in the
@@ -97,14 +98,12 @@ out="$ROOT/guest-kernel"
 fragments=("$BASE_FRAGMENT")
 ncpu="$(nproc)"
 jobs=$(( ncpu < 8 ? ncpu : 8 ))
-pinned=1
 
 while [ $# -gt 0 ]; do
     case "$1" in
     --src)  [ $# -ge 2 ] || usage_error "--src needs a directory"; src="$2"; shift 2 ;;
     --out)  [ $# -ge 2 ] || usage_error "--out needs a directory"; out="$2"; shift 2 ;;
     --fragment) [ $# -ge 2 ] || usage_error "--fragment needs a file"; fragments+=("$2"); shift 2 ;;
-    --any-version) pinned=0; shift ;;
     -j)     [ $# -ge 2 ] || usage_error "-j needs a number"; jobs="$2"; shift 2 ;;
     -h|--help) usage; exit "$EXIT_OK" ;;
     *)      usage_error "unknown argument: $1" ;;
@@ -123,19 +122,10 @@ src="$(cd "$src" && pwd)"
 
 version="$(make -s -C "$src" kernelversion)"
 
-check_pinned() {
-    [ "$version" = "$KERNEL_VERSION" ] ||
-        die "$src is Linux $version, but the fragment is written for $KERNEL_VERSION at $KERNEL_COMMIT (see KERNEL_COMMIT in this script; --any-version builds another tree)"
-    # rc 版本号在两个 rc 之间的所有 commit 上都一样，只有 git 能确认是哪一个；
-    # 不是 git 检出（例如解压的源码包）时无从核对，只提示
-    if head="$(git -C "$src" rev-parse HEAD 2>/dev/null)"; then
-        [ "$head" = "$KERNEL_COMMIT" ] ||
-            die "$src is at $head, expected $KERNEL_COMMIT; check it out in a separate worktree: git -C $src worktree add --detach DIR $KERNEL_COMMIT"
-    else
-        log "warning: $src is not a git checkout, cannot verify it is $KERNEL_COMMIT"
-    fi
-}
-[ "$pinned" -eq 0 ] || check_pinned
+# rc 版本号在两个 rc 之间的所有 commit 上都一样，所以比较 commit；不是 git 检出（例如
+# 解压的源码包）时无从核对，同样提示
+[ "$(git -C "$src" rev-parse HEAD 2>/dev/null)" = "$KERNEL_COMMIT" ] ||
+    log "note: the tests expect the kernel messages of $KERNEL_VERSION at $KERNEL_COMMIT, some may fail with this tree"
 
 if [ -e "$src/.config" ] || [ -d "$src/include/config" ]; then
     die "$src has in-tree build artifacts and kbuild will refuse an O= build; run 'make mrproper' there first"
@@ -184,7 +174,7 @@ done
 # scripts_gdb 不在 vmlinux/bzImage 的依赖里（只挂在 all 上），单独列出才会
 # 在构建目录里生成 gdb 自动加载的 vmlinux-gdb.py
 log "build: make -j$jobs vmlinux bzImage modules scripts_gdb"
-make -s -C "$src" O="$out" -j"$jobs" vmlinux bzImage modules scripts_gdb >&2
+make -C "$src" O="$out" -j"$jobs" vmlinux bzImage modules scripts_gdb >&2
 
 release="$(make -s -C "$src" O="$out" kernelrelease)"
 log "done: Linux $release"

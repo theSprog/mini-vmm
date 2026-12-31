@@ -69,15 +69,14 @@ make build/tests/my_gpu_test && build/tests/my_gpu_test   # 它的单元测试
 ```sh
 make                                   # 产物 build/vmm、build/vhost-user-blk、build/vduse-blk 和测试 payload
 tools/build_initramfs.sh               # 生成 build/initramfs.cpio.gz，需要静态 busybox
-# guest 内核：Linux 上游钉住的 commit（见脚本里的 KERNEL_COMMIT），产物在 guest-kernel/
-git -C ~/linux worktree add --detach ~/linux-guest "$(sed -n 's/^readonly KERNEL_COMMIT="\(.*\)"/\1/p' tools/build_guest_kernel.sh)"
-tools/build_guest_kernel.sh --src ~/linux-guest
+# guest 内核，产物在 guest-kernel/；--src 换成 Linux 源码目录，编译的就是它当时的内容
+tools/build_guest_kernel.sh --src ~/linux
 
 ./build/vmm --mode linux --mem 512M --smp 4 \
     --initrd build/initramfs.cpio.gz guest-kernel/vmlinux
 ```
 
-guest 内核的配置是 `x86_64_defconfig` 加 `tools/guest-kernel.config`，片段里每一项的理由写在它的注释里。源码树需要检出在脚本里 `KERNEL_COMMIT` 钉住的上游 mainline commit 上，且不能有树内构建产物；钉住的理由和升级步骤写在脚本里那两行旁边。
+guest 内核的配置是 `x86_64_defconfig` 加 `tools/guest-kernel.config`，片段里每一项的理由写在它的注释里。源码树可以是任何版本，但不能有树内构建产物。跑 `make test` 时要用脚本里 `KERNEL_COMMIT` 那个 commit，因为部分测试逐字比对内核消息；检出它的命令见脚本的 `--help`，升级步骤写在脚本里那两行旁边。
 
 默认内核命令行是 `console=ttyS0 earlyprintk=serial,ttyS0,115200 reboot=k panic=-1`，每一项的作用见 `src/config.c` 的 `DEFAULT_LINUX_CMDLINE`。完整选项见 `./build/vmm -h`。
 
@@ -95,7 +94,7 @@ tools/guest_run/guest_run.py --programs tests/mine -- ./run.sh
 ## 查 virtio 驱动：设备合法但难伺候
 
 ```sh
-tools/build_guest_kernel.sh --src ~/linux-guest --out guest-kernel-debug --fragment tools/debug-kernel.config
+tools/build_guest_kernel.sh --src ~/linux --out guest-kernel-debug --fragment tools/debug-kernel.config
 tools/virtio_fault/virtio_fault.py blk --kernel guest-kernel-debug
 ```
 

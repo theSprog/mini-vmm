@@ -444,8 +444,8 @@ TCP 的程序不需要这样开场，因为每次连接都是一条新的流。�
 开两个终端，都进到 mini-vmm 目录。终端 1 启动虚拟机，之后它就是 **guest**；终端 2 留在 **host**。host 上要装好 `socat`。
 
 ```sh
-# 编译 guest 内核，~/linux 换成你的 Linux 源码目录；已经有 guest-kernel/vmlinux 时跳过
-tools/build_guest_kernel.sh --src ~/linux --any-version
+# 编译 guest 内核，已经有 guest-kernel/vmlinux 时跳过；--src 换成你的 Linux 源码目录
+tools/build_guest_kernel.sh --src ~/upstream/src/linux
 
 # 准备根文件系统，编译 VMM
 tools/build_initramfs.sh && make

@@ -216,7 +216,7 @@ end_case
 
 if [ ! -f "$DEBUG_KERNEL/arch/x86/boot/bzImage" ]; then
     skip_case "debug kernel: KASAN and lockdep reports" "no kernel in $DEBUG_KERNEL; build one with: \
-tools/build_guest_kernel.sh --src <linux tree> --any-version --fragment tools/debug-kernel.config \
+tools/build_guest_kernel.sh --src <linux tree> --fragment tools/debug-kernel.config \
 --out $DEBUG_KERNEL, or set GUEST_RUN_DEBUG_KERNEL"
 elif ! build_bugmod "$DEBUG_KERNEL"; then
     skip_case "debug kernel: KASAN and lockdep reports" \

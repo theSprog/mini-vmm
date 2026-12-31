@@ -28,16 +28,11 @@ printf '#!/bin/sh\nout=$4; shift 5; cat "$@" >> "$out/.config"\n' > "$W/src/scri
 chmod +x "$W/src/scripts/kconfig/merge_config.sh"
 echo "CONFIG_EXTRA=y" > "$W/cwd/extra.config"
 
-run_case "another tree is refused by default" \
-    "$ROOT/tools/build_guest_kernel.sh" --src "$W/src" --out "$W/out"
-expect_rc 1
-expect_has "but the fragment is written for"
-end_case
-
-run_case "--any-version with a relative --fragment" \
+run_case "any tree is built, with a note when the tests were not written for it, and a relative --fragment" \
     env -C "$W/cwd" "$ROOT/tools/build_guest_kernel.sh" --src "$W/src" --out "$W/out" \
-    --any-version --fragment extra.config
+    --fragment extra.config
 expect_rc 0
+expect_has "note: the tests expect the kernel messages of"
 expect_has "done: Linux 1.0.0"
 end_case
 
