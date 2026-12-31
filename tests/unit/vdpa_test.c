@@ -17,7 +17,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -131,54 +130,14 @@ int mem_forbid_discard(struct vmm_vm *vm, const char *who)
     return g_forbid_result;
 }
 
-enum gpa_status gpa_to_hva(struct vmm_vm *vm, uint64_t gpa, uint64_t len, void **hva)
-{
-    (void)vm;
-    if (len == 0)
-        return GPA_ERR_ZERO_LEN;
-    if (gpa > RAM_SIZE || len > RAM_SIZE - gpa)
-        return GPA_ERR_PAST_END;
-    *hva = g_ram + gpa;
-    return GPA_OK;
-}
-
-const char *gpa_status_str(enum gpa_status st) { return st == GPA_OK ? "ok" : "rejected"; }
-
-/* 队列由设备处理，本进程不拷贝 guest 内存 */
-int mem_read(struct vmm_vm *vm, uint64_t gpa, void *dst, size_t len)
-{
-    (void)vm; (void)gpa; (void)dst; (void)len;
-    abort();
-}
-
-int mem_write(struct vmm_vm *vm, uint64_t gpa, const void *src, size_t len)
-{
-    (void)vm; (void)gpa; (void)src; (void)len;
-    abort();
-}
+#include "flat_ram.h"
 
 /* ------------------------------------------------------------------ */
 /* 事件循环：只记下登记的 fd，io_run 模拟 I/O 线程跑一轮                */
 /* ------------------------------------------------------------------ */
 
-static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[64];
-static unsigned g_nr_evl;
-
-int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
-{
-    (void)loop; (void)events;
-    g_evl[g_nr_evl].fd = fd;
-    g_evl[g_nr_evl].fn = fn;
-    g_evl[g_nr_evl++].opaque = opaque;
-    return VMM_OK;
-}
-
-/* 整个设备都 offloaded 时 kick 根本不登记，不该有人来改它 */
-int evl_mod(struct event_loop *loop, int fd, uint32_t events)
-{
-    (void)loop; (void)fd; (void)events;
-    abort();
-}
+enum { EVL_CAP = 64 };
+#include "fake_evl.h"
 
 static bool evl_has(int fd)
 {
@@ -188,21 +147,6 @@ static bool evl_has(int fd)
         if (g_evl[i].fd == fd)
             return true;
     return false;
-}
-
-static unsigned io_run(void)
-{
-    unsigned i, n = 0;
-
-    for (i = 0; i < g_nr_evl; i++) {
-        struct pollfd p = { .fd = g_evl[i].fd, .events = POLLIN };
-
-        if (poll(&p, 1, 0) == 1) {
-            g_evl[i].fn(g_evl[i].opaque, p.fd, POLLIN);
-            n++;
-        }
-    }
-    return n;
 }
 
 /* ------------------------------------------------------------------ */

@@ -15,7 +15,6 @@
  * 或摆不出来的：中断具体发了哪一条、kick 与复位的确定次序。
  */
 #define _GNU_SOURCE
-#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,90 +121,12 @@ int kvm_ioeventfd_match(int vm_fd, uint64_t addr, uint32_t len, uint64_t data, i
 #define RAM_SIZE 0x80000u
 static uint8_t g_ram[RAM_SIZE] __attribute__((aligned(4096)));
 
-enum gpa_status gpa_to_hva(struct vmm_vm *vm, uint64_t gpa, uint64_t len, void **hva)
-{
-    (void)vm;
-    if (len == 0)
-        return GPA_ERR_ZERO_LEN;
-    if (gpa > RAM_SIZE || len > RAM_SIZE - gpa)
-        return GPA_ERR_PAST_END;
-    *hva = g_ram + gpa;
-    return GPA_OK;
-}
+#include "flat_ram.h"
 
-const char *gpa_status_str(enum gpa_status st) { return st == GPA_OK ? "ok" : "rejected"; }
+enum { EVL_CAP = 16 };
+#include "fake_evl.h"
 
-/* 这些设备只用映射，不用拷贝式 DMA */
-int mem_read(struct vmm_vm *vm, uint64_t gpa, void *dst, size_t len)
-{
-    (void)vm; (void)gpa; (void)dst; (void)len;
-    abort();
-}
-
-int mem_write(struct vmm_vm *vm, uint64_t gpa, const void *src, size_t len)
-{
-    (void)vm; (void)gpa; (void)src; (void)len;
-    abort();
-}
-
-static struct { int fd; evl_handler_fn fn; void *opaque; } g_evl[16];
-static unsigned g_nr_evl;
-
-int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
-{
-    (void)loop; (void)events;
-    g_evl[g_nr_evl].fd = fd;
-    g_evl[g_nr_evl].fn = fn;
-    g_evl[g_nr_evl++].opaque = opaque;
-    return VMM_OK;
-}
-
-/* 没有队列交给进程外处理，不该有人来改 kick 的事件 */
-int evl_mod(struct event_loop *loop, int fd, uint32_t events)
-{
-    (void)loop; (void)fd; (void)events;
-    abort();
-}
-
-/* 跑一轮事件循环：每个可读的 fd 调一次回调。返回调了几次 */
-static unsigned io_run(void)
-{
-    unsigned i, n = 0;
-
-    for (i = 0; i < g_nr_evl; i++) {
-        struct pollfd p = { .fd = g_evl[i].fd, .events = POLLIN };
-
-        if (poll(&p, 1, 0) == 1) {
-            g_evl[i].fn(g_evl[i].opaque, p.fd, POLLIN);
-            n++;
-        }
-    }
-    return n;
-}
-
-/* ------------------------------------------------------------------ */
-/* 玩具设备：两个队列，收到请求就原样还回，写入长度 0                  */
-/* ------------------------------------------------------------------ */
-
-static const uint8_t toy_config[6] = { 0x11, 0x22, 0x33, 0x44, 0x55, 0x66 };
-
-static bool toy_handle(struct virtio_dev *vd, unsigned qi)
-{
-    struct vq_seg seg[8];
-    struct vq_elem e = { .seg = seg, .cap = 8 };
-    struct vq *q = &vd->queues[qi].vq;
-
-    do {
-        vq_kick_disable(q);
-        while (vq_pop(q, &e) == VQ_GOT)
-            vq_push(q, &e, 0);
-        vq_flush(q);
-        virtio_queue_notify(vd, qi);
-    } while (vq_kick_enable(q));
-    return false;
-}
-
-static const struct virtio_dev_ops toy_ops = { .handle_queue = toy_handle };
+#include "virtio_toy.h"
 
 /* ------------------------------------------------------------------ */
 /* guest 视角                                                          */

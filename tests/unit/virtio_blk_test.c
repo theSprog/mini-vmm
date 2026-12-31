@@ -11,7 +11,6 @@
 #define _GNU_SOURCE
 #include <errno.h>
 #include <fcntl.h>
-#include <poll.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -65,40 +64,8 @@ static int map(void *opaque, uint64_t gpa, uint64_t len, void **hva)
     return 0;
 }
 
-static struct { struct event_loop *loop; int fd; evl_handler_fn fn; void *opaque; } g_evl[64];
-static unsigned g_nr_evl;
-
-int evl_add(struct event_loop *loop, int fd, uint32_t events, evl_handler_fn fn, void *opaque)
-{
-    (void)events;
-    g_evl[g_nr_evl].loop = loop;
-    g_evl[g_nr_evl].fd = fd;
-    g_evl[g_nr_evl].fn = fn;
-    g_evl[g_nr_evl++].opaque = opaque;
-    return VMM_OK;
-}
-
-/* 没有队列交给进程外处理，不该有人来改 kick 的事件 */
-int evl_mod(struct event_loop *loop, int fd, uint32_t events)
-{
-    (void)loop; (void)fd; (void)events;
-    abort();
-}
-
-static unsigned io_run(void)
-{
-    unsigned i, n = 0;
-
-    for (i = 0; i < g_nr_evl; i++) {
-        struct pollfd p = { .fd = g_evl[i].fd, .events = POLLIN };
-
-        if (poll(&p, 1, 0) == 1) {
-            g_evl[i].fn(g_evl[i].opaque, p.fd, POLLIN);
-            n++;
-        }
-    }
-    return n;
-}
+enum { EVL_CAP = 64 };
+#include "fake_evl.h"
 
 /* 设备的 --device 胶水经 virtio/bind.h 挂到 transport 上，这里不经过 transport */
 int  virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
