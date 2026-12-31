@@ -20,7 +20,7 @@ IRQCHIP=split make test e2e           所有 Linux 模式的启动改用 --kerne
 - **卡死报警**：一个 suite 一直没有输出时，每两分钟提示一次；到了 `--hang-after` 就判为 `HUNG`，先保存它所有进程的现场（每个线程是在空转还是在等、等在内核的哪个函数，装了 gdb 时还有 C 程序的用户态栈），再停掉它们，接着跑别的 suite。判据是没有输出而不是总时长，因为总时长随机器和负载变。
 - **CPU 名额**：一个 CPU 一个名额，整台机器共用，所以几个 worktree 可以同时跑测试，只是各自慢一些。每个 suite、每次编译、每个单元测试在开始前拿名额，结束就还；标着 `alone` 的要拿到全部名额才开始。直接运行 `e2e/NAME.py` 不拿名额，机器上有别的测试在跑时用 `run.py`。别的会占用很多 CPU 的命令（编译内核）用 `tests/machine_slots.py -n 8 命令...` 包起来，就不会让正在跑的 guest 超时。
 - **加一个 suite**：启动 guest 的写成 `e2e/NAME.py`，用 `vmtest.py`；不启动的写成 `offline/NAME.sh`，用 `lib.sh`。文件名就是 suite 名，第二行是 `# tests/e2e/NAME.py — 检查什么`。
-- **加一个单元测试**：`unit/NAME_test.c` 会自动构建和运行；名字以 `_threads_test.c` 结尾的用 ThreadSanitizer 构建，别的用 ASan 和 UBSan。PCI 设备的测试用 `unit/pci_guest.h`，virtio 设备的用 `unit/virtio_driver.h`。
+- **加一个单元测试**：`unit/NAME_test.c` 会自动构建和运行；名字以 `_threads_test.c` 结尾的用 ThreadSanitizer 构建，别的用 ASan 和 UBSan。PCI 设备的测试用 `unit/pci_guest.h`，virtio 设备的用 `unit/virtio_driver.h`。日志、事件循环、guest 内存等常用替身是 `unit/*.h`，按需包含，文件开头写着各自的语义：要写替身前先看有没有合适的，语义不同就写在自己的测试里，不要给公共的加开关。
 
 选择用例的原则、每条证据的判据、未决问题和剩余风险在 [`TEST_DESIGN.md`](TEST_DESIGN.md)，改测试之前先看那份。
 
