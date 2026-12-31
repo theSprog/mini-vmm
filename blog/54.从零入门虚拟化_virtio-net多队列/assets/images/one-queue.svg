@@ -1,0 +1,91 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="400" viewBox="0 0 870 400" role="img" aria-label="一对队列时 CPU 0 替所有程序收包，每个 CPU 一对队列时各收各的">
+<title>一对队列时 CPU 0 替所有程序收包，每个 CPU 一对队列时各收各的</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="400" rx="12" fill="#fff"/>
+<text x="210" y="34" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">单队列</text>
+<text x="655" y="34" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">多队列：每个 CPU 一条 RX 队列</text>
+<path d="M435 20 L435 384" fill="none" stroke="#d3dae1" stroke-width="1.8"/>
+<rect x="30" y="62" width="38" height="38" rx="6" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="49" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">A</text>
+<rect x="74" y="62" width="38" height="38" rx="6" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="93" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">B</text>
+<rect x="118" y="62" width="38" height="38" rx="6" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="137" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">C</text>
+<rect x="162" y="62" width="38" height="38" rx="6" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="181" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">A</text>
+<rect x="206" y="62" width="38" height="38" rx="6" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="225" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">B</text>
+<rect x="250" y="62" width="38" height="38" rx="6" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="269" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">C</text>
+<text x="302" y="86" font-size="14" text-anchor="start" fill="#556474">RX 队列</text>
+<path d="M72 104 L72 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<text x="84" y="138" font-size="14" text-anchor="start" fill="#556474">中断只送给 CPU 0</text>
+<rect x="30" y="166" width="84" height="88" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="72" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 0</text>
+<text x="72" y="226" font-size="14" text-anchor="middle" fill="#b8483f">软中断收包</text>
+<rect x="127" y="166" width="84" height="88" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="169" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 1</text>
+<text x="169" y="226" font-size="14" text-anchor="middle" fill="#556474">等数据</text>
+<rect x="131" y="300" width="76" height="40" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="169" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 A</text>
+<path d="M169 296 L169 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="224" y="166" width="84" height="88" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="266" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 2</text>
+<text x="266" y="226" font-size="14" text-anchor="middle" fill="#556474">等数据</text>
+<rect x="228" y="300" width="76" height="40" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="266" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 B</text>
+<path d="M266 296 L266 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="321" y="166" width="84" height="88" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="363" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 3</text>
+<text x="363" y="226" font-size="14" text-anchor="middle" fill="#556474">等数据</text>
+<rect x="325" y="300" width="76" height="40" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="363" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 C</text>
+<path d="M363 296 L363 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="34" y="300" width="76" height="40" rx="8" fill="#f4efff" stroke="#7964a8" stroke-width="1.5"/>
+<text x="72" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">计算</text>
+<path d="M72 296 L72 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<text x="210" y="372" font-size="14" text-anchor="middle" fill="#556474">全部收包开销都在 CPU 0，计算程序被拖慢</text>
+<rect x="471" y="62" width="82" height="38" rx="6" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="512" y="86.04" font-size="14" text-anchor="middle" fill="#25364a">空</text>
+<rect x="470" y="166" width="84" height="88" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="512" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 0</text>
+<text x="512" y="226" font-size="14" text-anchor="middle" fill="#556474">没有收包</text>
+<rect x="474" y="300" width="76" height="40" rx="8" fill="#f4efff" stroke="#7964a8" stroke-width="1.5"/>
+<text x="512" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">计算</text>
+<path d="M512 296 L512 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="568" y="62" width="38" height="38" rx="6" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="587" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">A</text>
+<rect x="612" y="62" width="38" height="38" rx="6" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="631" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">A</text>
+<path d="M609 104 L609 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<rect x="567" y="166" width="84" height="88" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="609" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 1</text>
+<text x="609" y="226" font-size="14" text-anchor="middle" fill="#b8483f">软中断收包</text>
+<rect x="571" y="300" width="76" height="40" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="609" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 A</text>
+<path d="M609 296 L609 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="665" y="62" width="38" height="38" rx="6" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="684" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">B</text>
+<rect x="709" y="62" width="38" height="38" rx="6" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="728" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">B</text>
+<path d="M706 104 L706 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<rect x="664" y="166" width="84" height="88" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="706" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 2</text>
+<text x="706" y="226" font-size="14" text-anchor="middle" fill="#b8483f">软中断收包</text>
+<rect x="668" y="300" width="76" height="40" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="706" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 B</text>
+<path d="M706 296 L706 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<rect x="762" y="62" width="38" height="38" rx="6" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="781" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">C</text>
+<rect x="806" y="62" width="38" height="38" rx="6" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="825" y="86.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">C</text>
+<path d="M803 104 L803 160" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<rect x="761" y="166" width="84" height="88" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="803" y="198" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">CPU 3</text>
+<text x="803" y="226" font-size="14" text-anchor="middle" fill="#b8483f">软中断收包</text>
+<rect x="765" y="300" width="76" height="40" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="803" y="325.4" font-size="15" text-anchor="middle" fill="#25364a">程序 C</text>
+<path d="M803 296 L803 258" fill="none" stroke="#4b5968" stroke-width="1.8"/>
+<text x="655" y="372" font-size="14" text-anchor="middle" fill="#556474">收包开销分散到各 CPU，CPU 0 不受影响</text>
+</g></svg>

@@ -1,0 +1,114 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>回包跟着程序走</title>
+<style>
+:root {
+  --ink:#25364a; --muted:#556474; --line:#cbd9e5; --blue:#4677b8; --ice:#eaf2ff;
+  --green:#38835b; --mint:#e9f6ee; --amber:#b7792a; --warm:#fff3e4; --violet:#7964a8; --lilac:#f4efff;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif; color:var(--ink); background:#fff;
+}
+* {box-sizing:border-box}
+body {max-width:870px;margin:auto;padding:16px}
+p {margin:0}
+.lead {font-weight:600;margin-bottom:12px}
+.tap {border:1.5px solid #8793a0;border-radius:10px;background:#eef1f4;padding:12px 16px;text-align:center}
+.tap b {display:inline-block;min-width:26px;border-radius:6px;background:var(--mint);border:1.5px solid var(--green);margin:0 3px}
+.tap b.stale {background:var(--warm);border-color:var(--amber)}
+.lanes {display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin-top:14px}
+.lane {position:relative;height:150px;border:1.5px solid #8793a0;border-top:0;border-radius:0 0 8px 8px;text-align:center;color:var(--muted);font-size:14px;display:flex;align-items:flex-end;justify-content:center;padding-bottom:6px}
+button {font:600 16px system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;color:var(--ink);height:84px;border:1.5px solid var(--blue);border-radius:10px;background:var(--ice);cursor:pointer;display:flex;flex-direction:column;align-items:center;padding-top:8px;gap:5px}
+button:hover {background:#d9e8ff}
+button:focus-visible {outline:3px solid #dd892e;outline-offset:2px}
+button span {display:none;font-size:14px;border:1.5px solid var(--violet);background:var(--lilac);border-radius:7px;padding:2px 14px}
+button[aria-pressed=true] span {display:block}
+.packet {position:absolute;left:50%;width:64px;height:32px;margin-left:-32px;border-radius:7px;display:none;align-items:center;justify-content:center;font-size:14px;font-weight:600;border:1.5px solid var(--green);background:var(--mint)}
+.packet.late {border-color:var(--amber);background:var(--warm)}
+.packet.out {border-color:var(--violet);background:var(--lilac)}
+.say {margin-top:14px;border-left:4px solid var(--green);background:#f7faf8;border-radius:0 8px 8px 0;padding:10px 14px;min-height:46px}
+.say.late {border-color:var(--amber);background:#fffaf3}
+</style>
+</head>
+<body>
+<p class="lead">点击一个 CPU，把程序迁移过去</p>
+<div class="stage" id="stage">
+  <div class="tap" id="tap">流表：这条连接 → 队列 <b id="record">2</b></div>
+  <div class="lanes" id="queues"></div>
+  <div class="lanes" id="cpus"></div>
+  <div class="packet" id="packet"></div>
+</div>
+<p class="say" id="say" aria-live="polite"></p>
+<script>
+// 一次下载：回包和 ACK交替出现。回包只看流表，ACK 从程序所在的 CPU 发出并改写流表；
+// 所以迁移之后总有一个回包还送到旧队列，这正是要让读者看到的。
+const $ = (id) => document.getElementById(id);
+const TRAVEL = 1000, PAUSE = 350;
+let cpu = 2, record = 2, arriving = false;
+
+for (let k = 0; k < 4; k++) {
+  const lane = document.createElement('div');
+  lane.className = 'lane';
+  lane.textContent = `队列 ${k}`;
+  $('queues').append(lane);
+  const button = document.createElement('button');
+  button.innerHTML = `CPU ${k}<span>程序</span>`;
+  button.onclick = () => { cpu = k; draw(); if (arriving) explainReply(); };
+  $('cpus').append(button);
+}
+
+function draw() {
+  [...$('cpus').children].forEach((b, k) => b.setAttribute('aria-pressed', k === cpu));
+  $('record').textContent = record;
+  $('record').className = record === cpu ? '' : 'stale';
+}
+
+function say(text, late) {
+  $('say').textContent = text;
+  $('say').className = late ? 'say late' : 'say';
+}
+
+// 包放进队列元素里，水平位置交给 CSS：页面可能在还没有宽度时就开始运行，那时算出的像素位置是错的
+function move(label, kind, k, down) {
+  const p = $('packet'), ends = [{ top: '4px' }, { top: '86px' }];
+  $('queues').children[k].append(p);
+  p.textContent = label;
+  p.className = `packet ${kind}`;
+  p.style.display = 'flex';
+  return p.animate(down ? ends : ends.reverse(), { duration: TRAVEL, easing: 'ease-in-out', fill: 'forwards' }).finished;
+}
+
+// 回包还在路上时程序也可能迁移，所以点击时要重新说明
+function explainReply() {
+  const late = record !== cpu;
+  $('packet').className = late ? 'packet late' : 'packet';
+  say(late ? `程序已经在 CPU ${cpu}，流表记录的仍是队列 ${record}，所以这个回包进入队列 ${record}。`
+           : `流表记录的是队列 ${record}，回包进入队列 ${record}，程序也在 CPU ${record}。`, late);
+}
+
+const pause = () => new Promise((done) => setTimeout(done, PAUSE));
+
+async function run() {
+  for (;;) {
+    arriving = true;
+    const trip = move('回包', '', record, true);
+    explainReply();
+    await trip;
+    await pause();
+    arriving = false;
+    const from = cpu, changed = from !== record;
+    say(changed ? `程序从队列 ${from} 发出 ACK，网卡把流表从 ${record} 改成 ${from}。`
+                : `程序从队列 ${from} 发出 ACK，流表不变。`, false);
+    await move('ACK', 'out', from, false);
+    record = from;
+    draw();
+    await pause();
+  }
+}
+
+draw();
+run();
+</script>
+</body>
+</html>

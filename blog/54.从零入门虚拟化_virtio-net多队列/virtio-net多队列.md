@@ -1,356 +1,531 @@
 # 从零入门虚拟化：virtio-net 多队列
 
-## 一、一块网卡为什么需要不止一对队列？
+一台 4 个 CPU 的虚拟机，网卡只有一对队列：一条收包（RX），一条发包（TX）。CPU 1、2、3 上各有一个程序在下载大文件，CPU 0 上只有一个计算程序，它不访问网络，也不读写磁盘。
 
-### 1. 单队列的瓶颈不在设备一侧
+下载开始后，计算程序的运行时间变成了原来的几倍。用 `ps` 查看，CPU 0 上并没有别的程序。
 
-一块只有一对收发队列的 virtio-net 网卡，Guest 里所有 CPU 发包都要往同一个发送队列里放，所有收到的包也都从同一个接收队列里取。
+**CPU 0 的时间花在哪里了？** 本章从这个现象出发，说明网卡为什么需要多队列，以及多队列带来的三个新问题：
 
-发送一侧，几个 CPU 同时发包时要抢同一把队列锁，抢不到的就在锁上等。接收一侧，接收队列只有一个中断，中断只会落到一个 CPU 上，这个 CPU 要替所有连接做协议栈的接收处理，其余 CPU 空闲也帮不上忙。
+1. 一个包应该放进哪条 RX 队列？
+2. 这个选择由谁来做？
+3. 队列的数量由谁决定，运行中怎样改变？
 
-真实的多核网卡（ixgbe、mlx5 等）用多个队列解决这个问题：每个 CPU 有自己的一对收发队列和自己的中断，发包不抢锁，收包分散到各个 CPU 上。virtio-net 的多队列（feature `VIRTIO_NET_F_MQ`）把同一套做法搬到虚拟网卡上。
 
-### 2. 网卡的多队列比块设备多一条规则
 
-块设备也有多队列，例如 virtio-blk 的 `VIRTIO_BLK_F_MQ`。但块设备是请求-响应式的：请求从哪个队列来，完成就放回哪个队列，设备不需要做任何选择。
+## 一、单队列的瓶颈：收包无法并行
 
-网卡的接收不是这样。从外面来的包不是对哪个请求的响应，设备收到一个包时必须自己决定把它放进哪个接收队列。选得随意，多队列的好处就会被抵消：
+一个包从到达网卡到被程序读到，要经过三步：
 
-- 一条 TCP 连接的包被散到不同队列上，就会在不同 CPU 上被处理，接收端可能看到乱序，TCP 会误以为丢包；
-- 一条连接由 CPU 2 上的进程发出，回包却在 CPU 0 上收，协议栈状态和应用数据就要在两个 CPU 的 cache 之间来回搬。
+1. 网卡把包放进 RX 队列，然后发出一个中断。
+2. 收到中断的 CPU 从队列里取出包，执行协议栈：检查校验和，根据地址和端口找到对应的 socket，按 TCP 序号排好次序。
+3. 数据放进 socket 的缓冲区，内核唤醒正在等待的程序。
 
-所以网卡多队列的核心规则是：**同一条流的收和发，落在同号的一对队列上**。发送队列 k 发出过某条流的包，这条流的回包就进接收队列 k。Guest 驱动再让 CPU k 只用第 k 对，一条连接就从头到尾都在同一个 CPU 上处理。
+开销主要在第 2 步。Linux 在软中断（softirq）里执行它，执行的地点是收到中断的那个 CPU，和程序在哪个 CPU 上运行无关。
 
-### 3. 本章的边界
+一条 RX 队列只有一个中断，一个中断同一时刻只能送给一个 CPU。所以在单队列网卡上，所有连接的收包处理都集中在这一个 CPU 上，这里是 CPU 0：
 
-本章讲的是 virtio 规范里最基本的多队列：设备按流自动选接收队列（规范叫 automatic receive steering）。规范里还有让驱动显式配置分流规则的 RSS（`VIRTIO_NET_F_RSS`）和把哈希值报给驱动的 hash report（`VIRTIO_NET_F_HASH_REPORT`），它们是在多队列之上加的另一种分流方式，不在本章范围里。
+![单队列时，所有收包处理都在 CPU 0；多队列时，各 CPU 处理自己的包](./assets/images/one-queue.svg)
 
-另外，本章在 VMM 里用一个 I/O 线程处理所有队列，多队列在 VMM 这一侧带不来并行处理。它带来的是 Guest 一侧的变化：每对队列各有中断，按流分到不同 CPU。VMM 侧的并行要靠把队列交给多个处理者（多个 I/O 线程，或者 vhost-net 的内核线程），那是另一个话题。
+这就解释了开头的两个现象：
 
-## 二、virtio 规范怎么组织网卡的队列？
+- **计算程序变慢**：软中断会打断它，占用 CPU 0 的时间。
+- **`ps` 里看不到**：软中断通常借用当前正在运行的程序的时间，没有自己的进程。
 
-### 1. 队列编号
+增加 CPU 不能解决问题，因为多出来的 CPU 分不到收包工作。
 
-virtio-net 的队列按“接收、发送、接收、发送……、控制”的顺序编号。设备在配置空间的 `max_virtqueue_pairs` 字段里报告它最多支持几对（规范范围是 1 到 0x8000），记为 N：
+发送方向也有瓶颈。多个 CPU 要往同一条 TX 队列里放包，必须先拿到这条队列的锁，同一时刻只有一个 CPU 能放。
 
-| 队列 | 没协商 MQ | 协商了 MQ |
-|---|---|---|
-| 第 1 对的接收队列 receiveq1 | 0 | 0 |
-| 第 1 对的发送队列 transmitq1 | 1 | 1 |
-| 第 k 对的接收队列 | 不存在 | 2(k-1) |
-| 第 k 对的发送队列 | 不存在 | 2(k-1)+1 |
-| 控制队列 controlq | 2 | 2N |
+> [!question] 能不能让一个 CPU 取包，再分给其他 CPU 处理？
+>
+> 可以，Linux 有这个功能，叫 RPS（Receive Packet Steering）。它能分担协议栈的开销，但从队列里取包仍然只由一个 CPU 完成，而且每次分发都要额外通知另一个 CPU。
 
-控制队列的位置随协商结果变化，这是 VMM 最容易写错的地方：设备在协商之前就要报出总队列数（多队列设备报 2N+1），但驱动没协商 MQ 时只会用 0、1、2，第 2 号队列此时是控制队列，而不是第 2 对的接收队列。
 
-### 2. feature 和配置空间
 
-| 项目 | 含义 |
-|---|---|
-| `VIRTIO_NET_F_MQ`（bit 22） | 设备支持多对收发队列，自动按流分流 |
-| `max_virtqueue_pairs`（配置空间，le16） | 最多几对；只有提供 MQ（或 RSS）时这个字段才存在 |
-| 依赖 | MQ 要求同时协商 `VIRTIO_NET_F_CTRL_VQ`：改对数的命令走控制队列 |
+## 二、解决办法：每个 CPU 一对队列
 
-配置空间的字段是按 feature 一段段往后加的：`mac`、`status` 之后是 `max_virtqueue_pairs`，再往后是 `mtu` 等依赖其他 feature 的字段。设备不提供 MQ 时，配置空间可以到 `status` 为止，驱动看到的就是一块单队列网卡。
+既然瓶颈是所有 CPU 共用一条队列，就给每个 CPU 分配自己的队列：
 
-### 3. 改对数的命令：VQ_PAIRS_SET
+- **接收**：RX 队列 k 有自己的中断，中断送给 CPU k，于是四个 CPU 可以同时收包。
+- **发送**：CPU k 只使用 TX 队列 k，不同 CPU 之间不再争用同一把锁。
 
-协商了 MQ 并不意味着所有队列马上都在用。规范规定复位之后只用第一对，驱动通过控制队列发命令决定用几对：
+RX 队列 k 和 TX 队列 k 合称第 k 个**队列对（queue pair）**。如果 CPU 比队列对多，就由几个 CPU 共用一对。
 
-| 字段 | 值 |
-|---|---|
-| class | `VIRTIO_NET_CTRL_MQ`（4） |
-| command | `VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET`（0） |
-| 数据 | `virtqueue_pairs`，le16，范围 `VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN`（1）到 `max_virtqueue_pairs` |
-| 结果 | 设备写回 1 字节 ack：`VIRTIO_NET_OK` 或 `VIRTIO_NET_ERR` |
+物理网卡早就采用这种设计，virtio-net 的多队列（feature 名为 `VIRTIO_NET_F_MQ`）是它在虚拟网卡上的对应。
 
-围绕这条命令，规范对两边各有约束：
+### 网卡和磁盘的区别
 
-- 设备在把这条命令放回 used ring 之后，不能再往编号大于 `virtqueue_pairs` 的接收队列放包；
-- 驱动在把这条命令放进 avail ring 之后，不再往编号大于 `virtqueue_pairs` 的发送队列放包；
-- 在命令之前驱动已经放进那些发送队列的包，设备仍然要处理，规范没有允许设备丢弃它们。
+磁盘也有多队列，但它不需要选择队列：每次读写都由 guest 发起，请求从队列 2 提交，结果就在队列 2 返回。
 
-接收队列的规则约束的是“放回命令”这个时间点，而不是“收到命令”。设备在放回命令之前就要让后端停止往多出来的队列送包，否则命令一放回就违反规范。
+网卡的接收方向不同。包由外部主机发来，不对应 guest 的任何一个请求。包到达时，四条 RX 队列都可以用，**网卡必须自己决定放进哪一条**。
 
-### 4. 谁来保证“同一条流收发同号”
 
-规范对按流分流用的是 SHOULD：设备在 transmitqX 上发出某条流的包之后，这条流收到的包应当进 receiveqX。规范没有规定怎么识别“流”，也没有规定从没发过包的流该进哪个队列。
 
-这件事由设备（对 VMM 来说就是它背后的网络后端）负责，驱动只负责让 CPU 和队列对上号。Linux 的 `drivers/net/virtio_net.c` 是这样做的：
+## 三、一个包应该放进哪条 RX 队列
 
-- `virtnet_probe` 读出 `max_virtqueue_pairs`，把在用的对数设成它和在线 CPU 数中较小的那个，通过 `virtnet_set_queues` 发 `VQ_PAIRS_SET`；
-- `virtnet_set_affinity` 把第 k 对的中断亲和设到 CPU k，并用 XPS（`__netif_set_xps_queue`）让 CPU k 上发的包走发送队列 k；
-- 用户用 `ethtool -L eth0 combined M` 改对数时走 `virtnet_set_channels`，最终也是一条 `VQ_PAIRS_SET`。ethtool 里一对收发队列叫一个 combined channel。
+一个好的分配规则要同时做到三件事：让多个 CPU **并行**处理，保持同一条连接的包**有序**，并且让收包处理和应用程序在**同一个 CPU** 上。下面三种方案依次解决它们。
 
-于是一个绑在 CPU k 上的进程，发包走发送队列 k；只要设备把这条流的回包放进接收队列 k，中断就落在 CPU k 上，整条连接都留在 CPU k。
+### 方案一：轮询
 
-## 三、VMM 背后谁来挑接收队列？
+依次向四条队列投递。
 
-### 1. 多队列 TAP
+![轮询：同一条连接的四个包进了四条队列](./assets/images/steer-round-robin.svg)
 
-VMM 的网络后端是 TAP：打开 `/dev/net/tun`，用 `TUNSETIFF` 绑定接口，之后每个 fd 上的 `read` 取出 Host 要发给 Guest 的帧，`write` 写入 Guest 发出的帧。
+**解决了并行**：每条队列分到的包一样多。
 
-普通的 TAP 只有一个 fd。建接口时带上 `IFF_MULTI_QUEUE`，同一个接口就可以被打开多次，每次 `TUNSETIFF` 得到一个 fd，每个 fd 是一个队列：
+**问题是乱序**。同一条 TCP 连接的包由四个 CPU 同时处理，后到的包可能先处理完。TCP 会把乱序当成丢包的迹象，触发不必要的重传，并降低发送速度。
 
-| 项目 | 说明 |
-|---|---|
-| 建立 | 每个队列一个 fd，各做一次 `TUNSETIFF`，flags 都带 `IFF_MULTI_QUEUE` |
-| 属性一致 | 多队列属性在接口建立时定下；打开时 flags 和接口不一致，`tun_set_iff` 返回 `EINVAL`。预先建好的接口要用 `ip tuntap add dev tap0 mode tap multi_queue` |
-| 接口级设置 | 网络头长度（`TUNSETVNETHDRSZ`）和 offload（`TUNSETOFFLOAD`）记在接口上，任何一个 fd 设置都对所有队列生效 |
-| 观察 | `ip -d link show tap0` 打印 `multi_queue numqueues N numdisabled M`：挂着的队列数和摘下的队列数 |
+有序只是对同一条连接的要求，不同连接之间没有先后关系。所以应该**以连接为单位**分配，而不是以包为单位。
 
-### 2. tun 的流表
+### 方案二：按连接哈希
 
-Host 网络栈往 TAP 发一个包时，tun 驱动用 `tun_automq_select_queue`（没有装 eBPF 分流程序时）决定它进哪个队列：
+用包的源地址、目的地址、源端口、目的端口（四元组）计算一个哈希值，再由哈希值决定队列。
 
-1. 对包计算对称哈希 `__skb_get_hash_symmetric`。对称的意思是一条连接两个方向的包哈希相同，交换源和目的地址、端口不改变结果。
-2. 用哈希查流表 `tun->flows`。查到了，就用表项里记的队列号。
-3. 查不到，用 `reciprocal_scale(hash, numqueues)` 把哈希均匀映射到挂着的队列上。
+![按连接哈希：每条连接固定在一条队列](./assets/images/steer-hash.svg)
 
-流表是 VMM 往 TAP 写包时建立的：`tun_get_user` 对写入的帧计算同一个对称哈希，`tun_flow_update` 记下“这条流来自哪个队列”。表项一段时间不再更新就过期（`TUN_FLOW_EXPIRE`）。
+**解决了有序**：同一条连接的四元组不变，哈希值就不变，包总是进入同一条队列；不同连接仍然可以并行。物理网卡普遍支持这种方式，叫作 **RSS（Receive Side Scaling）**。
 
-所以只要 VMM 把 Guest 发送队列 k 的帧写进 TAP 的第 k 个 fd，这条流的回包就会从第 k 个 fd 读出来；VMM 再把第 k 个 fd 读出的帧放进接收队列 k，规范要求的“同一条流收发同号”就由 Host 内核保证了，VMM 自己不需要解析任何协议头。没有发过包的流（例如 Host 主动连 Guest 的第一个包）按哈希散到各个队列，同样是同一条流总进同一个队列。
+**问题是 CPU 局部性**。哈希值和应用程序的位置无关。图中连接 A 的应用程序在 CPU 2，它的包却在 CPU 0 上处理。连接的状态和数据要在两个 CPU 的缓存之间传递，CPU 0 上原有的程序也会受影响。
 
-### 3. 摘下和挂上队列
+### 方案三：跟随应用程序
 
-Guest 只用 M 对时，TAP 也应该只往前 M 个 fd 送包。tun 提供 `TUNSETQUEUE`：
+要让包到达应用程序所在的 CPU，网卡得先知道应用程序在哪里。这个信息可以从**发出的包**里得到：应用程序在 CPU 2 上发包，包就会从 TX 队列 2 出来。
 
-| flags | 作用 |
-|---|---|
-| `IFF_DETACH_QUEUE` | 把这个 fd 从接口的队列数组里摘下，`numqueues` 减一，`numdisabled` 加一 |
-| `IFF_ATTACH_QUEUE` | 把摘下的 fd 挂回去，排在队列数组的末尾 |
+于是网卡维护一张**流表**，记录每条连接最近一次从哪条 TX 队列发包。收到这条连接的包时，查表，放进编号相同的 RX 队列。
 
-摘下的 fd 处于一种特别的状态，下面这些都可以在 `drivers/net/tun.c` 里核对：
+![流量引导：回包进入应用程序所在 CPU 的队列](./assets/images/steer-follow.svg)
 
-- fd 仍然连着接口（`tfile->tun` 只在关闭时清掉），`poll` 不会报错；
-- `__tun_detach` 把这个队列里已经排着的包清空（`tun_queue_purge`），之后也不会再有包分到它上面，所以它不会再变成可读；
-- `write` 照常工作，写进去的帧照常进入 Host 网络栈，只是不更新流表；
-- 接口级的 ioctl（例如 `TUNSETOFFLOAD`）照常工作。
+**三个目标都达到了**：并行、有序，并且收包处理和应用程序在同一个 CPU 上。Intel 网卡的 ATR（Application Targeted Routing）就是这种思路，virtio-net 的多队列默认也采用这种方式。
 
-这些性质决定了 VMM 摘下一个队列时不需要从事件循环里把 fd 拿掉，也不需要和 I/O 线程同步。
+应用程序可能被调度到另一个 CPU。流表不需要额外的通知，应用程序在新 CPU 上发出下一个包时，它就会更新：
 
-## 四、mini-vmm 的实现
+![把程序迁移到另一个 CPU，观察回包进入哪条队列](./assets/html/follow.html)
+
+更新之前到达的包仍会进入旧队列。这只影响性能，不影响正确性。
+
+还有一种情况是流表里没有记录，例如外部主机主动连接 guest 时的第一个包。这时退回方案二，用哈希值选择队列。
+
+### 三种方案对比
+
+| 方案 | 并行 | 连接内有序 | 与应用程序同一个 CPU |
+| --- | --- | --- | --- |
+| 轮询 | 是 | 否 | 否 |
+| 按连接哈希（RSS） | 是 | 是 | 不保证 |
+| 跟随应用程序（流表） | 是 | 是 | 是 |
+
+> [!note]
+> RX 和 TX 队列按编号配对，是方案三用到的约定：TX 队列的编号直接给出了 RX 队列的编号。RSS 不需要这种配对。
+
+
+
+## 四、流表由谁维护
+
+先看一个外部的包怎样进入 guest：
+
+1. 包从 host 网络栈到达 TAP。**TAP** 是 host 内核提供的虚拟网卡，一端接入 host 网络栈，另一端是 VMM 打开的一个 fd。
+2. VMM 从 fd 读出这个包，放进 guest 的一条 RX 队列，并向对应的 CPU 发出中断。
+3. 这个 CPU 上的 guest 驱动从 RX 队列里取出包。
+
+发送方向相反：VMM 从 TX 队列取出包，写入 fd，包就进入 host 网络栈。
+
+选择 RX 队列必须在第 2 步放进队列之前完成。guest 驱动到第 3 步才看到包，这时队列已经选定，中断也已经发出，所以查流表这一步不能由驱动完成，只能在 host 一侧进行。host 一侧有两个位置：
+
+| 位置 | 需要做什么 |
+| --- | --- |
+| VMM | 自己解析每个包的协议头，自己清理过期的连接 |
+| TAP | 收发的包本来就经过它，host 内核里也有现成的协议解析代码 |
+
+放在 TAP 更合适，VMM 不需要重复实现这些功能。
+
+TAP 也支持多队列：同一个 TAP 可以打开多次，每个 fd 就是一条队列。流表由 TAP 维护，过程如下：
+
+1. guest 从 TX 队列 2 发包，VMM 把它写入 TAP 的队列 2。
+2. TAP 计算这条连接的哈希值，在流表里记录`hash -> queue 2`。
+3. 回包到达 TAP，TAP 查到记录，把包放进队列 2。
+4. VMM 从 TAP 的队列 2 读出包，放进 guest 的 RX 队列 2。
+
+所以 VMM 只需要保证一件事：**guest 的第 k 个队列对，始终对应 TAP 的队列 k**。它不需要解析包，也不需要知道连接的存在。
+
+> [!question] 发出的包和回包，源地址和目的地址正好相反，哈希值怎么会相同？
+>
+> TAP 使用**对称哈希**：交换源和目的的地址、端口，结果不变。所以一条连接两个方向的包对应流表中的同一项。
+
+
+
+## 五、队列数量由谁决定
+
+设备支持 4 个队列对，但 guest 可能只有 2 个 CPU，也可能使用不支持多队列的旧驱动。因此数量由双方协商：
+
+| 谁 | 决定什么 |
+| --- | --- |
+| 设备 | 最多支持几对，写在配置空间里 |
+| 驱动 | 实际使用几对，用命令 `VQ_PAIRS_SET` 通知设备 |
+
+在收到这条命令之前，设备只使用第 0 对。旧驱动不会发送这条命令，它看到的就是一块单队列网卡，兼容性由此得到保证。
+
+命令通过单独的**控制队列**发送，不和数据包混在一起。
+
+### 减少队列时的次序
+
+假设驱动要从 4 对减到 1 对。规范为两个方向规定了不同的停止时间：
+
+| 方向 | 谁停止投递 | 最晚什么时候停止 |
+| --- | --- | --- |
+| TX | 驱动 | 发出命令时 |
+| RX | 设备 | 回复 OK 时 |
+
+TX 由驱动自己控制，发命令之前停止即可。RX 需要设备配合，因为发出命令时，RX 队列 1～3 可能正在收包：
+
+![从 4 对减到 1 对时，驱动、设备和 TAP 之间的次序](./assets/images/shrink.svg)
+
+关键在于**设备要先停用，再回复 OK**。驱动收到 OK 之后，就认为 RX 1～3 不会再有新的包。如果设备先回复、后停用，这段时间里到达的包就会进入驱动已经不再使用的队列。
+
+停用队列时会丢失少量的包：TAP 会清空这条队列里正在排队的包，VMM 也会丢弃已经读出、还没有放进 guest 的那一个。
+
+> [!question] VMM 手里的包为什么不放进 guest？
+>
+> 可以放，规范只禁止在回复 OK 之后使用停用的队列。例如改放进 RX 队列 0，即使因此晚到、出现乱序，也比丢弃好：TCP 能把乱序的包重新排好，丢弃的包则必须重传。
+>
+> 这里选择丢弃，是为了实现简单。转交需要在两条队列之间传递包，它们可能由不同的线程处理，而且队列 0 也可能没有空 buffer。换来的好处很小：mini-vmm 为每条队列最多暂存一个包，所以最多少丢一个，而 TAP 清空队列时仍然会丢包。减少队列又是很少见的操作，不值得为此增加复杂度。
+
+TX 方向也有类似的问题：命令发出之前已经提交、还没有发送的包怎么处理？规范没有规定。mini-vmm 会继续把它们发送出去，其他实现可以有不同的选择。
+
+由此可以得到一条通用的原则：**谁向通道投递数据，谁就负责停止投递，并且要在双方约定的时刻之前停下来。** 至于还在途中的数据，是继续处理、转移还是丢弃，是另一个问题，由协议和实现决定。线程池减少线程、分布式系统迁移分片时，也要分别回答这两个问题。
+
+
+
+## 六、多队列能提高多少性能
+
+启用 4 个队列对之后，下载速度不一定提高。有三个限制：
+
+**单条连接不能并行。** 为了保持有序，一条连接只使用一条队列。只有一个下载任务时，其余队列是空闲的。
+
+**连接可能集中在同一条队列。** 多个程序运行在同一个 CPU 上，或者多条连接的哈希结果相同，它们仍然共用一条队列。
+
+**瓶颈可能在别处。** 包从 guest 到 host 网络要经过 guest 协议栈、队列、VMM 和 host 协议栈，总吞吐量取决于其中最慢的一段。如果 VMM 只用一个 I/O 线程处理所有队列，guest 一侧并行之后，瓶颈就转移到这个线程上：
+
+![guest 并行之后，瓶颈转移到 VMM 的 I/O 线程](./assets/images/narrowest.svg)
+
+要继续提高吞吐量，就要让 VMM 也并行：使用多个 I/O 线程，每个线程处理一部分队列；或者把队列交给 host 内核的线程处理。
+
+即使总吞吐量没有变化，多队列仍然有一个直接的好处：**收包开销由接收数据的程序所在的 CPU 承担，其他 CPU 上的程序不受影响**。开头的计算程序就属于这种情况。
+
+
+
+## 七、整体结构
+
+![多队列的整体结构：队列对与 CPU 对应，TAP 维护流表，控制队列设置对数](./assets/images/model.svg)
+
+| 目标 | 做法 |
+| --- | --- |
+| 并行 | 每个 CPU 一个队列对，各有自己的中断 |
+| 连接内有序 | 同一条连接的包进入同一条队列 |
+| CPU 局部性 | 从 TX 队列 k 发包的连接，回包进入 RX 队列 k |
+| VMM 不解析包 | 队列对 k 与 TAP 队列 k 一一对应，流表由 TAP 维护 |
+| 数量可变 | 设备给出上限，驱动通过控制队列设置当前值 |
+
+> **核心规则只有一条：一条连接从哪个队列对发出，回包就进入哪个队列对。**
+
+
+
+## 八、本质复杂度和历史包袱
+
+| 本质的：换个设计也存在 | 历史的：重新设计可以避免 |
+| --- | --- |
+| 同一条连接必须有序，所以只能使用一条队列 | 控制队列的编号不固定 |
+| 接收的包没有对应的请求，必须有人选择队列 | RX 和 TX 队列的数量必须相同 |
+| 双方能力不同，队列数量需要协商 | guest 不能查询设备使用的分配规则 |
+| 停用队列需要确认 | |
+
+控制队列的编号是一个典型的例子。virtio-net 最初只有两条队列：0 是 RX，1 是 TX。后来增加了控制队列，编号是 2。几年之后又增加了多队列，第 1 对需要编号 2 和 3，而 2 已经被控制队列占用。
+
+规范的解决办法是让出编号 2，把控制队列**放在所有数据队列之后**：设备最多支持 N 对时，数据队列使用 0 到 2N−1，控制队列使用 2N。没有协商多队列时，N 按 1 计算，控制队列就是 2，和旧驱动的编号一致。
+
+以最多支持 4 对的设备为例：
+
+| 队列编号 | 没有协商多队列（N = 1） | 协商了多队列（N = 4） |
+| --- | --- | --- |
+| 0、1 | 第 0 对 | 第 0 对 |
+| 2 | **控制队列** | 第 1 对的 RX |
+| 3 | 不使用 | 第 1 对的 TX |
+| 4～7 | 不使用 | 第 2、3 对 |
+| 8 | 不使用 | **控制队列** |
+
+N 是设备支持的最大对数，不是当前使用的对数，所以运行中增减队列不会改变控制队列的编号。
+
+这个办法保持了兼容，代价是队列 2 有两种含义：设备要等协商完成，才知道它是控制队列还是第 1 对的 RX。如果控制队列一开始就使用编号 0，后来增加队列对时就不会冲突。
+
+
+
+## 九、如果今天重新设计
+
+最值得讨论的是分配规则由谁制定。流表方案由**设备自动学习**，另一种思路是由 **guest 显式配置**：
+
+| | 流表（自动学习） | RSS（guest 配置映射表） | 流规则（guest 逐条指定） |
+| --- | --- | --- | --- |
+| 分配依据 | 连接最近一次从哪条队列发包 | 哈希值查映射表 | 匹配条件，例如“目的端口 22 → 队列 3” |
+| guest 是否需要配置 | 不需要 | 可以使用默认值 | 需要 |
+| 能否跟随应用程序迁移 | 能 | 不能 | 需要修改规则 |
+| 设备的存储开销 | 随连接数增长 | 固定 | 随规则数增长 |
+| 结果是否可预测 | 取决于运行状态 | 可预测 | 可预测 |
+
+TAP 的流表放在 host 内存里，存储开销不是问题。物理网卡的片上存储有限，难以为大量连接逐条保存记录，所以 RSS 更常见。virtio 后来也加入了 RSS 和流规则，由驱动选择是否使用。
+
+如果只去掉历史包袱，我会做三处修改（这是设想，没有实现过）：
+
+- 控制队列固定使用编号 0，数据队列从 1 开始。控制队列只有一条，数据队列的数量会变，把固定的放在前面，以后增加数据队列只需要往后追加。而且协商要用到的东西，自己的位置不应该取决于协商结果。virtio-scsi 的控制队列和 NVMe 的管理队列都固定在编号 0。
+- RX 和 TX 队列的数量分别协商，因为有些负载以接收为主，不需要同样多的 TX 队列。
+- 设备通过配置空间报告当前使用的分配规则，guest 可以查询。
+
+### 同样的思路在其他系统中
+
+多队列网卡的核心方法是：**先确定哪些数据必须有序，再以此为单位划分，不同单位之间并行处理。** 很多系统采用同样的方法：
+
+| 系统 | 必须有序的单位 | 并行的单位 |
+| --- | --- | --- |
+| 多队列网卡 | 一条连接 | RX 队列 |
+| 链路聚合（多条网线合并使用） | 一条连接 | 物理链路 |
+| Kafka | 相同 key 的消息 | 分区 |
+
+它们也有同样的限制：如果某条连接或某个 key 的数据量特别大，它所在的队列就会成为瓶颈，增加队列数量没有帮助。
+
+
+
+## 十、动手实践
+
+### 准备
+
+开两个终端，都进到 mini-vmm 目录。终端 1 启动虚拟机，之后它就是 **guest**；终端 2 留在 **host**。
+
+```sh
+# 编译 guest 内核，已经有 guest-kernel/vmlinux 时跳过；--src 换成你的 Linux 源码目录
+tools/build_guest_kernel.sh --src ~/upstream/src/linux
+
+# 准备根文件系统，编译 VMM
+tools/build_initramfs.sh && make
+```
+
+在终端 2 建一块多队列的 TAP，再放一个下不完的文件，供 guest 下载。这个文件看上去有 100 GB，其实不占磁盘：
+
+```sh
+sudo ip tuntap add dev tap0 mode tap multi_queue user $USER
+sudo ip addr add 10.0.2.1/24 dev tap0
+sudo ip link set tap0 up
+
+mkdir -p /tmp/mq && truncate -s 100G /tmp/mq/big
+python3 -m http.server 8000 --bind 10.0.2.1 -d /tmp/mq > /dev/null 2>&1 &
+```
+
+在终端 1 启动虚拟机，4 个 CPU，4 对队列。`quiet` 让内核少打印日志，否则日志会和 shell 的输出混在一起：
+
+```sh
+build/vmm --mode linux --smp 4 --mem 512M --append quiet \
+  --netdev tap,id=n0,ifname=tap0,queues=4 \
+  --device virtio-net-pci,netdev=n0 \
+  --initrd build/initramfs.cpio.gz guest-kernel/vmlinux
+```
+
+看到 `[guest ~]#` 以后，给网卡配上地址，再定义一个下载命令，`get 2` 的意思是“在 CPU 2 上下载”：
+
+```text
+guest# ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0
+guest# get() { taskset -c $1 wget -q -O /dev/null http://10.0.2.1:8000/big & }
+```
+
+下面用 `guest#` 和 `host$` 表示命令在哪一边敲。
+
+### 1. 数一数有几对队列
+
+`ethchan` 用来查看和修改网卡使用的队列对数。它是 mini-vmm 自带的小工具，因为 guest 里的 BusyBox 系统没有 `ethtool`。在普通的 Linux 发行版上，`ethchan eth0` 相当于 `ethtool -l eth0`，`ethchan eth0 1` 相当于 `ethtool -L eth0 combined 1`。
+
+```text
+guest# ethchan eth0
+CHANNELS max=4 combined=4
+guest# grep input /proc/interrupts
+  25:          0          0          0          0  ...  virtio0-input.0
+  27:          0          0          0          0  ...  virtio0-input.1
+  29:          0          0          1          0  ...  virtio0-input.2
+  31:          1          0          0          1  ...  virtio0-input.3
+```
+
+`max` 是设备支持的上限，`combined` 是驱动当前使用的对数。下面四行是四条接收队列各自的中断，中间四列是四个 CPU 各收到的次数。
+
+host 这边也能看到，TAP 启用了 4 条队列：
+
+```text
+host$  ip -d link show tap0 | grep -o 'numqueues.*disabled [0-9]*'
+numqueues 4 numdisabled 0
+```
+
+### 2. 自己做一个队列流量表
+
+`/proc/interrupts` 里是总数，看不出此刻哪条队列在忙。把每秒的增量算出来，就是一个流量表：
+
+```sh
+rxq() {
+  while sleep 1; do cat /proc/interrupts; echo end; done | awk '
+    /input/ { n = $2+$3+$4+$5; row = row sprintf("%8d", n - old[$NF]); old[$NF] = n }
+    /^end/  { print row; row = "" }'
+}
+```
+
+在 CPU 2 上开始下载，然后看表。四列依次是 RX 队列 0 到 3，第一行是开机以来的总数，从第二行看起：
+
+```text
+guest# get 2
+guest# rxq
+       0       0    8816       4
+       0       0    8656       0
+       0       0    9140       0
+       0       0    9022       0
+```
+
+包全部进入了 RX 队列 2。你只指定了程序在 CPU 2 上运行，并没有配置 host 使用哪条队列，这是流表自动学到的。
+
+### 3. 把程序迁移到另一个 CPU
+
+下载不停，3 秒之后把程序迁移到 CPU 3：
+
+```text
+guest# (sleep 3; taskset -pc 3 $(pidof wget)) & rxq
+       0       0   59263       4
+       0       0    8432       0
+pid 90's current affinity list: 2
+pid 90's new affinity list: 3
+       0       0    8604       0
+       0       0       0    8431
+       0       0       0    8312
+```
+
+中断从第三列转移到了第四列。连接没有断开，程序也没有重启，流表在程序从 CPU 3 发包之后就更新了。
+
+### 4. 减少到一个队列对
+
+下载还在 CPU 3 上跑，这时让驱动只使用 1 对：
+
+```text
+guest# ethchan eth0 1
+CHANNELS max=4 combined=1
+guest# rxq
+    4387       0   76299   33340
+    4412       0       0       0
+    4134       0       0       0
+```
+
+从第二行起，后三列都是 0，停用的队列没有再收到包，下载仍在继续。host 这边，TAP 停用了三条队列：
+
+```text
+host$  ip -d link show tap0 | grep -o 'numqueues.*disabled [0-9]*'
+numqueues 1 numdisabled 3
+```
+
+恢复 4 对，结束下载：
+
+```text
+guest# ethchan eth0 4; killall wget
+```
+
+### 5. 重现开头的问题
+
+CPU 1、2、3 负责下载，CPU 0 只运行计算程序。先准备计算程序，它只做加法，固定在 CPU 0 上。没有下载时，它的运行时间是：
+
+```text
+guest# calc() { time taskset -c 0 sh -c 'i=0; while [ $i -lt 1000000 ]; do i=$((i+1)); done'; }
+guest# calc
+real    0m 2.27s
+user    0m 2.27s
+sys     0m 0.00s
+```
+
+开始下载，**4 对队列**，再算一次：
+
+```text
+guest# get 1; get 2; get 3
+guest# calc
+real    0m 2.68s
+user    0m 2.67s
+sys     0m 0.00s
+```
+
+影响很小。换成 **1 对队列**，并把它的中断固定到 CPU 0，再算一次：
+
+```text
+guest# ethchan eth0 1
+guest# echo 0 > /proc/irq/$(awk '/input.0/ { print $1+0 }' /proc/interrupts)/smp_affinity_list
+guest# calc
+real    0m 8.18s
+user    0m 2.63s
+sys     0m 5.54s
+```
+
+同一个程序，运行时间变成了几倍。`user` 是它自己计算的时间，基本没有变；增加的部分都在 `sys`，也就是内核占用的时间。这个循环本身不需要内核做什么，**增加的时间是内核在它运行期间处理三个下载程序的包**。
+
+恢复 4 对，运行时间也随之恢复：
+
+```text
+guest# ethchan eth0 4
+guest# calc
+```
+
+具体数字因机器而异，关注三次结果之间的差别。
+
+> [!tip] 实际用途
+>
+> 一台机器上同时运行网络服务和对延迟敏感的程序（例如实时音频）时，可以把网络服务固定在一部分 CPU 上。收包处理会跟随它们，其余 CPU 就留给延迟敏感的程序。
+
+最后关闭虚拟机，再清理 TAP 和下载服务：
+
+```text
+guest# poweroff -f
+host$  sudo ip link del tap0; kill %1; rm -r /tmp/mq
+```
+
+
+
+## 附录：查得到的细节
+
+### 队列
 
 ![Guest 的收发队列对、VMM 和多队列 TAP 的对应关系](./assets/images/pairs.svg)
 
-### 1. 命令行
+设备最多支持 N 对时，一共报出 2N+1 条队列。第 k 对（k 从 0 开始）的接收队列是 2k，发送队列是 2k+1。控制队列在协商了多队列时是 2N，没有协商时是 2，所以设备要在协商完成之后再判断它的位置。
 
-```text
---netdev tap,id=n0,ifname=tap0,queues=4
---device virtio-net-pci,netdev=n0
-```
+### feature、配置空间和命令
 
-`queues=` 是 TAP 后端的属性，范围 1 到 `NETDEV_MAX_QUEUES`。virtio-net 前端把它当作 `max_virtqueue_pairs`。e1000 只有一对队列，绑定到 `queues` 大于 1 的 netdev 时拒绝启动。
+| 项目                                         | 含义                                                    |
+| ------------------------------------------ | ----------------------------------------------------- |
+| `VIRTIO_NET_F_MQ`（bit 22）                  | 支持多对队列，设备自动选接收队列；要求同时协商 `VIRTIO_NET_F_CTRL_VQ`        |
+| `VIRTIO_NET_F_RSS`（bit 60）                 | 用 guest 给的表选接收队列                                      |
+| `max_virtqueue_pairs`（配置空间，le16）           | 最多几对，只有提供 MQ 或 RSS 时才存在                               |
+| `VIRTIO_NET_CTRL_MQ`（4）/ `VQ_PAIRS_SET`（0） | 控制命令，数据是一个 le16：从现在起用几对，范围是 1 到 `max_virtqueue_pairs` |
 
-### 2. 后端：每个队列一份状态
+规范对改对数的要求：设备把命令放回 used ring 之后，不得再往多出来的接收队列放包；驱动把命令放进 avail ring 之后，不得再往多出来的发送队列放包；复位以后只用第 1 对。Linux 驱动是先等命令完成，再停用多出来的发送队列，所以命令完成前后，停用的 TX 队列里仍可能出现新的包。规范没有规定怎样处理它们，mini-vmm 会照常发送。
 
-`struct netdev` 末尾是一个柔性数组 `q[]`，每个元素是一个 `struct netdev_queue`：
+“回包进入编号相同的 RX 队列”在规范里是 SHOULD，不是 MUST，因为放进别的队列只影响性能。
 
-| 字段 | 作用 |
-|---|---|
-| `fd` | 这个队列的 TAP fd |
-| `wake_fd` | eventfd，前端补充了接收缓冲之后用它唤醒 I/O 线程继续读这个队列 |
-| `rx_blocked`、`pending_len` | 接收流控：前端这个队列满了就停读，留住读出来的那一帧 |
-| `rx_frames`、`tx_frames` | 这个队列收发的帧数，退出时打印，用来观察分流结果 |
+### 多队列 TAP
 
-前端和后端之间的接口都带上了队列号：后端调用前端的 `receive(opaque, qi, frame, len)` 和 `rx_batch_end(opaque, qi)`，前端调用 `netdev_send(nd, qi, iov, cnt)` 和 `netdev_rx_resume(nd, qi)`。各队列的流控互不影响：接收队列 2 满了只停读 TAP 的第 2 个 fd。
+| 项目 | 说明 |
+| --- | --- |
+| 打开 | 每条队列打开一次 `/dev/net/tun`，各做一次 `TUNSETIFF`，都带 `IFF_MULTI_QUEUE` |
+| 单队列和多队列不能混用 | 建接口时就定了；打开的方式和接口不一致，`TUNSETIFF` 返回 `EINVAL` |
+| 启用和停用 | `TUNSETQUEUE` 带 `IFF_ATTACH_QUEUE` 或 `IFF_DETACH_QUEUE` |
+| 停用以后 | 排队的包被清空，不再有新的包；写入仍然有效，所以 VMM 不必先停止正在使用它的线程 |
+| 流表 | 一段时间没有更新的项会被删除，项数有上限；查不到时按哈希选择 |
 
-`tap_open` 在 `queues` 大于 1 时带 `IFF_MULTI_QUEUE` 打开 N 次。打开顺序决定了 tun 内部的队列下标：第 k 次打开的 fd 下标是 k。
+停用的次序有要求：内核不保留空位，而是把**最后一条**队列移到空出的位置。如果先停用队列 1，原来的队列 3 就变成了队列 1，队列对和 TAP 队列的对应关系随之错位。所以要从编号最大的开始停用，从编号最小的开始启用。
 
-### 3. 后端：用前 n 个队列
+### 对应的代码
 
-`netdev_set_queues(nd, n)` 让前 n 个 fd 挂在接口上，其余摘下：
+| 内容 | 位置 |
+| --- | --- |
+| 队列的角色、控制命令、复位 | `src/virtio/net.c`：`ctrl_index`、`ctrl_mq`、`virtio_net_receive`、`net_reset` |
+| 启用和停用 TAP 队列 | `src/net/netdev.c`：`netdev_set_queues`；`src/net/tap.c`：`tap_set_queue` |
+| Linux 驱动 | `drivers/net/virtio_net.c`：`virtnet_set_queues`、`virtnet_set_channels`、`virtnet_set_affinity` |
+| TAP 的流表 | `drivers/net/tun.c`：`tun_flow_update`、`tun_automq_select_queue`、`__tun_detach` |
 
-```c
-/* 挂上从低往高、摘下从高往低，任何时刻挂着的都是前 nr_attached 个 */
-while (nd->nr_attached < n) {
-    if (tap_set_queue(nd->id, nd->ifname, nd->q[nd->nr_attached].fd, true) != VMM_OK)
-        return VMM_ERR_SYS;
-    nd->nr_attached++;
-}
-while (nd->nr_attached > n) {
-    if (tap_set_queue(nd->id, nd->ifname, nd->q[nd->nr_attached - 1].fd, false) != VMM_OK)
-        return VMM_ERR_SYS;
-    nd->nr_attached--;
-}
-```
+### 参考资料
 
-它可以在任何线程上调用（实际调用者是处理控制队列的线程），理由在 tun 对摘下的 fd 的处理：内核清空它的队列、不再往它分包，它留在事件循环里也不会再报可读，所以不需要 I/O 线程配合，发到它上面的帧也照常进入 Host 网络栈。
-
-在 `netdev_open` 之前调用时它只记下 n，打开时生效。virtio-net 在 attach 时调用 `netdev_set_queues(net, 1)`：设备刚上电相当于刚复位，只用第一对，TAP 一打开就只挂第一个队列。
-
-### 4. 前端：队列的角色
-
-`net_attach` 根据 netdev 的队列数定下设备的形状：
-
-| 项目 | `queues=1` | `queues=N`（N > 1） |
-|---|---|---|
-| 提供的 feature | 不含 MQ | 含 MQ |
-| 配置空间长度 | 到 `status` 为止 | 到 `max_virtqueue_pairs` 为止（`VIRTIO_NET_CONFIG_LEN_MQ`） |
-| transport 报的队列数 | 3 | 2N+1 |
-
-`queues=1` 时 Guest 看到的设备和单队列网卡逐位相同，这一点由 e2e 测试对比协商出的 feature 来保证。
-
-协商完成后，`ctrl_index` 按协商结果给出控制队列的位置：
-
-```c
-static unsigned ctrl_index(const struct virtio_net *n)
-{
-    return n->mq ? 2 * n->max_pairs : VIRTIO_NET_CTRLQ;
-}
-```
-
-`net_handle_queue` 收到通知时，队列号等于它就是控制队列；大于它说明驱动在没协商 MQ 的情况下启用了不存在的队列，记一条 Guest 错误。其余的队列号，偶数是第 qi/2 对的接收队列，奇数是第 qi/2 对的发送队列。
-
-### 5. 前端：数据通路
-
-发送：发送队列 2k+1 取出的帧通过 `netdev_send(net, k, ...)` 写进 TAP 的第 k 个 fd。发送不检查当前用几对：命令之前驱动放进去的帧仍要发出去，之后驱动不会再往那里放。
-
-接收：TAP 第 qi 个 fd 读出的帧放进接收队列 2qi。`virtio_net_receive` 开头先检查 qi 是否在当前在用的对数之内：
-
-```c
-/* 不在用的那几对：TAP 队列摘下之前读出来的帧，见 virtio/net.h */
-if (qi >= n->pairs) {
-    vmm_dbg("%s: dropped a frame from TAP queue %u, %u queue pairs in use",
-            n->vd.name, qi, n->pairs);
-    goto out;
-}
-```
-
-TAP 队列摘下时内核会清空它，但 I/O 线程可能已经读出了一帧、正拿着它等接收缓冲（`pending_len`）。这一帧不能再放进那个接收队列，规范禁止，只能丢掉。网络协议本来就要容忍丢包，这和物理网卡在改通道数时丢掉队列里的包是一样的。
-
-### 6. 前端：VQ_PAIRS_SET 和复位
-
-```c
-if (v < VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN || v > n->max_pairs)
-    return ctrl_err(n, "VQ_PAIRS_SET %u outside 1..%u", v, n->max_pairs);
-if (netdev_set_queues(n->net, v) != VMM_OK) {
-    netdev_set_queues(n->net, n->pairs);
-    return VIRTIO_NET_ERR;
-}
-n->pairs = v;
-return VIRTIO_NET_OK;
-```
-
-顺序是先让 TAP 跟上，再改 `pairs`，最后（由调用者）把命令放回 used ring：
-
-- 放回命令之前 TAP 已经摘下多余的队列，之后不会再有新帧从那里读出来；已经读出的那一帧被 `qi >= n->pairs` 挡住。这满足“放回命令之后不往多余的接收队列放包”。
-- TAP 挂摘失败时，回退到原来的对数，命令返回 `VIRTIO_NET_ERR`。Guest 驱动看到错误会保留原来的对数，两边仍然一致。
-
-类别检查里还有一条：`VIRTIO_NET_CTRL_MQ` 类的命令只在协商了 MQ 时接受。feature 协商阶段也检查依赖：驱动接受 MQ 却不接受 `CTRL_VQ`，`FEATURES_OK` 不会被设置。
-
-复位（`net_reset`）把 `mq` 清掉、`pairs` 设回 1，并调用 `netdev_set_queues(n->net, 1)`。Guest 解绑驱动时会复位设备，这时在 Host 上能看到 TAP 只剩一个队列挂着；重新绑定后驱动再发 `VQ_PAIRS_SET`，队列又全部挂上。
-
-### 7. 执行流：一次绑定 CPU 的下载
-
-以 Guest 里 `taskset -c 2 wget http://10.0.2.1:8080/blob` 为例：
-
-1. wget 在 CPU 2 上发出 SYN。XPS 让它进发送队列 5（第 3 对）。
-2. VMM 处理队列 5，调用 `netdev_send(net, 2, ...)`，帧写进 TAP 的第 2 个 fd。`tun_get_user` 计算这条连接的对称哈希，流表记下“队列 2”。
-3. Host 回 SYN-ACK 和后面的数据。`tun_automq_select_queue` 查到流表项，包进 TAP 的第 2 个 fd。
-4. I/O 线程从第 2 个 fd 读出帧，调用 `receive(n, 2, ...)`，帧放进接收队列 4，通知第 3 对的接收中断。
-5. 这个中断的亲和是 CPU 2，接收处理在 CPU 2 上完成。
-
-## 五、最反直觉的地方
-
-### 1. 摘队列的顺序会改变 tun 内部的下标
-
-`__tun_detach` 摘下下标为 i 的队列时，不是留下一个空洞，而是把数组最后一个队列移到下标 i 上，并修改它的 `queue_index`：
-
-| 动作（4 个队列都挂着） | 摘之后下标 0..2 上的 fd |
-|---|---|
-| 摘 fd3 | fd0、fd1、fd2 |
-| 先摘 fd1 | fd0、**fd3**、fd2 |
-
-接着 `tun_flow_delete_by_queue` 删除指向旧的末尾下标的流表项。如果从中间摘，原本记着“下标 1”（fd1 的流）的表项现在指向 fd3，而原来 fd3 的流表项被删掉了，流和队列的对应关系就乱了。再挂回 fd1 时它排在末尾，下标变成 3，VMM 的“第 k 个 fd 对应第 k 对”就不再成立。
-
-`netdev_set_queues` 因此只从高往低摘、从低往高挂：每次动的都是数组末尾，交换退化成和自己交换，第 k 个 fd 的下标始终是 k。这个顺序还保证了中途失败时挂着的仍然是前 `nr_attached` 个，状态可以用一个整数描述。
-
-### 2. 协商之前就要报出 2N+1 个队列
-
-transport 在驱动读 feature 之前就要报出队列数，而控制队列在哪取决于驱动最后接不接受 MQ。所以设备永远报 2N+1，控制队列的位置却要等协商完才知道。实现上，`ctrl_index` 必须在每次通知时根据 `n->mq` 计算，不能在 attach 时算一次存下来。
-
-### 3. 多队列不等于 VMM 并行
-
-设备没有写 `iothreads=` 时，所有队列都在同一个 I/O 线程上依次处理。即使 Guest 有 4 对队列，VMM 一次也只处理一个队列。多队列在这里的收益完全在 Guest 一侧：发包不抢同一把锁，收包中断分散在各个 CPU。要让 VMM 一侧也并行，需要让不同的线程各自处理不同的队列。
-
-### 4. 单队列 TAP 和多队列 TAP 互不兼容
-
-TAP 的多队列属性在建接口时定下。用 `queues=1` 打开一个预先用 `multi_queue` 建好的接口，或者反过来，`TUNSETIFF` 都返回 `EINVAL`，错误码和“接口不是 TAP”时一样。`tap_open` 的错误提示里写明了这两种可能，以及怎么用 `ip tuntap add ... multi_queue` 建接口。
-
-## 六、为什么现有验证足够
-
-### 1. 单元测试：设备语义
-
-`tests/unit/virtio_net_test.c` 用桩替换 netdev，记录每次 `netdev_send`、`netdev_rx_resume` 和 `netdev_set_queues` 的队列号，直接操作 virtqueue 验证：
-
-- `queues=1` 不提供 MQ、配置空间不含 `max_virtqueue_pairs`、报 3 个队列；`queues=N` 提供 MQ、报 2N+1 个队列，`max_virtqueue_pairs` 为 N；
-- 没协商 MQ 时控制队列在 2，协商了在 2N；MQ 不带 CTRL_VQ 时 `FEATURES_OK` 失败；
-- `VQ_PAIRS_SET` 的 0、超过 N、长度不是 2 字节都返回 ERR；合法值先调用 `netdev_set_queues`，后端失败时回滚到原来的对数并返回 ERR；
-- 第 k 对发送队列的帧以队列号 k 交给后端；队列 k 收到的帧进接收队列 2k；当前对数之外的队列来的帧被丢弃；
-- 复位后只用一对，后端被要求只挂一个队列。
-
-### 2. 单元测试：真实的多队列 TAP
-
-`tests/unit/netdev_test.c` 在 user + net namespace 里建一个真实的多队列 TAP，验证 VMM 依赖的那些内核行为：
-
-- 只挂第一个队列时，从 Host 发 64 条不同的 UDP 流，没有一条进摘下的队列；
-- 两个队列都挂上后，64 条流两个队列都收到；
-- 8 条流交替从队列 0 和队列 1 发出，每条流的回包都进它发出时的那个队列；
-- 摘下队列 1 后，原来走队列 1 的流的回包进队列 0；
-- 用单队列方式打开多队列接口得到 `EINVAL` 和对应的提示。
-
-这些判断都是概率性的，但概率可以算出来：tun 对没有流表记录的流按哈希在两个队列之间均匀选择，64 条流全部落在同一个队列的概率是 2 × 2^-64 = 2^-63；8 条流交替发送，若内核不按流表回包而是随机选，全部碰巧对上的概率是 2^-8。实现错了时测试几乎一定失败。
-
-### 3. e2e：真实 Guest 驱动
-
-`tests/e2e/virtio-net-mq.py` 用 `--smp 4` 和 `queues=4` 启动 Linux，用 Guest 里的 `ethchan`（相当于 `ethtool -l/-L`）、`/proc/interrupts` 和 Host 上的 `ip -d link` 观察：
-
-| 用例 | 判据 |
-|---|---|
-| 协商 | feature 位图含 bit 22；`max=4 combined=4`；4 个接收中断向量；TAP `numqueues 4 numdisabled 0` |
-| 绑定 CPU 的下载 | 对每个 k，绑在 CPU k 的下载期间接收队列 k 的中断增量大于其余队列之和 |
-| Host 主动发多条流 | 64 条流之后每个接收队列都有中断 |
-| `combined 1` | TAP `numqueues 1 numdisabled 3`；下载期间接收队列 1..3 的中断增量正好是 0 |
-| `combined 4` | TAP 恢复 4 个队列；绑定 CPU 3 的下载用接收队列 3 |
-| 驱动解绑再绑定 | 解绑（设备复位）后 TAP 只挂一个队列；重新绑定后回到 4 对，下载正常 |
-| `queues=1` | 协商出的 feature 和单队列网卡完全相同，`max=1` |
-
-每次下载都比较 sha256，保证分流没有弄坏数据。“正好是 0”这一条直接对应规范的 MUST NOT：只用一对时，任何一个包进了别的接收队列都会让它失败。
-
-这些测试在没有多队列实现的代码上运行时，除了“`queues=17` 被拒绝”之外全部失败；`tests/mutants/virtio-net-mq.py` 里的变异（控制队列固定在 2、帧放进不在用的对、`VQ_PAIRS_SET` 失败不回滚、复位后 TAP 队列不跟着摘下等）每一个都被这些测试抓到。
-
-### 4. 自己动手
-
-Host 上预先建一个多队列 TAP（属主是自己，之后运行 VMM 不需要 root）：
-
-```sh
-sudo ip tuntap add dev tap0 mode tap multi_queue user "$USER"
-sudo ip addr add 10.0.2.1/24 dev tap0
-sudo ip link set tap0 up
-```
-
-启动：
-
-```sh
-./build/vmm --mode linux --smp 4 --mem 512M \
-    --netdev tap,id=n0,ifname=tap0,queues=4 \
-    --device virtio-net-pci,netdev=n0 \
-    --initrd build/initramfs.cpio.gz <vmlinux>
-```
-
-然后观察：
-
-- Host：`ip -d link show tap0` 看 `numqueues` 和 `numdisabled`；
-- Guest：`ethchan eth0` 看通道数，`ethchan eth0 2` 改成两对，Host 上再看一次 `numdisabled`；
-- Guest：`grep virtio0-input /proc/interrupts`，再 `taskset -c 1 wget -O /dev/null http://10.0.2.1:<port>/<file>`，对比前后各接收队列中断数的变化；
-- VMM 退出时打印每个 TAP 队列收发的帧数（`netdev n0: queue k rx N frames, tx M frames`）。
-
-## 参考资料
-
-- OASIS VirtIO Specification：5.1.2 Virtqueues，5.1.3 Feature bits（`VIRTIO_NET_F_MQ` 及其依赖），5.1.4 Device configuration layout（`max_virtqueue_pairs`），5.1.6.5.6 Automatic receive steering in multiqueue mode
-- `include/uapi/linux/virtio_net.h`：`VIRTIO_NET_F_MQ`、`struct virtio_net_config`、`VIRTIO_NET_CTRL_MQ`、`VIRTIO_NET_CTRL_MQ_VQ_PAIRS_SET`、`VIRTIO_NET_CTRL_MQ_VQ_PAIRS_MIN`
-- `include/uapi/linux/if_tun.h`：`IFF_MULTI_QUEUE`、`TUNSETQUEUE`、`IFF_ATTACH_QUEUE`、`IFF_DETACH_QUEUE`
-- `drivers/net/tun.c`：`tun_set_iff`、`tun_attach`、`__tun_detach`、`tun_flow_update`、`tun_flow_delete_by_queue`、`tun_automq_select_queue`、`tun_get_user`、`TUN_FLOW_EXPIRE`
-- `drivers/net/virtio_net.c`：`virtnet_probe`、`virtnet_set_queues`、`virtnet_set_affinity`、`virtnet_set_channels`、`virtnet_get_channels`
-- `include/uapi/linux/ethtool.h`：`ETHTOOL_GCHANNELS`、`ETHTOOL_SCHANNELS`
+- [OASIS VirtIO 规范](https://docs.oasis-open.org/virtio/virtio/v1.3/virtio-v1.3.html) 的 Network Device 一节：Virtqueues、Automatic receive steering in multiqueue mode、Receive-side scaling (RSS)。
+- Linux 提交 `2a41f71d3bd9`（virtio_net: Add a virtqueue for outbound control commands）和 `986a4f4d452d`（virtio_net: multiqueue support）：先有控制队列，后有多队列。
+- Linux 提交 `96442e42429e`（tuntap: choose the txq based on rxq）：TAP 按发送队列选择接收队列。
+- Linux 文档 `Documentation/networking/scaling.rst`：RSS、RPS、XPS 等把收发分散到多个 CPU 的办法。
