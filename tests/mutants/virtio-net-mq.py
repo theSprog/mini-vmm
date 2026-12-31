@@ -11,6 +11,7 @@
 #   tests/mutate.py virtio-net-mq
 
 NET = "src/virtio/net.c"
+NETDEVICE = "src/virtio/net_device.c"
 NETDEV = "src/net/netdev.c"
 TAP = "src/net/tap.c"
 E1000 = "src/devices/pci/e1000.c"
@@ -62,7 +63,7 @@ MUTANTS = [
     dict(
         name="too-many-pairs-accepted",
         breaks="2N+1 queues must fit the transport's queue table",
-        file=NET,
+        file=NETDEVICE,
         old="    if (dev->net->nr_queues > VIRTIO_NET_MAX_PAIRS) {\n",
         new="    if (0) {\n",
         tests=TN,

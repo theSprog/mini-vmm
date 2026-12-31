@@ -20,24 +20,10 @@
 #include "lock.h"
 #include "net/netdev.h"
 #include "vhost/user_net.h"
-#include "vhost/vdpa.h"
-#include "virtio/bind.h"
 #include "virtio/net.h"
 #include "vhost_user_peer.h"
 
 #define F(b) (1ULL << (b))
-
-/* 这里直接接上 transport 的桩，不经过 --device 的胶水。真的 transport 会带进来 PCI 和 guest 内存 */
-int virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
-                         const struct opts *o)
-{ (void)b; (void)kind; (void)name; (void)o; abort(); }
-int virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
-                       const struct vmm_attach_ctx *ctx)
-{ (void)b; (void)vd; (void)ctx; abort(); }
-void virtio_bind_reset(struct virtio_bind *b) { (void)b; abort(); }
-int vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id, const char *name,
-                  struct vmm_vm *vm, struct event_loop *loop)
-{ (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop; abort(); }
 
 static const uint8_t MAC[6] = { 0x52, 0x54, 0x00, 0x12, 0x34, 0x57 };
 

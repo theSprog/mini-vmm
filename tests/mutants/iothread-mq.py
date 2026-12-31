@@ -7,6 +7,7 @@ PCI = "src/pci/pci.c"
 IOTHREAD = "src/io/iothread.c"
 BLK = "src/virtio/blk.c"
 NET = "src/virtio/net.c"
+NETDEVICE = "src/virtio/net_device.c"
 NETDEV = "src/net/netdev.c"
 SCSI = "src/virtio/scsi.c"
 THREADS = "virtio_threads_test"
@@ -132,7 +133,7 @@ MUTANTS = [
     m("exclusive-without-pause", "an exclusive queue runs while the device is stopped", CORE,
       "    virtio_pause(vd);\n    virtio_settle(vd);\n    more = queue_run(q);\n    virtio_resume(vd);\n",
       "    virtio_settle(vd);\n    more = queue_run(q);\n", "virtio_net_test"),
-    m("vhost-with-iothreads", "iothreads= is refused when this process does not process the queues", NET,
+    m("vhost-with-iothreads", "iothreads= is refused when this process does not process the queues", NETDEVICE,
       "    if (outside && dev->nr_iothreads) {", "    if (0) {", "virtio_net_test"),
     m("more-threads-than-groups", "a thread without work is refused", CORE,
       "    if (nr > vd->nr_groups) {", "    if (0) {", "virtio_blk_test"),

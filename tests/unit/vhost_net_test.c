@@ -46,13 +46,9 @@
 #include "vmm.h"
 #include "lock.h"
 #include "memory.h"
-#include "opts.h"
 #include "io/event_loop.h"
 #include "net/netdev.h"
 #include "vhost/net.h"
-#include "vhost/user_net.h"
-#include "vhost/vdpa.h"
-#include "virtio/bind.h"
 #include "virtio/net.h"
 #include "harness.h"
 #include "fake_mem.h"
@@ -125,18 +121,6 @@ static const struct virtio_transport_ops t_ops = {
     .notify_queue = t_notify_queue, .notify_config = t_notify_config,
     .reset = t_reset, .queue_irqfd = t_irqfd,
 };
-
-/* --device 胶水引用的符号，本测试不经过胶水 */
-int  virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
-                        const struct vmm_attach_ctx *ctx)
-{ (void)b; (void)vd; (void)ctx; abort(); }
-void virtio_bind_reset(struct virtio_bind *b) { (void)b; abort(); }
-int  virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
-                          const struct opts *o)
-{ (void)b; (void)kind; (void)name; (void)o; abort(); }
-int  vdpa_dev_open(struct vdpa_dev *v, const char *path, uint32_t device_id,
-                   const char *name, struct vmm_vm *vm, struct event_loop *loop)
-{ (void)v; (void)path; (void)device_id; (void)name; (void)vm; (void)loop; abort(); }
 
 /* ------------------------------------------------------------------ */
 /* 事件循环                                                            */
@@ -245,21 +229,7 @@ int netdev_send(struct netdev *nd, unsigned qi, const struct iovec *iov, int iov
 void netdev_send_end(struct netdev *nd, unsigned qi) { (void)nd; (void)qi; }
 void netdev_rx_resume(struct netdev *nd, unsigned qi)
 { (void)nd; (void)qi; CHECK(false, "this process receives from the TAP"); }
-void netdev_set_loops(struct netdev *nd, struct event_loop *const *loops, unsigned nr)
-{
-    (void)nd; (void)loops; (void)nr;
-}
-void netdev_set_frontend(struct netdev *nd, const struct netdev_frontend *fe, void *opaque)
-{ (void)nd; (void)fe; (void)opaque; }
 bool netdev_is_outside(const struct netdev *nd) { return nd->vhost; }
-const char *netdev_vhost_user_path(const struct netdev *nd) { (void)nd; abort(); }
-int vhost_user_net_open(struct vhost_user_net *u, const char *path, struct virtio_net *n,
-                        struct vmm_vm *vm, struct event_loop *loop)
-{
-    (void)u; (void)path; (void)n; (void)vm; (void)loop;
-    abort();
-}
-int netdev_rss_open(struct netdev *nd) { (void)nd; return VMM_OK; }
 int netdev_set_rss(struct netdev *nd, const struct rss_config *cfg)
 { (void)nd; (void)cfg; return VMM_OK; }
 

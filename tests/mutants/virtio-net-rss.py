@@ -12,6 +12,7 @@ RSS = "src/net/rss.c"
 STEER = "src/net/rss_steer.c"
 TAP = "src/net/tap.c"
 NET = "src/virtio/net.c"
+NETDEVICE = "src/virtio/net_device.c"
 TR = ["rss_test"]
 TS = ["rss_steer_test"]
 TN = ["virtio_net_test"]
@@ -99,15 +100,15 @@ MUTANTS = [
          "    rss_hash_frame(&n->rss, data, len, &v);\n", TN),
     # ---- 命令行和接线 ----
     unit("hash-with-vhost", "vhost-net does not fill in the hash",
-         NET, "    if (outside && d->hash) {", "    if (0) {", TN),
+         NETDEVICE, "    if (outside && d->hash) {", "    if (0) {", TN),
     e2e("rss-fds-dropped", "rss-fds= lets a VMM without privileges use the program",
         TAP, "    return parse_rss_fds(o, nd->arg, nd->tap.rss_fds);\n",
         "    int fds[2];\n    nd->tap.rss_fds[0] = nd->tap.rss_fds[1] = -1;\n"
         "    return parse_rss_fds(o, nd->arg, fds);\n", "驱动协商 RSS，默认的间接表"),
     e2e("rss-not-offered", "rss=on offers VIRTIO_NET_F_RSS",
-        NET, "virtio_net_offer_rss(&d->net, d->rss, d->hash)",
+        NETDEVICE, "virtio_net_offer_rss(&d->net, d->rss, d->hash)",
         "virtio_net_offer_rss(&d->net, false, d->hash)", "收发不经过 VMM"),
     e2e("hash-not-offered", "hash=on offers VIRTIO_NET_F_HASH_REPORT",
-        NET, "virtio_net_offer_rss(&d->net, d->rss, d->hash)",
+        NETDEVICE, "virtio_net_offer_rss(&d->net, d->rss, d->hash)",
         "virtio_net_offer_rss(&d->net, d->rss, false)", "驱动协商 HASH_REPORT"),
 ]
