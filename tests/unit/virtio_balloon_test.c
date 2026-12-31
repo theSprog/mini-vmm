@@ -41,7 +41,6 @@ static struct vmm_mem_slot g_slots[] = {
 };
 static char g_discards[8192];       /* "起始页+页数 "，十六进制，按先后 */
 static int  g_allow_result = VMM_OK, g_discard_result = VMM_OK;
-static struct virtio_dev *g_bound;
 
 struct vmm_mem_slot *mem_find_slot(struct vmm_vm *vm, uint64_t gpa)
 {
@@ -72,22 +71,7 @@ int mem_allow_discard(struct vmm_vm *vm, const char *who)
     return g_allow_result;
 }
 
-int virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
-                         const struct opts *o)
-{
-    (void)o;
-    b->kind = kind;
-    b->name = name;
-    return VMM_OK;
-}
-
-int virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
-                       const struct vmm_attach_ctx *ctx)
-{
-    (void)b; (void)ctx;
-    g_bound = vd;
-    return VMM_OK;
-}
+#include "fake_bind.h"
 
 void virtio_bind_reset(struct virtio_bind *b) { (void)b; }
 

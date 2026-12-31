@@ -9,7 +9,6 @@
  * le64 capacity。
  */
 #define _GNU_SOURCE
-#include <stdarg.h>
 #include <stdio.h>
 
 #include "monitor.h"
@@ -31,53 +30,11 @@ static char g_last_log[512];
 
 #include "log_last.h"
 
-static struct virtio_dev *g_bound;
-
-int virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
-                         const struct opts *o)
-{
-    (void)o;
-    b->kind = kind;
-    b->name = name;
-    return VMM_OK;
-}
-
-int virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
-                       const struct vmm_attach_ctx *ctx)
-{
-    (void)b; (void)ctx;
-    g_bound = vd;
-    return VMM_OK;
-}
+#include "fake_bind.h"
 
 void virtio_bind_reset(struct virtio_bind *b) { (void)b; virtio_set_status(g_bound, 0); }
 
-/* ------------------------------------------------------------------ */
-/* monitor 的替身                                                      */
-/* ------------------------------------------------------------------ */
-
-struct mon_req { FILE *f; char *text; size_t len; char err[256]; };
-
-static struct mon_cmd g_cmd, g_info;
-
-FILE *mon_out(struct mon_req *r) { return r->f; }
-
-int mon_err(struct mon_req *r, const char *fmt, ...)
-{
-    va_list ap;
-
-    va_start(ap, fmt);
-    vsnprintf(r->err, sizeof(r->err), fmt, ap);
-    va_end(ap);
-    return MON_ERR;
-}
-
-int monitor_register(struct monitor *m, enum mon_table t, const struct mon_cmd *c)
-{
-    (void)m;
-    *(t == MON_TOP ? &g_cmd : &g_info) = *c;
-    return VMM_OK;
-}
+#include "sync_monitor.h"
 
 /* 执行 "kv ..."，line 是 NULL 时执行 "info kv"。返回输出，出错时是 "ERR " 加原因 */
 static const char *mon(const char *line)
@@ -614,20 +571,7 @@ static void case_random(void)
 
 static struct vmm_device g_dev[2];
 
-static int create(const struct vmm_device_type *type, const char *props, struct vmm_device *dev)
-{
-    struct opts o;
-    int r;
-
-    g_last_log[0] = 0;
-    *dev = (struct vmm_device){ .type = type, .arg = "ARG" };
-    if (opts_parse(&o, "--device", props, "driver") != VMM_OK)
-        exit(2);
-    r = type->create(&o, &dev->dev);
-    dev->id = strdup(opts_get(&o, "id") ? opts_get(&o, "id") : "");
-    opts_free(&o);
-    return r;
-}
+#include "device_create.h"
 
 static void case_properties(void)
 {

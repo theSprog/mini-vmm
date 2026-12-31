@@ -32,7 +32,6 @@ static unsigned g_flushes, g_done_at_flush;
 static int      g_flush_result = VMM_OK, g_add_result = VMM_OK;
 static uint8_t *g_mapped;
 static struct { uint64_t gpa, size; void *hva; int fd; } g_added;
-static struct virtio_dev *g_bound;
 
 /* 记下这时已经还给驱动的请求数：flush 在做的时候，它自己还不能算完成 */
 int blk_flush(struct blockdev *bd)
@@ -64,22 +63,7 @@ int mem_add_file(struct vmm_vm *vm, uint64_t gpa, uint64_t size, void *hva, int 
     return g_add_result;
 }
 
-int virtio_bind_get_opts(struct virtio_bind *b, enum virtio_bind_kind kind, const char *name,
-                         const struct opts *o)
-{
-    (void)o;
-    b->kind = kind;
-    b->name = name;
-    return VMM_OK;
-}
-
-int virtio_bind_attach(struct virtio_bind *b, struct virtio_dev *vd,
-                       const struct vmm_attach_ctx *ctx)
-{
-    (void)b; (void)ctx;
-    g_bound = vd;
-    return VMM_OK;
-}
+#include "fake_bind.h"
 
 void virtio_bind_reset(struct virtio_bind *b) { (void)b; }
 
