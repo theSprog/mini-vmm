@@ -13,8 +13,6 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
-#include <fcntl.h>
-#include <sched.h>
 #include <semaphore.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -98,36 +96,7 @@ void usernet_flow_error(struct usernet *un, struct usernet_flow *flow,
 }
 
 /* 转发和 TCP 用不到，但是和要测的代码在一起 */
-bool usernet_is_guest(struct in6_addr addr)
-{
-    (void)addr;
-    return true;
-}
-
-struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         struct in6_addr from, uint16_t from_port,
-                                         struct in6_addr guest, uint16_t port)
-{
-    (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
-    return NULL;
-}
-
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
-                           uint16_t port, const struct usernet_dgram *d)
-{
-    (void)un; (void)s; (void)guest; (void)port; (void)d;
-}
-
-void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
-                           const struct usernet_error *e)
-{
-    (void)un; (void)s; (void)e;
-}
-
-void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
-{
-    (void)un; (void)s;
-}
+#include "ignore_forward.h"
 
 void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
 {
@@ -158,30 +127,15 @@ static void wait_events(unsigned n)
 /* 环境                                                                */
 /* ------------------------------------------------------------------ */
 
-static bool write_file(const char *path, const char *text)
+#include "loopback_ns.h"
+
+/* 限制分片大小和禁止分片时能发出的最大报文。 */
+static bool enter_small_mtu_namespace(void)
 {
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    bool ok = fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text);
+    struct ifreq ifr;
+    int s = open_loopback_namespace(&ifr);
 
-    if (fd >= 0)
-        close(fd);
-    return ok;
-}
-
-static bool enter_namespace(void)
-{
-    struct ifreq ifr = { .ifr_name = "lo" };
-    char uid[32], gid[32];
-    int s;
-
-    snprintf(uid, sizeof(uid), "0 %u 1", geteuid());
-    snprintf(gid, sizeof(gid), "0 %u 1", getegid());
-    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0 || !write_file("/proc/self/setgroups", "deny") ||
-        !write_file("/proc/self/uid_map", uid) || !write_file("/proc/self/gid_map", gid))
-        return false;
-    s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    ifr.ifr_flags = IFF_UP;
-    if (s < 0 || ioctl(s, SIOCSIFFLAGS, &ifr) < 0)
+    if (s < 0)
         return false;
     ifr.ifr_mtu = LO_MTU;
     if (ioctl(s, SIOCSIFMTU, &ifr) < 0)
@@ -468,7 +422,7 @@ int main(int argc, char **argv)
     T_HANG_GUARD(60);
     sem_init(&g_event, 0, 0);
     case_resolver();
-    if (enter_namespace())
+    if (enter_small_mtu_namespace())
         case_sockets();
     else
         printf("  SKIP sockets: no user and network namespace: %s\n", strerror(errno));

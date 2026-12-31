@@ -11,8 +11,6 @@
  */
 #define _GNU_SOURCE
 #include <errno.h>
-#include <fcntl.h>
-#include <sched.h>
 #include <pthread.h>
 #include <semaphore.h>
 #include <signal.h>
@@ -22,8 +20,6 @@
 #include <time.h>
 #include <unistd.h>
 #include <arpa/inet.h>
-#include <net/if.h>
-#include <sys/ioctl.h>
 #include <sys/socket.h>
 
 #include "vmm.h"
@@ -52,16 +48,9 @@ struct usernet_conn {
 static struct usernet_conn *g_conn;
 static unsigned g_flushes;
 static volatile sig_atomic_t g_sigpipe;
-static sem_t g_changed;                     /* 每次 flush 一下 */
-/* 上面这些由 I/O 线程写、主线程读。sem 只说明又 flush 了一次，主线程可能在它之前就看到一半的
- * 结果，所以两边都持这把锁 */
-static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
-#define LOCKED(stmt)                                                            \
-    do {                                                                        \
-        pthread_mutex_lock(&g_lock);                                            \
-        stmt;                                                                   \
-        pthread_mutex_unlock(&g_lock);                                          \
-    } while (0)
+
+#include "flush_wait.h"
+
 static struct event_loop g_loop;
 
 void usernet_set_time(struct usernet *un, uint64_t now_ms)
@@ -69,15 +58,7 @@ void usernet_set_time(struct usernet *un, uint64_t now_ms)
     (void)un; (void)now_ms;
 }
 
-void usernet_flow_input(struct usernet *un, struct usernet_flow *f, const struct usernet_dgram *d)
-{
-    (void)un; (void)f; (void)d;
-}
-
-void usernet_flow_error(struct usernet *un, struct usernet_flow *f, const struct usernet_error *e)
-{
-    (void)un; (void)f; (void)e;
-}
+#include "ignore_flow.h"
 
 void usernet_conn_connected(struct usernet *un, struct usernet_conn *c, int err)
 {
@@ -90,37 +71,7 @@ void usernet_conn_ready(struct usernet *un, struct usernet_conn *c)
     (void)un; (void)c;
 }
 
-/* 转发用不到，但是和要测的代码在一起 */
-bool usernet_is_guest(struct in6_addr addr)
-{
-    (void)addr;
-    return true;
-}
-
-struct usernet_conn *usernet_conn_accept(struct usernet *un, struct usernet_stream *s,
-                                         struct in6_addr from, uint16_t from_port,
-                                         struct in6_addr guest, uint16_t port)
-{
-    (void)un; (void)s; (void)from; (void)from_port; (void)guest; (void)port;
-    return NULL;
-}
-
-void usernet_forward_input(struct usernet *un, struct usernet_socket *s, struct in6_addr guest,
-                           uint16_t port, const struct usernet_dgram *d)
-{
-    (void)un; (void)s; (void)guest; (void)port; (void)d;
-}
-
-void usernet_forward_error(struct usernet *un, struct usernet_socket *s,
-                           const struct usernet_error *e)
-{
-    (void)un; (void)s; (void)e;
-}
-
-void usernet_forward_closed(struct usernet *un, struct usernet_socket *s)
-{
-    (void)un; (void)s;
-}
+#include "ignore_forward.h"
 
 /* 像协议栈那样：能写的写，能读的读，直到 EAGAIN */
 static void on_flush(void *opaque)
@@ -151,58 +102,11 @@ static void on_flush(void *opaque)
 
 static struct user_sockets g_us = { .id = "n0", .loop = &g_loop, .flush = on_flush };
 
-/* 等到 cond 成立，每次 flush 之后看一次。上限只兜它永远不来的情况 */
-#define WAIT_UNTIL(cond)                                                        \
-    do {                                                                        \
-        struct timespec limit_;                                                 \
-                                                                                \
-        clock_gettime(CLOCK_REALTIME, &limit_);                                 \
-        limit_.tv_sec += 10;                                                    \
-        for (;;) {                                                              \
-            bool met_;                                                          \
-                                                                                \
-            LOCKED(met_ = (cond));                                              \
-            if (met_)                                                           \
-                break;                                                          \
-            if (sem_timedwait(&g_changed, &limit_) < 0) {                       \
-                CHECK(false, "%s did not happen", #cond);                       \
-                break;                                                          \
-            }                                                                   \
-        }                                                                       \
-    } while (0)
-
 /* ------------------------------------------------------------------ */
 /* 环境                                                                */
 /* ------------------------------------------------------------------ */
 
-static bool write_file(const char *path, const char *text)
-{
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    bool ok = fd >= 0 && write(fd, text, strlen(text)) == (ssize_t)strlen(text);
-
-    if (fd >= 0)
-        close(fd);
-    return ok;
-}
-
-static bool enter_namespace(void)
-{
-    struct ifreq ifr = { .ifr_name = "lo" };
-    char uid[32], gid[32];
-    int s;
-
-    snprintf(uid, sizeof(uid), "0 %u 1", geteuid());
-    snprintf(gid, sizeof(gid), "0 %u 1", getegid());
-    if (unshare(CLONE_NEWUSER | CLONE_NEWNET) < 0 || !write_file("/proc/self/setgroups", "deny") ||
-        !write_file("/proc/self/uid_map", uid) || !write_file("/proc/self/gid_map", gid))
-        return false;
-    s = socket(AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
-    ifr.ifr_flags = IFF_UP;
-    if (s < 0 || ioctl(s, SIOCSIFFLAGS, &ifr) < 0)
-        return false;
-    close(s);
-    return true;
-}
+#include "loopback_ns.h"
 
 static uint16_t g_port;
 
