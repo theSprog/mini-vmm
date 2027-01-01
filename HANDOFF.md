@@ -53,57 +53,57 @@ arch-distro 里程碑用 Arch 官方内核作为第二份配置，正是为了�
 
 | 区域 | 代码 | 笔记 |
 |---|---|---|
-| vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `blog/01`、`blog/02` |
-| guest 内存、memslot、MMIO hole、承载内存 | `src/mem.c`、`src/mem_backend.c` | `blog/13`、`blog/49` |
-| 中断控制器、中断注入 | `src/devices/platform/irqchip.c`；split 模式另有 `src/devices/platform/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/03`、`blog/04`、`blog/35`–`38` |
-| 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `blog/08`、`blog/09`、`blog/12` |
-| boot_params、E820、MP/ACPI 表 | `src/boot/` | `blog/08`、`blog/09` |
-| SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `blog/10`、`blog/11` |
-| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/platform/irqchip.c`、split 模式的 `src/devices/platform/i8254.c`、`src/arch/amd/svm.c` | `blog/05`、`blog/38` |
-| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/platform/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/06`、`blog/07`、`blog/39`、`blog/40` |
-| I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/chardev/stdio.c` | `blog/14` |
-| exit 统计、KVM 二进制统计 | `src/exit_stats.c`、`src/kvm_stats.c`、`src/vcpu.c` 和 `src/io_bus.c` 的分发路径 | `blog/15` |
-| PCI 总线、BAR 路由、PCI0 的 `_CRS`/`_PRT`、AML 编码 | `src/pci/`、`src/boot/aml.c`、`src/boot/acpi.c`、`src/boot/mptable.c` | `blog/16`、`blog/17` |
-| gdb 远程协议、整机暂停、guest debug 与断点 | `src/gdb/`、`src/vcpu.c` 的 `KVM_EXIT_DEBUG`、`src/smp.c` 的 `vm_request_stop` | `blog/30` |
-| monitor 协议与命令注册、vCPU 工作队列（`vcpu_queue_work`）、运行中读统计 | `src/monitor.c`、`src/monitor_cmds.c`、`src/smp.c`、`src/vcpu.c` 运行循环的 `EINTR` 分支 | `blog/34` |
-| virtqueue、virtio 设备状态机、PCI transport、锁的让出 | `src/virtio/`、`src/lock.c`、`tools/payload/virtio/` | `blog/44`、`blog/45` |
-| packed virtqueue（wrap counter、批量发布、event suppression），和 split 共用 `include/virtio/virtqueue.h` 的接口 | `src/virtio/virtqueue_packed.c`、`include/virtio/virtqueue_impl.h` | `blog/52` |
-| virtio-blk 的请求处理、落盘语义、discard、分批与通知 | `src/virtio/blk.c`、`src/block/blockdev.c`、`tests/blk_fio.py` | `blog/46` |
-| virtio-net 的收发、offload 修正、接收过滤、控制队列与环满流控 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c`、`tests/net_iperf.py` | `blog/47` |
-| 用户态网络：以太网、ARP、IPv4、ICMP echo，以及抓包 | `include/usernet/`、`src/usernet/`、`src/net/user.c`、`src/net/pcap.c` | `blog/73` |
-| 用户态网络：UDP、端口不可达、DHCP 服务器 | `src/usernet/udp.c`、`src/usernet/icmp.c`、`src/usernet/dhcp.c` | `blog/74` |
-| 用户态网络：经 host 的 socket 访问外面，DNS、ping、traceroute、路径 MTU、分片 | `src/usernet/flow.c`、`src/usernet/reasm.c`、`src/net/user_sockets.c` | `blog/75` |
-| 用户态网络：TCP 连接在协议栈里终结，状态机、流量控制、和 host 流 socket 的衔接 | `include/usernet/tcp.h`、`src/usernet/tcp*.c`、`src/net/user_streams.c` | `blog/76` |
-| 用户态网络：TCP 的重传、SACK 和拥塞控制，会丢包的网线 | `src/usernet/tcp_recovery.c`、`src/usernet/tcp_cc.c`、`src/net/link_sim.c` | `blog/77` |
-| 用户态网络：端口转发，主动打开的 TCP 连接，从别的线程操作协议栈 | `src/net/user_forward.c`、`src/net/user_monitor.c`、`include/net/user.h` | `blog/78` |
-| 用户态网络：IPv6，两种 IP 共用的地址类型和网络层接口，邻居发现，扩展首部 | `include/usernet/addr.h`、`src/usernet/ip.c`、`src/usernet/ipv6.c`、`src/usernet/ndp.c` | `blog/79` |
-| 用户态网络：和网卡省去校验和与分段，各种网络后端的性能对照 | `include/usernet/usernet.h` 的 `struct usernet_offload`、`src/usernet/tcp_output.c`、`src/net/user.c`、`tests/net_compare.py` | `blog/80` |
-| 网线接到另一个进程：字节流上的帧、两个方向的流控、断开与重连 | `src/net/stream.c`、`src/net/dgram.c`、`src/net/frame_reader.c`、`include/net/wire.h`、`include/net/netdev.h` 的 `NETDEV_TX_FULL` | `blog/81` |
-| virtio-net 多队列：收发对与 TAP 队列的对应、控制队列位置、VQ_PAIRS_SET 与 TAP 队列的挂摘 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c` | `blog/54` |
-| ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/platform/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/48` |
-| virtio MMIO transport、设备类型和 transport 的绑定、ACPI 与内核命令行两种发现方式及各自的中断线 | `src/virtio/mmio_transport.c`、`src/virtio/bind.c`、`include/boot/boot_devices.h`、`src/boot/acpi.c` 和 `src/boot/linux_boot.c` 里描述 virtio-mmio 的部分 | `blog/51` |
-| vhost 前端、vhost-vdpa 后端、offloaded virtio 设备、call eventfd 在 irqfd 与中转之间切换 | `src/vhost/`、`src/virtio/virtio.c` 的 offloaded 分支、`src/pci/msi.c` 的 `msix_irqfd_changed` | `blog/50` |
-| vhost-net 后端、按队列 offload、改对数和 offload 时停接收的次序 | `src/vhost/net.c`、`src/virtio/net.c`、`src/net/netdev.c` 的 vhost 分支 | `blog/55` |
-| vhost-user 协议两端：front end 的停环次序与断开处理，back end 作为又一个 virtio transport | `src/vhost/user*.c`、`include/vhost/user*.h` | `blog/56` |
-| 网卡的收发队列在 VMM 之外：vhost-net 和 vhost-user 共用的操作表，按对数启用环，后端退出等于拔网线 | `include/virtio/net_handler.h`、`src/vhost/user_net.c`、`src/vhost/net.c`、`src/net/vhost_user.c` | `blog/82` |
-| AF_XDP：四个环和 UMEM 里每一块的归属，自己收发帧的后端（攒一批再叫内核），接口停用和删除时怎么得知，权限由谁代办 | `include/net/xsk.h`、`src/net/xsk.c`、`src/net/af_xdp.c`、`src/net/xdp_prog.c`、`src/net/xdp_load_main.c` | `blog/83` |
-| virtio-fs：hiprio 与 request 队列的计数、tag、两侧页缓存的一致性 | `src/vhost/user_fs.c`、`src/virtio/fs_device.c`、`tools/guest/mapfile.c` | `blog/57` |
-| 内置文件服务端：host 目录的访问边界与 fd 账目、FUSE 编号和引用计数、同步执行与分批 | `include/fs/hostdir.h`、`src/fs/`、`src/virtio/fs.c` | `blog/58` |
-| virtio-9p：fid 的规则、与 virtio-fs 共用的 host 目录层和请求队列循环、写缓存下的追加 | `include/fs/p9_server.h`、`src/fs/p9_server.c`、`include/virtio/msgq.h`、`src/virtio/p9.c` | `blog/59` |
-| virtio-scsi：与 transport 无关的 SCSI 磁盘层，unit attention，task management 与命令的顺序 | `include/scsi/`、`src/scsi/`、`include/virtio/scsi.h`、`src/virtio/scsi.c` | `blog/60` |
-| virtio-pmem：文件映射成 guest 内存，DAX，flush，设备内存与 DMA，内存布局的共享 | `include/virtio/pmem.h`、`include/memory.h`、`src/virtio/pmem.c` | `blog/61` |
-| virtio-vsock：连接、credit 流控、关闭，host 一侧用 unix socket | `include/virtio/vsock.h`、`include/vsock/`、`src/vsock/` | `blog/62` |
-| vhost-vsock：收发队列交给 host 内核，复位时换实例，和 vhost-net 共用的队列交接 | `include/vhost/vsock.h`、`src/vhost/vsock.c`、`src/vhost/vhost.c` | `blog/63` |
-| virtio-balloon：向 guest 要回内存，空闲页上报，把页还给 host 的方法和它的前提 | `include/virtio/balloon.h`、`include/memory.h`、`src/virtio/balloon.c` | `blog/64` |
-| virtio-mem：按块插拔的内存，插拔与通知后端、还页的次序，vhost 内存表和 vDPA IOTLB 跟着变 | `include/mem_plug.h`、`src/mem_plug.c`、`include/virtio/mem.h`、`src/virtio/mem.c` | `blog/65` |
-| 锁的层级与让出，virtio 队列的分组、停下数据面的 pause，多个 I/O 线程 | `include/lock.h`、`include/virtio/virtio.h` 的“线程模型”、`src/virtio/virtio.c`、`include/io/iothread.h` | `blog/66` |
-| guest-runner：在指定内核上跑一个测试，内核报告、崩溃、卡死的判定，同步点事件，基线对比 | `tools/guest_run/`（`--help`）、`tools/guest_run/guest/proto.h`、`tools/debug-kernel.config` | `blog/67` |
-| virtio 故障注入：规范允许的坏时机，逐个寄存器访问定点，和 guest 管理操作组合，改几处重编内核、驱动的行覆盖 | `include/virtio/faults.h`、`include/virtio/virtio.h` 的 `struct virtio_hooks`、`tools/virtio_fault/`（`--help`） | `blog/68` |
-| 自定义 virtio 设备与驱动：规范，等待与取消，设备拿走时在途的请求，驱动的锁和生命周期 | `include/virtio/kv_abi.h`、`src/virtio/kv.c`、`tools/guest/kv/virtio_kv.c` | `blog/69` |
-| virtio-iommu：端点、域、映射的规则，总线上的翻译点，跨页的 DMA，VIOT，bypass 与两种复位 | `include/virtio/iommu_space.h`、`src/virtio/iommu.c`、`include/pci/pci.h` 的 `struct pci_iommu` 和 `pci_dma_map`、`src/boot/acpi.c` 的 `build_viot` | `blog/70` |
-| virtio-net 的 RSS 和哈希报告：命令的检查，队列和规则的先后，TAP 上的 eBPF 程序和 VMM 共用一份哈希代码，verifier 的限制，没有权限时怎样装载 | `include/net/rss_classify.h`、`include/net/rss_steer.h`、`src/virtio/net.c` 的 `set_steering`、`tools/bpf/` | `blog/71` |
-| VDUSE：进程向内核提供 virtio 磁盘，消息和状态，IOVA 与 bounce buffer，进程死掉后由新进程从 used ring 接着做 | `include/vduse/server.h`、`src/vduse/server.c`、`src/vduse/iova.c`、`include/virtio/virtqueue.h` 的 `vq_split_resume` | `blog/72` |
-| chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/53` |
+| vCPU 运行、世界切换 | `src/vcpu.c`、`src/vm.c`、`src/arch/amd/` | `blog/mini-vmm/01`、`blog/mini-vmm/02` |
+| guest 内存、memslot、MMIO hole、承载内存 | `src/mem.c`、`src/mem_backend.c` | `blog/mini-vmm/13`、`blog/mini-vmm/49` |
+| 中断控制器、中断注入 | `src/devices/platform/irqchip.c`；split 模式另有 `src/devices/platform/split_irqchip.c`（主板接线、KVM 接口、补发）和 `ioapic.c`、`i8259.c` | `blog/mini-vmm/03`、`blog/mini-vmm/04`、`blog/mini-vmm/35`–`38` |
+| 启动流程：命令行、板级装配、装载器 | `src/config.c`、`src/machine.c`、`src/main.c`、`src/boot/linux_boot.c`、`src/boot/payload.c` | `blog/mini-vmm/08`、`blog/mini-vmm/09`、`blog/mini-vmm/12` |
+| boot_params、E820、MP/ACPI 表 | `src/boot/` | `blog/mini-vmm/08`、`blog/mini-vmm/09` |
+| SMP、CPUID 拓扑、停机协调 | `src/smp.c`、`src/vcpu.c` | `blog/mini-vmm/10`、`blog/mini-vmm/11` |
+| PIT、TSC 校准、kvmclock 的发现（hypervisor CPUID 位） | `src/devices/platform/irqchip.c`、split 模式的 `src/devices/platform/i8254.c`、`src/arch/amd/svm.c` | `blog/mini-vmm/05`、`blog/mini-vmm/38` |
+| 16550A、RTC、i8042、ACPI PM、未注册端口 | `src/devices/platform/`、`src/boot/acpi.c`、`src/io_bus.c` | `blog/mini-vmm/06`、`blog/mini-vmm/07`、`blog/mini-vmm/39`、`blog/mini-vmm/40` |
+| I/O 线程、后端 fd、加锁顺序 | `src/io/event_loop.c`、`src/chardev/stdio.c` | `blog/mini-vmm/14` |
+| exit 统计、KVM 二进制统计 | `src/exit_stats.c`、`src/kvm_stats.c`、`src/vcpu.c` 和 `src/io_bus.c` 的分发路径 | `blog/mini-vmm/15` |
+| PCI 总线、BAR 路由、PCI0 的 `_CRS`/`_PRT`、AML 编码 | `src/pci/`、`src/boot/aml.c`、`src/boot/acpi.c`、`src/boot/mptable.c` | `blog/mini-vmm/16`、`blog/mini-vmm/17` |
+| gdb 远程协议、整机暂停、guest debug 与断点 | `src/gdb/`、`src/vcpu.c` 的 `KVM_EXIT_DEBUG`、`src/smp.c` 的 `vm_request_stop` | `blog/mini-vmm/30` |
+| monitor 协议与命令注册、vCPU 工作队列（`vcpu_queue_work`）、运行中读统计 | `src/monitor.c`、`src/monitor_cmds.c`、`src/smp.c`、`src/vcpu.c` 运行循环的 `EINTR` 分支 | `blog/mini-vmm/34` |
+| virtqueue、virtio 设备状态机、PCI transport、锁的让出 | `src/virtio/`、`src/lock.c`、`tools/payload/virtio/` | `blog/mini-vmm/44`、`blog/mini-vmm/45` |
+| packed virtqueue（wrap counter、批量发布、event suppression），和 split 共用 `include/virtio/virtqueue.h` 的接口 | `src/virtio/virtqueue_packed.c`、`include/virtio/virtqueue_impl.h` | `blog/mini-vmm/52` |
+| virtio-blk 的请求处理、落盘语义、discard、分批与通知 | `src/virtio/blk.c`、`src/block/blockdev.c`、`tests/blk_fio.py` | `blog/mini-vmm/46` |
+| virtio-net 的收发、offload 修正、接收过滤、控制队列与环满流控 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c`、`tests/net_iperf.py` | `blog/mini-vmm/47` |
+| 用户态网络：以太网、ARP、IPv4、ICMP echo，以及抓包 | `include/usernet/`、`src/usernet/`、`src/net/user.c`、`src/net/pcap.c` | `blog/mini-vmm/73` |
+| 用户态网络：UDP、端口不可达、DHCP 服务器 | `src/usernet/udp.c`、`src/usernet/icmp.c`、`src/usernet/dhcp.c` | `blog/mini-vmm/74` |
+| 用户态网络：经 host 的 socket 访问外面，DNS、ping、traceroute、路径 MTU、分片 | `src/usernet/flow.c`、`src/usernet/reasm.c`、`src/net/user_sockets.c` | `blog/mini-vmm/75` |
+| 用户态网络：TCP 连接在协议栈里终结，状态机、流量控制、和 host 流 socket 的衔接 | `include/usernet/tcp.h`、`src/usernet/tcp*.c`、`src/net/user_streams.c` | `blog/mini-vmm/76` |
+| 用户态网络：TCP 的重传、SACK 和拥塞控制，会丢包的网线 | `src/usernet/tcp_recovery.c`、`src/usernet/tcp_cc.c`、`src/net/link_sim.c` | `blog/mini-vmm/77` |
+| 用户态网络：端口转发，主动打开的 TCP 连接，从别的线程操作协议栈 | `src/net/user_forward.c`、`src/net/user_monitor.c`、`include/net/user.h` | `blog/mini-vmm/78` |
+| 用户态网络：IPv6，两种 IP 共用的地址类型和网络层接口，邻居发现，扩展首部 | `include/usernet/addr.h`、`src/usernet/ip.c`、`src/usernet/ipv6.c`、`src/usernet/ndp.c` | `blog/mini-vmm/79` |
+| 用户态网络：和网卡省去校验和与分段，各种网络后端的性能对照 | `include/usernet/usernet.h` 的 `struct usernet_offload`、`src/usernet/tcp_output.c`、`src/net/user.c`、`tests/net_compare.py` | `blog/mini-vmm/80` |
+| 网线接到另一个进程：字节流上的帧、两个方向的流控、断开与重连 | `src/net/stream.c`、`src/net/dgram.c`、`src/net/frame_reader.c`、`include/net/wire.h`、`include/net/netdev.h` 的 `NETDEV_TX_FULL` | `blog/mini-vmm/81` |
+| virtio-net 多队列：收发对与 TAP 队列的对应、控制队列位置、VQ_PAIRS_SET 与 TAP 队列的挂摘 | `src/virtio/net.c`、`src/net/netdev.c`、`src/net/tap.c` | `blog/mini-vmm/54` |
+| ioeventfd、GSI 路由表、MSI-X 的 irqfd | `src/devices/platform/gsi_route.c`、`src/pci/msi.c` 的 irqfd 部分、`src/virtio/pci_transport.c` 的 ioeventfd 部分 | `blog/mini-vmm/48` |
+| virtio MMIO transport、设备类型和 transport 的绑定、ACPI 与内核命令行两种发现方式及各自的中断线 | `src/virtio/mmio_transport.c`、`src/virtio/bind.c`、`include/boot/boot_devices.h`、`src/boot/acpi.c` 和 `src/boot/linux_boot.c` 里描述 virtio-mmio 的部分 | `blog/mini-vmm/51` |
+| vhost 前端、vhost-vdpa 后端、offloaded virtio 设备、call eventfd 在 irqfd 与中转之间切换 | `src/vhost/`、`src/virtio/virtio.c` 的 offloaded 分支、`src/pci/msi.c` 的 `msix_irqfd_changed` | `blog/mini-vmm/50` |
+| vhost-net 后端、按队列 offload、改对数和 offload 时停接收的次序 | `src/vhost/net.c`、`src/virtio/net.c`、`src/net/netdev.c` 的 vhost 分支 | `blog/mini-vmm/55` |
+| vhost-user 协议两端：front end 的停环次序与断开处理，back end 作为又一个 virtio transport | `src/vhost/user*.c`、`include/vhost/user*.h` | `blog/mini-vmm/56` |
+| 网卡的收发队列在 VMM 之外：vhost-net 和 vhost-user 共用的操作表，按对数启用环，后端退出等于拔网线 | `include/virtio/net_handler.h`、`src/vhost/user_net.c`、`src/vhost/net.c`、`src/net/vhost_user.c` | `blog/mini-vmm/82` |
+| AF_XDP：四个环和 UMEM 里每一块的归属，自己收发帧的后端（攒一批再叫内核），接口停用和删除时怎么得知，权限由谁代办 | `include/net/xsk.h`、`src/net/xsk.c`、`src/net/af_xdp.c`、`src/net/xdp_prog.c`、`src/net/xdp_load_main.c` | `blog/mini-vmm/83` |
+| virtio-fs：hiprio 与 request 队列的计数、tag、两侧页缓存的一致性 | `src/vhost/user_fs.c`、`src/virtio/fs_device.c`、`tools/guest/mapfile.c` | `blog/mini-vmm/57` |
+| 内置文件服务端：host 目录的访问边界与 fd 账目、FUSE 编号和引用计数、同步执行与分批 | `include/fs/hostdir.h`、`src/fs/`、`src/virtio/fs.c` | `blog/mini-vmm/58` |
+| virtio-9p：fid 的规则、与 virtio-fs 共用的 host 目录层和请求队列循环、写缓存下的追加 | `include/fs/p9_server.h`、`src/fs/p9_server.c`、`include/virtio/msgq.h`、`src/virtio/p9.c` | `blog/mini-vmm/59` |
+| virtio-scsi：与 transport 无关的 SCSI 磁盘层，unit attention，task management 与命令的顺序 | `include/scsi/`、`src/scsi/`、`include/virtio/scsi.h`、`src/virtio/scsi.c` | `blog/mini-vmm/60` |
+| virtio-pmem：文件映射成 guest 内存，DAX，flush，设备内存与 DMA，内存布局的共享 | `include/virtio/pmem.h`、`include/memory.h`、`src/virtio/pmem.c` | `blog/mini-vmm/61` |
+| virtio-vsock：连接、credit 流控、关闭，host 一侧用 unix socket | `include/virtio/vsock.h`、`include/vsock/`、`src/vsock/` | `blog/mini-vmm/62` |
+| vhost-vsock：收发队列交给 host 内核，复位时换实例，和 vhost-net 共用的队列交接 | `include/vhost/vsock.h`、`src/vhost/vsock.c`、`src/vhost/vhost.c` | `blog/mini-vmm/63` |
+| virtio-balloon：向 guest 要回内存，空闲页上报，把页还给 host 的方法和它的前提 | `include/virtio/balloon.h`、`include/memory.h`、`src/virtio/balloon.c` | `blog/mini-vmm/64` |
+| virtio-mem：按块插拔的内存，插拔与通知后端、还页的次序，vhost 内存表和 vDPA IOTLB 跟着变 | `include/mem_plug.h`、`src/mem_plug.c`、`include/virtio/mem.h`、`src/virtio/mem.c` | `blog/mini-vmm/65` |
+| 锁的层级与让出，virtio 队列的分组、停下数据面的 pause，多个 I/O 线程 | `include/lock.h`、`include/virtio/virtio.h` 的“线程模型”、`src/virtio/virtio.c`、`include/io/iothread.h` | `blog/mini-vmm/66` |
+| guest-runner：在指定内核上跑一个测试，内核报告、崩溃、卡死的判定，同步点事件，基线对比 | `tools/guest_run/`（`--help`）、`tools/guest_run/guest/proto.h`、`tools/debug-kernel.config` | `blog/mini-vmm/67` |
+| virtio 故障注入：规范允许的坏时机，逐个寄存器访问定点，和 guest 管理操作组合，改几处重编内核、驱动的行覆盖 | `include/virtio/faults.h`、`include/virtio/virtio.h` 的 `struct virtio_hooks`、`tools/virtio_fault/`（`--help`） | `blog/mini-vmm/68` |
+| 自定义 virtio 设备与驱动：规范，等待与取消，设备拿走时在途的请求，驱动的锁和生命周期 | `include/virtio/kv_abi.h`、`src/virtio/kv.c`、`tools/guest/kv/virtio_kv.c` | `blog/mini-vmm/69` |
+| virtio-iommu：端点、域、映射的规则，总线上的翻译点，跨页的 DMA，VIOT，bypass 与两种复位 | `include/virtio/iommu_space.h`、`src/virtio/iommu.c`、`include/pci/pci.h` 的 `struct pci_iommu` 和 `pci_dma_map`、`src/boot/acpi.c` 的 `build_viot` | `blog/mini-vmm/70` |
+| virtio-net 的 RSS 和哈希报告：命令的检查，队列和规则的先后，TAP 上的 eBPF 程序和 VMM 共用一份哈希代码，verifier 的限制，没有权限时怎样装载 | `include/net/rss_classify.h`、`include/net/rss_steer.h`、`src/virtio/net.c` 的 `set_steering`、`tools/bpf/` | `blog/mini-vmm/71` |
+| VDUSE：进程向内核提供 virtio 磁盘，消息和状态，IOVA 与 bounce buffer，进程死掉后由新进程从 used ring 接着做 | `include/vduse/server.h`、`src/vduse/server.c`、`src/vduse/iova.c`、`include/virtio/virtqueue.h` 的 `vq_split_resume` | `blog/mini-vmm/72` |
+| chardev（stdio、unix socket）与前端的流控契约，virtio console 的控制队列握手、两种传终端大小的路径，`device_add`/`device_del` 的运行时设备表 | `include/chardev/chardev.h`、`src/chardev/`、`src/virtio/serial.c`、`src/devices/hotplug.c` | `blog/mini-vmm/53` |
 
 ## 已知的小缺口
 

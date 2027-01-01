@@ -867,11 +867,11 @@ output: one line per finding, "DOC:LINE: KIND detail"; a summary goes to stderr.
   expect-not: FRAGMENT, NOTFOUND
 
 EXAMPLE:
-  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest blog/*.md
-  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest --apply blog/*.md
-  tools/kernel_bump.py refs --tree ~/linux-guest blog/*.md src/*.c
-  tools/kernel_bump.py refs --side host --tree ~/linux-host blog/*.md src/arch/amd/*.c
-  tools/kernel_bump.py logs --log /tmp/boot.log blog/12*.md
+  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest blog/*/*/*.md
+  tools/kernel_bump.py remap --old ~/linux-old --new ~/linux-guest --apply blog/*/*/*.md
+  tools/kernel_bump.py refs --tree ~/linux-guest blog/*/*/*.md src/*.c
+  tools/kernel_bump.py refs --side host --tree ~/linux-host blog/*/*/*.md src/arch/amd/*.c
+  tools/kernel_bump.py logs --log /tmp/boot.log blog/mini-vmm/12*/*.md
   tools/kernel_bump.py expect-not --tree ~/linux-guest
 
 NOTE:

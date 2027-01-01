@@ -158,5 +158,5 @@ python3 tools/trace_decode.py /tmp/mmio.txt --addr c00000c0              # BAR0 
 | [`MILESTONES.md`](MILESTONES.md) | 完整路线图、依赖关系、每个里程碑的验收标准 |
 | [`AGENTS.md`](AGENTS.md) | 工作契约：权威资料、推进方式、长期 invariant、完成标准 |
 | [`HANDOFF.md`](HANDOFF.md) | 开发环境、guest 内核配置兼容、测试环境的坑 |
-| [`blog/`](blog/) | 《从零入门虚拟化》系列，原理篇加实现篇 |
+| [`blog/`](blog/) | 面向读者的笔记，每个项目一个目录，按编号顺序阅读 |
 | [`tests/README.md`](tests/README.md) | 测试怎么跑、各 suite 的判据 |
