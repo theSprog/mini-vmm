@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="330" viewBox="0 0 870 330" role="img" aria-label="guest 写的地址经内存表翻译，表里没有的地址被拒绝">
+<title>guest 写的地址经内存表翻译，表里没有的地址被拒绝</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="330" rx="12" fill="#fff"/>
+<text x="130" y="34" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">guest 写的 GPA</text>
+<text x="435" y="34" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">内存表</text>
+<text x="740" y="34" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">VMM 的虚拟地址空间</text>
+<rect x="300" y="56" width="270" height="130" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="435" y="88" font-size="15" text-anchor="middle" fill="#25364a">GPA 0 起的 512 MB</text>
+<text x="435" y="114" font-size="16" text-anchor="middle" fill="#25364a">↓</text>
+<text x="435" y="142" font-size="15" text-anchor="middle" fill="#25364a">VMM 地址 H 起的 512 MB</text>
+<text x="435" y="172" font-size="13" text-anchor="middle" fill="#556474">表里只有 guest 的 RAM</text>
+<rect x="660" y="56" width="160" height="244" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<rect x="660" y="100" width="160" height="86" rx="0" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="740" y="148.4" font-size="15" text-anchor="middle" fill="#25364a">guest 的 RAM</text>
+<text x="740" y="84" font-size="13" text-anchor="middle" fill="#556474">VMM 的代码和数据</text>
+<text x="740" y="240" font-size="13" text-anchor="middle" fill="#556474">VMM 的代码和数据</text>
+<rect x="40" y="82" width="180" height="42" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="130" y="108.4" font-size="15" text-anchor="middle" fill="#25364a">描述符 A：RAM 内</text>
+<path d="M224 103 L296 103" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)"/>
+<path d="M574 142 L656 142" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)"/>
+<text x="614" y="130" font-size="13" text-anchor="middle" fill="#38835b">H + GPA</text>
+<rect x="40" y="232" width="180" height="42" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="130" y="258.4" font-size="15" text-anchor="middle" fill="#25364a">描述符 B：RAM 外</text>
+<path d="M224 253 L436 253 L436 192" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
+<text x="450" y="258" font-size="14" text-anchor="start" fill="#b8483f">查不到，停止处理并报错</text>
+</g></svg>

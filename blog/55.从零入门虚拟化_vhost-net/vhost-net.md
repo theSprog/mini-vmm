@@ -1,377 +1,588 @@
 # 从零入门虚拟化：vhost-net
 
-## 一、为什么要把网络数据面搬进内核？
+一台 4 个 CPU 的虚拟机，网卡已经有 4 对队列，有四条连接同时接收数据。按理说收包已经并行，可是四个 CPU 都没有用满，速度也上不去。
 
-### 1. 用户态后端里，一个帧要走哪些路
-
-virtio-net 的收发队列是 Guest 内存里的环。Guest 驱动把 buffer 放进环，VMM 从环里取出来，和网络后端 TAP 交换数据。用户态后端里，做这件事的是 VMM 进程的一个 I/O 线程。
-
-以接收一个帧为例：
-
-1. Host 网络栈把帧放进 TAP 的队列，唤醒 I/O 线程。
-2. I/O 线程从内核返回用户态，调用 `read`，再进一次内核，把帧复制到 VMM 自己的缓冲。
-3. I/O 线程回到用户态，从接收队列取出 Guest 的 buffer，把帧再复制一次，更新 used ring。
-4. I/O 线程写一个 eventfd，又进一次内核，由 KVM 给 Guest 注入中断。
-
-数据的来源（TAP）在内核里，通知的去处（KVM）也在内核里，只有“读写环”这一步在用户态。每一批帧都要为这一步在内核和用户态之间来回，每个帧都要做一次系统调用。
-
-### 2. 把读写环的那一步也放进内核
-
-环只是一段内存，处理它的规则写在 virtio 规范里，由谁来执行都可以。vhost-net 就是这个想法：Host 内核里有一个线程，它按 virtio 规范读写 Guest 的环，直接调用 TAP 的收发函数。VMM 只在开始时告诉它环在哪里、Guest 内存在哪里、通知走哪个 eventfd，之后不再参与收发。
-
-| 工作 | 用户态后端 | vhost-net |
-|---|---|---|
-| 读写收发队列的环 | I/O 线程 | vhost 线程 |
-| 和 TAP 交换帧 | 每帧一次 `read` 或 `writev` 系统调用 | 内核函数调用 |
-| 接收方向的数据复制 | TAP → VMM 的缓冲 → Guest | TAP → Guest |
-| Guest 的通知（kick） | ioeventfd 唤醒 I/O 线程 | ioeventfd 唤醒 vhost 线程 |
-| 给 Guest 的中断 | I/O 线程写 irqfd | vhost 线程写 irqfd |
-| feature 协商、配置空间、控制队列 | VMM | VMM |
-
-最后一行是边界：vhost-net 接手的只有收发队列。Guest 看到的 PCI 设备、feature、配置空间都由 VMM 提供，所以 Guest 分辨不出背后是哪种后端。
-
-![用户态后端与 vhost-net 的数据通路](./assets/images/datapath.svg)
-
-### 3. 三个容易混淆的名字
-
-| 名字 | 是什么 |
-|---|---|
-| vhost | 内核里处理 virtqueue 的公共框架（`drivers/vhost/vhost.c`），以及用户态配置它的一组 ioctl |
-| vhost-net | 建立在这个框架上的网络后端（`drivers/vhost/net.c`），对应字符设备 `/dev/vhost-net`，数据的另一头是 TAP |
-| vhost-user | 用同样的概念，但处理环的是另一个用户态进程，消息走 unix socket 而不是 ioctl |
-
-本章讲的是中间一行。
-
-## 二、VMM 要告诉 vhost-net 什么？
-
-### 1. 一个实例管一对队列
-
-每次 `open("/dev/vhost-net")` 得到一个实例，里面固定有两个队列：0 号（`VHOST_NET_VQ_RX`）是接收，1 号（`VHOST_NET_VQ_TX`）是发送。一个实例的两个队列由同一个线程处理。
-
-virtio-net 的第 k 对队列在设备里的编号是 2k（接收）和 2k+1（发送），所以 N 对队列开 N 个实例，设备里的队列 qi 对应第 qi/2 个实例的第 qi%2 个队列。这样每对队列有自己的线程，各对可以真正并行处理。
-
-### 2. 每个实例要交的东西
-
-| ioctl | 交什么 | 为什么需要 |
-|---|---|---|
-| `VHOST_SET_OWNER` | 当前进程 | 实例绑定到调用者的地址空间，线程用这个进程的页表访问内存 |
-| `VHOST_GET_FEATURES`、`VHOST_SET_FEATURES` | 环相关的 feature | 间接描述符、event idx、可合并接收 buffer 都改变环的读写方式，vhost 要知道 Guest 协商了哪些 |
-| `VHOST_SET_MEM_TABLE` | GPA 区间 → HVA 的表 | 描述符里写的 buffer 地址是 GPA，vhost 要翻译成它能访问的地址 |
-
-### 3. 每个队列要交的东西
-
-| ioctl | 交什么 |
-|---|---|
-| `VHOST_SET_VRING_NUM` | 环的大小 |
-| `VHOST_SET_VRING_BASE` | 从 avail ring 的第几项开始取，刚复位的环是 0 |
-| `VHOST_SET_VRING_ADDR` | 描述符表、avail ring、used ring 的地址 |
-| `VHOST_SET_VRING_KICK` | Guest 通知设备时写的 eventfd |
-| `VHOST_SET_VRING_CALL` | vhost 要通知 Guest 时写的 eventfd |
-| `VHOST_SET_VRING_ERR` | 环内容非法时写的 eventfd |
-| `VHOST_NET_SET_BACKEND` | TAP 队列的 fd |
-
-这里有两种地址，不能混用。环的地址（`VHOST_SET_VRING_ADDR`）是 VMM 进程的虚拟地址，由 VMM 翻译好再交；描述符里的 buffer 地址是 Guest 运行中随时写进去的 GPA，VMM 看不到，只能由 vhost 自己查内存表翻译。
-
-### 4. 后端 fd 就是开关
-
-`VHOST_NET_SET_BACKEND` 以外的 ioctl 都只是登记参数。设上 TAP 的 fd，vhost 才开始碰这个队列；设成 -1，它就停下。
-
-停下的保证很强，核对 `vhost_net_set_backend` 可以看到：ioctl 返回时，正在处理这个队列的工作已经做完，以后不再访问环和 buffer；vhost 已经从 TAP 预取、还没交给 Guest 的帧退回 TAP 的队列（`vhost_net_buf_unproduce`）；下一个要取的 avail 位置留着，再设上后端就从那里接着取。
-
-所以一个队列可以随时停、随时续，不丢位置。
-
-### 5. 通知怎样绕开 VMM
-
-`VHOST_SET_VRING_KICK` 交出去的就是 ioeventfd 用的那个 eventfd。Guest 写通知寄存器时，KVM 在内核里写这个 eventfd，vhost 线程被唤醒，VMM 没有 exit 要处理。
-
-`VHOST_SET_VRING_CALL` 交出去的是 irqfd。vhost 处理完一批 buffer 后写它，KVM 在内核里注入 MSI-X 中断。
-
-两头都接上之后，一个帧从 TAP 到 Guest 中断处理的整条路径都在内核里。
-
-## 三、哪些事还得 VMM 自己做？
-
-### 1. 控制队列
-
-改 MAC、设置接收过滤、改队列对数、开关 offload，这些命令走控制队列。vhost-net 不认识控制队列，它留在 VMM 的 I/O 线程里处理。但命令的效果要落到数据面上，而数据面已经不在 VMM 手里，所以 VMM 要把每条命令翻译成对 vhost 或 TAP 的操作：
-
-| 命令 | 用户态后端怎么做 | 用 vhost-net 时怎么做 |
-|---|---|---|
-| 接收过滤、改 MAC | 收到帧后逐个比较目的 MAC | 设成 TAP 的过滤器（`TUNSETTXFILTER`） |
-| 改队列对数 | 摘挂 TAP 队列，丢掉多出来那几对的帧 | 先停 vhost 的接收，再摘 TAP 队列 |
-| 开关接收 offload | 设置 TAP，再逐帧检查 | 停接收，设置 TAP，排空旧帧，恢复接收 |
-
-### 2. 过滤交给 TAP
-
-vhost-net 收到帧就往接收队列放，不看目的 MAC。规范要求设备 SHOULD 丢掉不匹配过滤器的帧，这件事改由更靠前的 TAP 来做：`TUNSETTXFILTER` 给接口装一张地址表，Host 往 TAP 发帧时 `check_filter` 不通过的直接丢掉。
-
-TAP 的过滤器有几条自己的规则，翻译时要照顾到：
-
-- 只有 8 个精确匹配的位置（`FLT_EXACT_COUNT`）。再多的组播地址改用哈希匹配，再多的单播地址会让整个过滤器失效，变成全部放行；
-- 广播地址不会自动放行，必须写进表里，否则 ARP 不通；
-- 地址个数为 0 表示不过滤。
-
-所以 VMM 把本机 MAC 排第一，然后是单播表、广播、组播表，让最重要的地址占住精确匹配的位置。放不下时过滤器只会变宽，不会漏掉该收的帧。规范允许这样：设备可以用哈希过滤，地址太多时也可以退到 allmulti 或 promiscuous，Guest 协议栈自己会丢掉多余的帧。
-
-## 四、mini-vmm 的实现
-
-### 1. 命令行
+在 host 上用 `top -H` 查看虚拟机监控程序（VMM）的各个线程：
 
 ```text
---netdev tap,id=n0,ifname=tap0,queues=4,vhost=on
---device virtio-net-pci,netdev=n0
+   %CPU COMMAND
+   99.6 io
+   29.3 vcpu0
+   28.3 vcpu2
+   28.0 vcpu3
+   23.6 vcpu1
 ```
 
-`vhost=` 是 TAP 后端的属性，默认 `off`，其余参数不变。两种组合在启动时就拒绝：
+`io` 是 VMM 的 I/O 线程，它占满了一个 CPU，四个 vCPU 都在等它。再用 `strace` 统计它的系统调用，几乎全是 `read`、`write` 这一类搬运数据的调用。
 
-| 组合 | 原因 |
-|---|---|
-| `vhost=on` 配 e1000 | vhost-net 只会读写 virtqueue，e1000 用的是自己的描述符环 |
-| `vhost=on` 配 `packed=on` | vhost-net 没有实现 packed virtqueue，它的 feature 表 `vhost_net_bits` 里没有 `VIRTIO_F_RING_PACKED` |
+**这个线程既不解析包，也不修改包，为什么会成为瓶颈？** 本章从这个现象出发，回答四个问题：
 
-### 2. 模块划分
+1. I/O 线程的时间花在哪里？
+2. 这份工作能不能交给 host 内核？
+3. 交出去时，VMM 要告诉内核什么？
+4. 哪些工作不能交出去？
 
-| 文件 | 职责 |
-|---|---|
-| `src/vhost/vhost.c` | 所有 vhost 后端共用的部分：占有实例、交内存表，交出和收回一个队列（`struct vhost_vq`），call eventfd 在 irqfd 和中转之间切换（`struct vhost_call`），接收错误通知 |
-| `src/vhost/net.c` | vhost-net 特有的部分：给队列设上 TAP，启动和停止的次序，开关接收 |
-| `src/virtio/net.c` | 网卡语义：何时启动和停止，控制命令如何翻译 |
-| `src/net/netdev.c` | TAP 一侧：`vhost=on` 时不把 TAP 登记到事件循环，提供过滤和排空两个操作 |
 
-核心数据结构是 `struct vhost_net`，`vq[]` 的下标就是 virtio 队列号：
 
-```c
-struct vhost_vq {                   /* 各种 vhost 设备共用 */
-    struct vhost_call call;         /* 中断怎么送，里面有 virtio 队列号 */
-    struct vhost_instance *in;      /* 所在的实例：fd 和它的内存表 */
-    unsigned          index;        /* 队列在实例里的编号：0 接收，1 发送 */
-    int               err_fd;       /* VRING_ERR eventfd */
-    bool              ready;        /* 环的参数已经交给 vhost */
-    ...
-};
+## 一、I/O 线程的时间花在哪里
 
-struct vhost_net_vq {
-    struct vhost_vq   q;
-    struct vhost_net *vn;
-    bool              running;      /* 设了后端 */
-};
-```
+guest 要收一个网络帧，数据要从 TAP 到达 guest 内存。**TAP** 是 host 内核提供的虚拟网卡，一端接入 host 网络栈，另一端是 VMM 打开的一个 fd。guest 内存里有一条 RX 队列，里面是驱动准备好的空 buffer。
 
-每个队列有三种状态：
+VMM 的 I/O 线程负责中间这一段：
 
-| 状态 | `ready` | `running` | 含义 |
-|---|---|---|---|
-| 未启动 | 否 | 否 | 归 VMM，vhost 手上没有它的参数 |
-| 暂停 | 是 | 否 | 参数已交，vhost 不碰它 |
-| 运行 | 是 | 是 | vhost 正在处理 |
+![用户态后端：I/O 线程每收一个帧都要进出一次内核](./assets/images/scheme-user.svg)
 
-“暂停”这个状态专门给接收队列用：多队列网卡在 Guest 发命令之前只能用第一对，其余几对的接收就停在这里。
+看一看每一步发生在哪里：
 
-### 3. 按队列决定谁来处理
+- **数据的来源**（TAP）在内核里。
+- **中断的去处**（KVM）也在内核里。
+- 只有“把帧放进队列”这一步在用户态。
 
-控制队列和收发队列在同一个设备里，却要由不同的一方处理，所以“交给进程外处理”必须是每个队列各自的属性。`virtio_queue_set_offloaded` 切换一个队列的归属，做法是修改它的 kick eventfd 在 epoll 里关心的事件：交出去时不关心任何事件，收回时重新关心可读。
+为了这一步，I/O 线程要不断进出内核，由此产生三种开销：
 
-哪些队列该交出去，要等协商结束才知道：
+| 开销 | 原因 |
+| --- | --- |
+| 系统调用 | TAP 的 fd 一次 `read` 只能取一个帧，收多少帧就要调用多少次 |
+| 多一次复制 | `read` 之前不知道下一个帧有多长，难以预先挑好 guest 的 buffer，所以常见的做法是先读进 VMM 自己的缓冲，再复制到 guest |
+| 等待调度 | 空闲之后来了新的帧，要先唤醒 I/O 线程，等它回到用户态，才能开始处理 |
 
-| 协商结果 | 0、1 号 | 2 号 | 控制队列 |
-|---|---|---|---|
-| 没有 `VIRTIO_NET_F_MQ` | 第一对 | 控制队列 | 2 号 |
-| 有 `VIRTIO_NET_F_MQ`，N 对 | 第一对 | 第二对的接收队列 | 2N 号 |
+前两种开销限制吞吐量，第三种增加延迟。
 
-2 号队列在两种结果下的身份完全不同。因此归属在每次 `DRIVER_OK` 时决定，在复位时全部收回。
+另外，这里只有一个 I/O 线程，它要处理全部四对队列。这不是用户态后端固有的限制，VMM 也可以使用多个 I/O 线程，但每个线程仍然有上面三种开销。
 
-### 4. 启动
 
-Guest 写 `DRIVER_OK` 时，`vhost_net_start` 依次做：
 
-1. 对每个收发队列：kick 归 vhost；设置 feature、环、错误 eventfd、call eventfd。
-2. `netdev_rx_drain` 丢掉此刻排在 TAP 里的帧。
-3. 发送队列全部设上后端。
-4. 接收队列只给前 `rx_pairs` 对设上后端，刚复位的设备是 1 对。
+## 二、谁都可以处理队列
 
-第 2 步是因为 TAP 在设备工作之前就可能已经排着帧，它们甚至可能带着上一次协商的 offload。用户态后端逐帧检查，能把它们挑出来；vhost-net 会原样交给 Guest。
+virtio 的队列只是 guest 内存里的几个数组。怎样取出 buffer、怎样归还、什么时候发通知，规则都写在 virtio 规范里。**只要能访问这段内存，并且遵守规则，谁来处理都可以**，guest 分辨不出来。
 
-发送队列全部开始，是因为规范没有允许设备丢弃驱动已经放进去的帧，设备不需要知道驱动打算用几对。
+所以“由谁处理队列”是一个可以自由选择的问题。下面三种方案从 I/O 线程出发，依次减少它的开销。
 
-### 5. 停止
+### 方案一：I/O 线程批量提交系统调用
 
-`vhost_net_stop` 把每个队列的后端设成 -1，解除 kick eventfd，读掉错误 eventfd 上残留的计数，把 kick 收回 VMM。它在三种情形下调用：
+处理队列的仍然是 I/O 线程，但它把多次读写合成一批，一次提交给内核，例如使用 io_uring。
 
-- **设备复位。** 驱动写 0 并读回 0 之后就会收回环和 buffer 的内存。如果 vhost 还在运行，它会往已经挪作他用的内存里写帧，表现为 Guest 里随机的内存损坏。所以 `net_reset` 的第一步就是停 vhost，之后才动 TAP。
-- **环出错。** vhost 在环里读到非法内容时写 `VHOST_SET_VRING_ERR` 登记的 eventfd。VMM 停下所有队列，把设备置为 `DEVICE_NEEDS_RESET`，和用户态后端遇到坏环的处理一样。
-- **启动中途失败。** 已经启动的队列全部停下，同样进入 `DEVICE_NEEDS_RESET`。
+**解决了一部分系统调用开销**：每个帧平均不到一次。
 
-进程退出时直接关闭 vhost 的 fd，次序上要先于关闭 TAP 和释放 Guest 内存。`struct netdev_frontend` 的 `close` 回调就是为这个次序准备的。
+**问题是跨越内核和用户态的往返还在**。数据和通知的两端都在内核里，I/O 线程仍然要被唤醒，回到用户态放好数据，再进入内核发通知。
 
-### 6. 改队列对数
+### 方案二：内核线程处理队列
 
-规范规定，设备把 `VQ_PAIRS_SET` 命令放回 used ring 之后，不能再往多出来的接收队列放包。用 vhost-net 时，只摘下 TAP 队列还不够：vhost 一次会从 TAP 预取一批帧存在自己手里（最多 `VHOST_NET_BATCH` 个），TAP 队列摘下之后，这批帧仍会进入接收队列。
+既然两端都在内核里，就把中间这一步也放进内核。host 内核里有一个线程，它按照 virtio 的规则读写 guest 的队列，直接从 TAP 取帧。这就是 **vhost-net**，这个线程叫作 vhost 线程：
 
-`set_pairs` 的次序是：
+![vhost-net：处理队列的线程在内核里，收发不再跨越边界](./assets/images/scheme-kernel.svg)
 
-```c
-if (n->vhost && v < n->pairs && vhost_net_set_rx(n->vhost, v) != VMM_OK)
-    return VMM_ERR_SYS;
-r = netdev_set_queues(n->net, v);
-if (r == VMM_OK)
-    n->pairs = v;
-else
-    netdev_set_queues(n->net, n->pairs);
-if (n->vhost && vhost_net_set_rx(n->vhost, n->pairs) != VMM_OK)
-    return VMM_ERR_SYS;
-```
+**解决了三种开销**：
 
-减少时，先停 vhost 的接收，预取的帧退回 TAP 队列，随后 TAP 队列被摘下，内核把里面的帧一起清空。增加时反过来，先挂上 TAP 队列，再开始接收。整个过程在命令放回之前完成。
+- 从 TAP 取帧是内核里的函数调用，不需要系统调用，而且可以一次取出一批。
+- vhost 线程能先看到下一个帧的长度，再挑选 guest 的 buffer，所以只复制一次。
+- 唤醒之后直接开始处理，不需要先回到用户态。
 
-### 7. 关闭接收 offload
+**剩下的开销是 host 的网络协议栈**。帧在到达 TAP 之前，仍然要经过 host 的协议栈和网桥。对大多数虚拟机来说这是优点：防火墙、网桥、抓包这些 host 的功能都能照常使用。
 
-Guest 接受 `VIRTIO_NET_F_GUEST_TSO4` 时，Host 可以交给它一个几十 KB 的 TCP 大帧。Guest 用 `GUEST_OFFLOADS_SET` 关掉它之后，就不该再收到这种帧。
+### 方案三：另一个用户态进程直接控制物理网卡
 
-`TUNSETOFFLOAD` 只影响之后进入 TAP 的帧，已经排在队列里的大帧不会被切开。用户态后端对每个帧检查一次就能挡住。用 vhost-net 时只能让旧帧在恢复之前消失：停接收，设置 TAP，排空 TAP 队列，恢复接收。只有关掉 offload 时需要这样做，新增 offload 时旧帧都是 Guest 能接受的。
+如果连 host 协议栈的开销也不能接受，就由一个专门的用户态进程直接控制物理网卡，同时处理虚拟机的队列。它不等待中断，而是在独占的 CPU 上不停检查有没有新的帧，这种方式叫作轮询：
 
-`netdev_rx_drain` 不能一直读到 `EAGAIN` 为止：Host 不停发包时永远读不空。TAP 队列里的帧数不会超过接口的发送队列长度，所以每个队列最多读这么多次，之后剩下的一定是新设置生效后到达的帧。
+![另一个用户态进程直接控制物理网卡，收发不经过内核](./assets/images/scheme-bypass.svg)
 
-### 8. 中断路由变化
+**解决了协议栈开销**，也没有唤醒的延迟。
 
-MSI-X 向量没被屏蔽时，call eventfd 就是 irqfd。Guest 屏蔽向量、改向量目标，或者根本没有打开 MSI-X 时，中断不能直接进 KVM。这时 `vhost_call_sync` 把 call 换成一个中转 eventfd，I/O 线程读到之后调用 `virtio_queue_raise`，由 transport 按当时的状态处理（记 pending 位、拉 INTx 等）。路由恢复后再换回 irqfd。
+**代价是独占资源**：没有流量时，轮询的 CPU 也是占满的；物理网卡交给这个进程之后，host 的防火墙、网桥和抓包工具都看不到这些帧，需要的功能要由这个进程自己实现。
 
-因此 `irqfd=off` 或 MMIO transport 也能用 vhost-net，只是中断多绕一步。
+### 三种方案对比
 
-### 9. 执行流：Guest 下载一个文件
+| | I/O 线程批量提交 | vhost-net | 用户态交换进程 |
+| --- | --- | --- | --- |
+| 谁处理队列 | VMM | host 内核线程 | 另一个进程 |
+| 每批帧的往返 | 有 | 没有 | 没有 |
+| host 的网络功能 | 可用 | 可用 | 不可用 |
+| 空闲时占用 CPU | 不占用 | 不占用 | 占满 |
+| 适合 | 功能优先，流量不大 | 一般的虚拟机 | 专门处理网络流量的机器 |
 
-1. Guest 驱动启动时往接收队列放好 buffer，写通知寄存器。KVM 匹配到 ioeventfd，唤醒 vhost 线程，vCPU 立即回到 Guest。
-2. Host 网络栈把数据帧交给 TAP。TAP 先过一遍 MAC 过滤器，按流选出队列，唤醒读这个队列的 vhost 线程。
-3. vhost 线程从 TAP 预取一批帧，从 avail ring 取出描述符，用内存表把 GPA 翻译成 HVA，把帧直接复制到 Guest buffer，更新 used ring。
-4. 需要通知时，vhost 线程写 call eventfd，KVM 注入 MSI-X 中断。
-5. Guest 协议栈处理数据，把 ACK 放进发送队列，写通知寄存器，回到第 1 步的路径。
+本章讲方案二。
 
-VMM 的 I/O 线程没有出现在任何一步里。
 
-## 五、最反直觉的地方
 
-### 1. 进内核不一定更快
+## 三、VMM 要告诉内核什么
 
-直觉上，内核后端应该在所有负载下都更快。实际对比（`tests/net_iperf.py`）呈现的是另一种样子：有的负载成倍提高，有的几乎不变。原因要从“瓶颈在哪个线程、它每个帧做什么”来看：
+vhost 线程要代替 I/O 线程，就需要知道 I/O 线程所知道的事情。逐个列出它工作时会遇到的问题，就得到了要交接的内容：
 
-| 负载 | 相比用户态后端 | 原因 |
-|---|---|---|
-| Guest 收 TCP | 明显提高 | 用户态后端要复制两次：TAP 到 VMM 的缓冲，再到 Guest。vhost 只复制一次 |
-| Guest 发 UDP 小包 | 明显提高 | 每个包很小，成本集中在每包一次的系统调用上。vhost 没有这次系统调用，还能把一批包一起交给 TAP |
-| Guest 发 TCP，一对队列 | 基本不变 | TSO 让每个帧有几十 KB，系统调用的成本摊薄到可以忽略。剩下的是一次复制和 Host 协议栈的接收处理，两种后端都在一个线程里做这些 |
-| Guest 发 TCP，多对队列 | 明显提高 | 用户态后端默认只有一个 I/O 线程，vhost 每对队列一个线程，分担同样的工作 |
-| Guest 收 UDP 小包 | 基本不变 | 瓶颈在 Guest：vCPU 处理每个包的协议栈开销占满 CPU，后端线程还有空闲，多出来的包在 TAP 队列上被丢掉 |
+![vhost 线程工作所需的五样东西，都由 VMM 在开始时交给它](./assets/images/handover.svg)
 
-结论可以这样概括：vhost-net 省掉的是系统调用、一次接收复制和单线程的限制。瓶颈正好在这三样上时收益很大，瓶颈在别处时没有收益。
+驱动启动网卡时，VMM 把这五样东西交给 vhost，之后就不再参与收发。
 
-判断自己的负载属于哪一种，看每个线程的 CPU 占用就够了：`top -H -p <vmm 的 pid>` 里 I/O 线程叫 `io`，vCPU 线程叫 `vcpuN`，vhost 线程叫 `vhost-<编号>`。占满一个 CPU 的那个就是瓶颈。
+### 内存表：为什么内核可以放心使用 guest 给的地址
 
-### 2. 多队列在这里才有并行
+队列里的每个 buffer 都有一个地址，它由 guest 填写，是 guest 物理地址（GPA）。内核线程要按照这个地址写数据，而 guest 可以填任何值。如果 guest 填了一个恶意的地址，会不会让内核写坏别的数据？
 
-用户态后端里，多队列只让 Guest 一侧受益：发包不抢锁，收包中断分散到各个 CPU。VMM 一侧仍是一个线程依次处理所有队列。
+不会。VMM 交给 vhost 一张**内存表**，说明哪一段 GPA 对应 VMM 的哪一段虚拟地址。vhost 只使用能在表里查到的地址：
 
-换成 vhost-net 之后，每对队列有自己的线程，两侧都并行。对比 `queues=4` 的两种后端，或者对比 `vhost=on` 的一对和四对，都能看到这部分差别。
+![guest 写的地址经内存表翻译，表里没有的地址被拒绝](./assets/images/memtable.svg)
 
-### 3. VMM 失去了逐帧检查的机会
+这里有两层保护：
 
-数据不经过 VMM，也就意味着 VMM 看不到它：
+- **表里只有 guest 的内存。** 查不到的地址会被拒绝，所以 guest 碰不到 VMM 的代码和数据。
+- **查到的结果是 VMM 的虚拟地址。** vhost 线程在 VMM 的地址空间里访问它，所以即使 VMM 给了一张错误的表，vhost 能访问的也只有这个 VMM 进程自己的内存。
 
-- 发送帧的网络头是否用了没协商的 offload，不再检查。TAP 仍会检查网络头本身是否合法；
-- 分队列的帧计数没有了，要到 Host 上看接口计数（`ip -s link show tap0`）；
-- 驱动在运行中清掉 PCI 的 Bus Master 位，用户态后端会停止访问 Guest 内存，vhost 不会知道。
+### 两个 eventfd：vhost 和 KVM 为什么不需要认识对方
 
-这些检查大多保护的是 Guest 自己。对 Host 的保护来自内存表：vhost 只能访问表里列出的 Guest RAM，描述符指向别处时翻译失败，触发 `VRING_ERR`。
+guest 放好 buffer 之后要通知 vhost，vhost 处理完又要向 guest 发中断。这两件事都要经过 KVM，但是 vhost 不调用 KVM 的任何接口。
 
-有一类坏包 vhost 不会报错。`handle_tx_copy` 为了一次交给 TAP 一批帧，先用 `vhost_net_build_xdp` 在内核里拼出每个帧。包比网络头（12 字节）还短，或者网络头里的校验和偏移超出包长时，这个函数返回错误，代码把描述符退回去，又立刻让自己重新被调度，于是对同一项反复重试：vhost 线程占满一个 CPU，后面的好包也发不出去，`VRING_ERR` 不会写。Host 内核有没有这个问题，看 `handle_tx_copy` 对 `vhost_net_build_xdp` 错误的处理：把持续性错误的描述符放回重试的就有，丢弃它的就没有。
+连接它们的是 **eventfd**，内核里的一个计数器，一方写入，另一方就被唤醒：
 
-只有不守规范的 Guest 才会触发，影响限于这台 VM 自己的发送队列和 vhost 线程，设备复位后恢复。给 TAP 设一个有限的发送缓冲（`TUNSETSNDBUF`）能避开它，因为那时 vhost 不走批量路径，但所有正常流量都会失去批量发送的好处，所以本实现不这样做。
+- **kick**：guest 写网卡的通知寄存器时，KVM 写这个 eventfd，vhost 线程被唤醒。
+- **call**：vhost 处理完一批帧后写这个 eventfd，KVM 向 guest 注入中断。
 
-### 4. vhost 线程的名字和归属
+VMM 创建两个 eventfd，一端交给 KVM，另一端交给 vhost。双方都只看到一个 eventfd，不知道另一端是谁，所以 vhost 也可以用在不使用 KVM 的虚拟机上。
 
-vhost 线程叫 `vhost-<编号>`，编号是调用 `VHOST_SET_OWNER` 的线程号，按最外层的 pid namespace 计。在容器或 WSL 里，它可能和 `ps` 显示的 VMM 进程号不同。
+> [!question] VMM 不参与收发，那么它退出时会怎样？
+>
+> vhost 实例是 VMM 打开的一个 fd。VMM 不论怎样退出，内核都会关闭这个 fd，同时停止对应的 vhost 线程。
 
-它是 VMM 进程里的一个线程，还是独立的内核线程，随内核而定：有 `CONFIG_VHOST_ENABLE_FORK_OWNER_CONTROL` 的内核由模块参数 `fork_from_owner_default` 决定。前者在 `/proc/<vmm>/task/` 下能看到，CPU 时间算在 VMM 头上；后者是单独的进程。找 vhost 线程时两处都要看：
+
+
+## 四、什么留在 VMM
+
+网卡的工作可以分成两类：
+
+| | 数据面 | 控制面 |
+| --- | --- | --- |
+| 内容 | 收发每一个帧 | 复位、协商功能、修改 MAC 地址、改变队列数量 |
+| 频率 | 每秒可能有几十万次 | 启动时几次，之后很少 |
+| 逻辑 | 简单，固定 | 复杂，随功能增加 |
+| 由谁处理 | vhost 线程 | VMM |
+
+只有数据面值得放进内核。控制命令快一毫秒没有意义，而它的代码更多，还要解析 guest 给的内容。内核里的代码出错会影响整台机器，所以留在外面更安全。
+
+这种划分也决定了 vhost-net 不是一个完整的网卡。guest 看到的 PCI 设备、寄存器和控制队列全部由 VMM 提供，vhost 只处理收发队列。
+
+### 划分带来的问题：VMM 看不到帧
+
+有些设置要对每一个帧生效。例如 guest 告诉网卡“只接收发给这个 MAC 地址的帧”。I/O 线程处理收发时，每收到一个帧就检查一次。现在帧不经过 VMM，vhost 也不检查 MAC 地址，这条规则由谁执行？
+
+解决办法是把规则交给数据经过的另一个位置。TAP 自己有一个 MAC 地址过滤器，VMM 收到 guest 的命令之后，把规则设置到 TAP 上，不符合的帧在进入队列之前就被丢弃。
+
+这是数据面和控制面分离之后的普遍做法：**控制面不再处理每一个数据，而是把决定变成规则，安装到数据面上。**
+
+### 修改设置时的次序
+
+规则变化时，还有一批帧在路上。例如 guest 要求“不再接收大于 MTU 的合并帧”，这时 TAP 的队列里可能已经排着几个这样的帧。I/O 线程可以逐个检查，把它们挑出来；vhost 不检查，会原样放进 guest 的队列。
+
+所以 VMM 要按下面的次序修改：
+
+1. 停止 vhost 接收。
+2. 修改 TAP 的设置。
+3. 清空 TAP 里排队的旧帧。
+4. 恢复接收。
+
+代价是丢失几个帧，换来的保证是：命令完成之后，guest 不会再收到不符合新设置的帧。
+
+
+
+## 五、怎样安全地停下来
+
+guest 重启时，驱动先复位网卡，然后收回队列和 buffer 占用的内存，用来存放别的数据。
+
+如果这时 vhost 线程还在运行，它会继续把收到的帧写进原来的 buffer。那里现在可能是另一个程序的数据，结果是 guest 内存被随机破坏，而且错误出现的位置和网卡毫无关系，很难查找。
+
+因此，**停止不能只是一个请求，必须能够确认**。VMM 摘下 vhost 的 TAP，这个操作要等 vhost 线程做完手上的工作才返回：
+
+![复位时必须先等 vhost 停下，再告诉驱动复位完成](./assets/images/stop.svg)
+
+I/O 线程处理收发时，停止比较容易，因为收发和复位都由 VMM 自己的代码控制，用一把锁就能保证先后。处理者换成别人之后，“确认已经停止”就成了接口必须提供的功能。
+
+vhost 停下时还会记住处理到了队列的哪个位置，再次接上 TAP 就从那里继续，所以也可以用同样的方法临时暂停。虚拟机迁移时，这个位置会随队列一起交给目标机器。
+
+
+
+## 六、什么时候会变快
+
+换成 vhost-net 不一定提高速度。它减少的是**系统调用、一次接收复制和线程切换**，并且让每对队列有自己的线程。只有瓶颈正好在这些地方，才能看到效果：
+
+| 负载 | 效果 | 原因 |
+| --- | --- | --- |
+| guest 发送大量小包 | 提高最多 | 每个包的数据很少，时间主要花在系统调用上 |
+| guest 接收大量数据 | 提高 | 少一次复制 |
+| 多条连接同时收发，网卡有多对队列 | 提高 | 每对队列有自己的 vhost 线程，不再共用一个 I/O 线程 |
+| guest 发送大量数据，只有一对队列 | 几乎不变 | 一次系统调用能送出几十 KB，开销分摊之后已经很小；两种后端都由一个线程完成其余的工作 |
+| guest 里的程序处理得慢 | 不变，甚至变慢 | 瓶颈在 guest |
+
+判断方法和开头一样：在 host 上用 `top -H` 查看哪个线程占满了一个 CPU。如果是 I/O 线程，换成 vhost-net 会有帮助；如果是 vCPU，就没有帮助。
+
+### 为什么有时反而变慢
+
+表格的最后一行不只是“没有提高”，有时速度还会下降。原因在于通知的次数。
+
+中断和 kick 都有固定的开销，和这一次通知包含多少个帧无关，所以每次通知包含的帧越多越划算。帧能不能攒成一批，取决于后端处理得有多快：
+
+- **I/O 线程很忙时**，它处理其他队列的这段时间里，新的帧在 TAP 里排队。等它回来，就能一次取出好几个，只发一次中断。
+- **vhost 线程很空闲时**，每来一个帧就立即处理，立即发中断。guest 收到一个帧，就回复一个 ACK，这又是一次 kick。
+
+于是后端越快，每一批就越小，guest 花在通知上的时间就越多。如果 guest 本来就是瓶颈，总的速度就会下降。在虚拟机里再运行虚拟机时（嵌套虚拟化，WSL2 就是这种情况），每次通知的开销更大，这个现象也更明显。
+
+这是批处理系统的普遍规律：**立即处理能减少等待，攒成一批能减少总开销，两者不能同时做到最好。** 物理网卡为此提供了中断合并功能，让用户决定最多等待多久，virtio-net 后来也加入了这个功能。
+
+
+
+## 七、整体结构
+
+![数据面走内核里的 vhost 线程，控制面留在 VMM](./assets/images/model.svg)
+
+| 问题 | 做法 |
+| --- | --- |
+| 数据的两端都在内核里 | 处理队列的线程也放进内核 |
+| 内核不知道队列和内存在哪里 | VMM 在启动时交给它 |
+| guest 可能给出错误的地址 | 只使用内存表里能查到的地址 |
+| 通知要经过 KVM | 用 eventfd 连接，双方不需要认识对方 |
+| 逐帧检查没有了执行者 | 把规则安装到 TAP 上 |
+| 内存收回之前必须停下 | 停止操作等工作做完才返回 |
+
+> **核心规则只有一条：VMM 决定怎样收发，内核负责收发。**
+
+
+
+## 八、本质复杂度和历史包袱
+
+| 本质的：换个设计也存在 | 历史的：重新设计可以避免 |
+| --- | --- |
+| 处理者要知道队列、内存和通知的位置 | 一个 vhost-net 实例固定只有一对队列 |
+| guest 给的地址必须检查 | vhost 线程算在谁的头上，前后改过几次 |
+| 停止必须能够确认 | |
+| 修改设置时要处理路上的帧 | |
+
+**一个实例只有一对队列**，是因为 vhost-net 出现时，virtio-net 还没有多队列。后来增加多队列时，没有修改 vhost-net 的接口，而是为每对队列打开一个实例，所以 4 对队列的网卡要打开 4 次，把同一张内存表交 4 遍。
+
+**vhost 线程算在谁的头上**，指它用掉的 CPU 时间由谁承担。它在内核里运行，做的却是某一台虚拟机的工作，所以应该由这台虚拟机承担：
+
+| 做法 | 效果 |
+| --- | --- |
+| 所有 vhost 共用内核的工作队列 | 分不清哪台虚拟机用了多少 CPU |
+| 每个实例一个内核线程，加入 VMM 所在的 cgroup | CPU 时间能够统计和限制，但是它不属于 VMM 进程，线程数量等限制按内核的身份计算，不起作用 |
+| 成为 VMM 进程的一个线程 | 各种限制都自然生效，但是一些管理工具没有预料到 VMM 会多出一个线程 |
+
+现在的内核默认采用最后一种，同时保留了第二种供选择，因为两种行为都已经有程序依赖。这也说明了一条设计原则：**代替别人工作的线程，从一开始就应该归属于委托它的一方。**
+
+
+
+## 九、如果今天重新设计
+
+vhost-net 出现的时候，用户态批量提交系统调用的 io_uring 还不存在，直接支持 virtio 队列的物理网卡也很少见。今天“谁来处理队列”有了更多的选择：
+
+| 谁处理队列 | 优点 | 代价 |
+| --- | --- | --- |
+| VMM，使用 io_uring | 不需要在内核里增加处理 guest 数据的代码 | 仍然有内核和用户态之间的往返 |
+| 内核线程（vhost-net） | 能使用 host 的网络功能，空闲时不占用 CPU | 内核里多了一段处理 guest 数据的代码 |
+| 另一个用户态进程（vhost-user） | 绕过协议栈，可以独立升级和重启 | 通常独占 CPU 和物理网卡 |
+| 物理网卡（vDPA） | host 的 CPU 不参与收发 | 需要特定的硬件，迁移更困难 |
+
+它们要交接的内容几乎相同：队列在哪里、内存怎样翻译、两个方向怎样通知、怎样停下。所以 vhost-user 和 vDPA 都沿用了 vhost 的这套接口。**vhost 留下来的不只是一个内核线程，还有一份“把队列交给别人”的约定。**
+
+如果只去掉历史包袱，我会做两处修改（这是设想，没有实现过）：
+
+- 一个实例管理任意多对队列，由 VMM 指定哪些队列共用一个线程。这样内存表只需要交一次，线程的数量也不再受队列数量限制。
+- vhost 线程从一开始就属于 VMM 进程。
+
+### 同样的思路在其他系统中
+
+vhost-net 的核心方法是：**数据的两端都在内核里，就不要让它绕道用户态；用户态只决定规则。** 很多系统采用同样的方法：
+
+| 系统 | 用户态决定 | 内核完成 |
+| --- | --- | --- |
+| vhost-net | 队列和内存在哪里，过滤规则 | TAP 与 guest 之间收发每个帧 |
+| `sendfile` | 发送哪个文件，发给哪个 socket | 从文件缓存到 socket 的数据传输 |
+| 内核 TLS（kTLS） | 握手，协商密钥 | 加密并发送每一条数据 |
+| Open vSwitch | 一条新的流应该转发到哪里 | 按缓存的规则转发之后的包 |
+
+它们也有同样的限制：需要用户态查看或修改数据内容时，数据仍然要交回用户态。
+
+
+
+## 十、动手实践
+
+### 准备
+
+开两个终端，都进到 mini-vmm 目录。终端 1 启动虚拟机，之后它就是 **guest**；终端 2 留在 **host**。
+
+测试工具是 iperf3，它在 guest 和 host 之间收发数据，报告速度。guest 用的 BusyBox 系统里没有它，所以把 host 上的 iperf3 和它需要的动态库一起放进根文件系统：
 
 ```sh
-ps -eLo pid,tid,comm | grep vhost-
+# 编译 guest 内核，已经有 guest-kernel/vmlinux 时跳过；--src 换成你的 Linux 源码目录
+tools/build_guest_kernel.sh --src ~/upstream/src/linux
+
+# 编译 VMM，准备带有 iperf3 的根文件系统
+make
+{ ldd $(which iperf3) | grep -o '/[^ ]*'; realpath $(gcc -print-file-name=libgcc_s.so.1); } |
+  sed 's/.*/--add &:&/' | xargs tools/build_initramfs.sh build/iperf.cpio.gz --add $(which iperf3):/bin/iperf3
 ```
 
-## 六、为什么现有验证足够
-
-### 1. 单元测试：次序
-
-vhost-net 最容易出错的是次序：晚一步停，内核就可能写到不该写的内存。`tests/unit/vhost_net_test.c` 把 vhost 的 ioctl 和 TAP 操作都换成桩，记进同一份日志，直接断言先后关系：
-
-- 复位时所有队列的后端先设成 -1，之后才出现对 TAP 的操作，最后 kick 回到 VMM；
-- 减少队列对数时，停接收在摘 TAP 队列之前；摘不下时恢复原来的接收；
-- 关掉 offload 时，停接收、设置 TAP、排空、恢复接收依次发生；
-- 没协商 MQ 时，2 号队列从未交给 vhost；
-- 内存表覆盖每个内存 slot，过滤器里有本机 MAC 和广播，放不下时放宽；
-- 复位之前写下的 `VRING_ERR`，不会让重新启动后的设备进入 `DEVICE_NEEDS_RESET`。
-
-最后两个用例使用真的 `/dev/vhost-net` 和一个真的 TAP：帧能在环和 TAP 之间双向通过；把 avail index 写坏，设备进入 `DEVICE_NEEDS_RESET`，复位后恢复收发。它们证明桩里假设的内核行为和真实内核一致。
-
-### 2. e2e：两种后端对照
-
-`tests/e2e/vhost-net.py` 用同一组步骤分别启动 `vhost=off` 和 `vhost=on`，对比结果：
-
-| 要证明的事 | 判据 |
-|---|---|
-| Guest 看到的设备不变 | 协商到的 feature 位图逐位相同，通道数相同 |
-| 数据正确 | 上传和下载的 sha256 一致 |
-| 收发不再经过 VMM | 下载期间 I/O 线程被唤醒的次数不到用户态后端的十分之一；VMM 自己发出的 MSI-X 消息数是 0 |
-| 每对队列一个线程 | 4 对队列时有 4 个 vhost 线程；`vhost=off` 时没有 |
-| 按流分队列仍然有效 | 绑在 CPU k 上的下载，中断主要落在接收队列 k |
-| 减到一对后不碰多余的队列 | 64 条流加一次下载期间，其余接收队列的中断增量正好是 0 |
-| 过滤生效 | 发往别人 MAC 的帧到不了 Guest；打开 promiscuous 后全部收到；改 MAC 后按新地址能通 |
-| 停得干净 | Host 不停发包时 `reboot -f`，新内核正常启动，下载完整 |
-| 中断能走慢路径 | `irqfd=off,ioeventfd=off` 和 virtio-net-mmio 下数据完整 |
-
-I/O 线程的唤醒次数取自 `/proc/<pid>/task/<tid>/status` 的 `voluntary_ctxt_switches`：线程每处理完一批事件就睡下一次。它剩下的少数几次唤醒来自串口和 monitor，与传了多少数据无关。
-
-`tests/mutants/vhost-net.py` 逐个破坏实现，例如复位时不停 vhost、先摘队列再停接收、没协商 MQ 时把 2 号队列也交出去、排空时不限次数，每一处破坏都让至少一个测试失败。
-
-### 3. 自己动手
-
-先确认当前用户能读写 `/dev/vhost-net`。文件不存在时加载模块：
+在终端 2 确认 host 支持 vhost-net，并且当前用户可以读写它：
 
 ```sh
-sudo modprobe vhost_net
 ls -l /dev/vhost-net
 ```
 
-建一个多队列 TAP，再启动 VMM：
+如果没有这个文件，用 `sudo modprobe vhost_net` 加载模块；如果没有权限，用 `sudo setfacl -m u:$USER:rw /dev/vhost-net` 授权。
+
+建一块多队列的 TAP，再启动 iperf3 的服务端：
 
 ```sh
-sudo ip tuntap add dev tap0 mode tap multi_queue user "$USER"
+sudo ip tuntap add dev tap0 mode tap multi_queue user $USER
 sudo ip addr add 10.0.2.1/24 dev tap0
 sudo ip link set tap0 up
-
-./build/vmm --mode linux --smp 4 --mem 512M \
-    --netdev tap,id=n0,ifname=tap0,queues=4,vhost=on \
-    --device virtio-net-pci,netdev=n0 \
-    --initrd build/initramfs.cpio.gz <vmlinux>
+iperf3 -s > /dev/null 2>&1 &
 ```
 
-然后观察：
+### 1. 找到瓶颈
 
-- `ps -eLo pid,tid,comm | grep vhost-`：应有 4 个线程；
-- Guest 里下载一个大文件，同时在 Host 上看 `top -H`：忙的是 vhost 线程，`io` 线程几乎不动；换成 `vhost=off` 再看一次，两者对调；
-- Guest 里 `ethchan eth0 1`，Host 上 `ip -d link show tap0` 的 `numdisabled` 变成 3。
-
-吞吐对比用一条命令完成。它在新的 network namespace 里建 TAP，用 Arch Guest 跑 iperf3，不需要 root：
+先用普通的用户态后端，在终端 1 启动虚拟机：
 
 ```sh
-python3 tests/net_iperf.py --devices virtio-net-pci --smp 4 --parallel 4 \
-    --netdev-props vhost=off --netdev-props vhost=on \
-    --netdev-props queues=4,vhost=off --netdev-props queues=4,vhost=on
+build/vmm --mode linux --smp 4 --mem 512M --append quiet \
+  --netdev tap,id=n0,ifname=tap0,queues=4,vhost=off \
+  --device virtio-net-pci,netdev=n0 \
+  --initrd build/iperf.cpio.gz guest-kernel/vmlinux
 ```
 
-绝对数字随机器和负载变化，只在同一次运行的各行之间比较。
+看到 `[guest ~]#` 以后，给网卡配上地址，再定义一个测试命令 `bench`，它用 4 条连接测试 3 秒：
 
-## 参考资料
+```text
+guest# ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0
+guest# bench() { iperf3 -c 10.0.2.1 -t 3 -P 4 "$@" | grep 'SUM.*receiver'; }
+```
 
-- OASIS VirtIO Specification，Network Device 一章：Virtqueues，Device configuration layout，Setting MAC Address Filtering，Automatic receive steering in multiqueue mode，Offloads State Configuration
-- `include/uapi/linux/vhost.h`、`include/uapi/linux/vhost_types.h`：`VHOST_SET_OWNER`、`VHOST_SET_MEM_TABLE`、`VHOST_SET_VRING_*`、`VHOST_NET_SET_BACKEND`、`struct vhost_memory`、`struct vhost_vring_addr`
-- `drivers/vhost/vhost.c`：`vhost_dev_set_owner`、`vhost_poll_start`、`vq_err`、`fork_from_owner_default`
-- `drivers/vhost/net.c`：`vhost_net_bits`、`vhost_net_set_backend`、`vhost_net_buf_unproduce`、`handle_rx`、`handle_tx_copy`、`vhost_tx_batch`、`VHOST_NET_BATCH`
-- `drivers/net/tun.c`：`update_filter`、`check_filter`、`FLT_EXACT_COUNT`、`set_offload`、`tun_sendmsg`、`tun_recvmsg`
-- `include/uapi/linux/if_tun.h`：`TUNSETTXFILTER`、`TUN_FLT_ALLMULTI`、`struct tun_filter`、`TUNSETOFFLOAD`
+下面用 `guest#` 和 `host$` 表示命令在哪一边敲。先后测试 guest 接收大量数据、guest 发送 64 字节的小包：
+
+```text
+guest# bench -R
+[SUM]   0.00-3.00   sec  5.44 GBytes  15.6 Gbits/sec                  receiver
+guest# bench -u -b 0 -l 64
+[SUM]   0.00-3.00   sec  24.7 MBytes  68.9 Mbits/sec  0.104 ms  0/404332 (0%)  receiver
+```
+
+让接收在后台一直运行，在 host 上查看 VMM 的各个线程（下面只列出 CPU 占用和线程名两列）：
+
+```text
+guest# iperf3 -c 10.0.2.1 -t 60 -P 4 -R > /dev/null &
+host$  top -H -p $(pgrep -x vmm)
+   %CPU COMMAND
+   99.6 io
+   29.3 vcpu0
+   28.3 vcpu2
+   28.0 vcpu3
+   23.6 vcpu1
+```
+
+`io` 占满了一个 CPU，它就是瓶颈。用 `strace` 统计它在 3 秒里做了什么：
+
+```text
+host$  io() { ps -L -o tid=,comm= -p $(pgrep -x vmm) | awk '$2 == "io" { print $1 }'; }
+host$  sudo timeout -s INT 3 strace -c -p $(io)
+% time     seconds  usecs/call     calls    errors syscall
+------ ----------- ----------- --------- --------- ----------------
+ 49.77    0.349080          35      9785       203 read
+ 28.49    0.199839         109      1827           writev
+ 14.59    0.102309          49      2052           write
+  3.94    0.027603          34       806           epoll_ctl
+  3.22    0.022618          55       406           epoll_wait
+```
+
+其中 `read` 是从 TAP 收帧，`writev` 是向 TAP 发帧，`write` 是通知 KVM 注入中断。`strace` 会让被跟踪的线程变慢，所以只看各种调用的比例。
+
+### 2. 换成 vhost-net
+
+先结束测试，再关闭虚拟机。如果测试没有结束就关机，iperf3 的服务端会以为它还在进行，拒绝之后的测试：
+
+```text
+guest# killall iperf3; sleep 1
+guest# poweroff -f
+```
+
+把 `vhost=off` 改成 `vhost=on`，其他参数不变：
+
+```sh
+build/vmm --mode linux --smp 4 --mem 512M --append quiet \
+  --netdev tap,id=n0,ifname=tap0,queues=4,vhost=on \
+  --device virtio-net-pci,netdev=n0 \
+  --initrd build/iperf.cpio.gz guest-kernel/vmlinux
+```
+
+重复同样的测试：
+
+```text
+guest# ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0
+guest# bench() { iperf3 -c 10.0.2.1 -t 3 -P 4 "$@" | grep 'SUM.*receiver'; }
+guest# bench -R
+[SUM]   0.00-3.00   sec  9.38 GBytes  26.8 Gbits/sec                  receiver
+guest# bench -u -b 0 -l 64
+[SUM]   0.00-3.00   sec   119 MBytes   331 Mbits/sec  0.032 ms  1159/1942712 (0.06%)  receiver
+```
+
+两项都提高了，小包提高得更多。再看各个线程：
+
+```text
+guest# iperf3 -c 10.0.2.1 -t 60 -P 4 -R > /dev/null &
+host$  top -H -p $(pgrep -x vmm)
+   %CPU COMMAND
+   98.2 vcpu3
+   97.2 vcpu0
+   96.2 vcpu2
+   95.9 vcpu1
+   72.9 vhost-1+
+   72.2 vhost-1+
+   69.9 vhost-1+
+   63.9 vhost-1+
+    0.0 io
+```
+
+出现了四个 `vhost-` 开头的线程，每对队列一个，`io` 空闲了。现在占满 CPU 的是四个 vCPU，瓶颈转移到了 guest。
+
+再统计一次 I/O 线程的系统调用：
+
+```text
+host$  sudo timeout -s INT 3 strace -c -p $(io)
+strace: Process 1165214 attached
+strace: Process 1165214 detached
+```
+
+没有统计表，因为这 3 秒里 I/O 线程**一次系统调用也没有**，而数据一直在传输。
+
+### 3. 瓶颈在 guest 时没有效果
+
+iperf3 默认每次读取 128 KB。很多普通程序每次只读几 KB，读同样多的数据要多做几十次系统调用，guest 就更容易成为瓶颈。用 `-l 4K` 模拟这种程序：
+
+```text
+guest# killall iperf3; sleep 1
+guest# bench -R -l 4K
+[SUM]   0.00-3.00   sec  6.76 GBytes  19.4 Gbits/sec                  receiver
+```
+
+提高的部分大半消失了。用 `vhost=off` 启动虚拟机再测这一项，两者相差不多，有时甚至是 `vhost=off` 更快。
+
+具体数字因机器而异，关注两种后端之间的差别。
+
+### 4. 故意拖慢 I/O 线程
+
+这个实验直接显示哪些工作留在 VMM，哪些已经交给内核。`strace` 可以给系统调用增加延迟，让 I/O 线程每次醒来都多等 0.1 秒。
+
+先从 host ping 虚拟机，再拖慢 I/O 线程 10 秒，趁这段时间再 ping 一次，并在 guest 里修改队列数量：
+
+```text
+host$  ping -c 3 10.0.2.15 | tail -1
+rtt min/avg/max/mdev = 0.401/0.457/0.515/0.046 ms
+host$  sudo timeout -s INT 10 strace -qq -o /dev/null -e inject=epoll_wait:delay_exit=100000 -p $(io) &
+host$  ping -c 3 10.0.2.15 | tail -1
+rtt min/avg/max/mdev = 0.295/0.680/1.104/0.331 ms
+guest# time ethchan eth0 1
+CHANNELS max=4 combined=1
+real    0m 0.10s
+```
+
+- **ping 没有变慢**，因为收发由 vhost 线程处理，不经过 I/O 线程。
+- **修改队列数量变慢了**，因为控制命令仍然由 I/O 线程处理。`ethchan` 是 mini-vmm 自带的小工具，相当于 `ethtool -L`。
+
+这 10 秒里在 guest 终端打字也会有延迟，因为串口同样由 I/O 线程处理。
+
+用 `vhost=off` 启动虚拟机，重复这一组命令，ping 的时间会变成 200 毫秒左右：收到请求和发出应答，I/O 线程各要醒来一次。
+
+### 5. 用在日常的虚拟机上
+
+vhost-net 是 host 内核的功能，任何 VMM 都可以使用。QEMU 也只需要加上 `vhost=on`。先关闭 mini-vmm 的虚拟机，再用同一块 TAP、同一个 guest 内核启动 QEMU：
+
+```text
+guest# poweroff -f
+```
+
+```sh
+qemu-system-x86_64 -accel kvm -cpu host -smp 4 -m 512M -nographic \
+  -netdev tap,id=n0,ifname=tap0,script=,downscript=,queues=4,vhost=on \
+  -device virtio-net-pci,netdev=n0,mq=on \
+  -kernel guest-kernel/arch/x86/boot/bzImage -initrd build/iperf.cpio.gz -append "console=ttyS0 quiet"
+```
+
+在 host 上可以看到同样的四个线程：
+
+```text
+host$  ps -eLo pid,tid,comm | grep vhost-
+1165358 1165360 vhost-14134
+1165358 1165361 vhost-14134
+1165358 1165362 vhost-14134
+1165358 1165363 vhost-14134
+```
+
+用 libvirt 管理的虚拟机，网卡是 virtio 并且 host 支持时，默认就会使用 vhost-net。用上面这条 `ps` 命令检查自己的虚拟机，如果没有看到 `vhost-` 线程，通常是 `/dev/vhost-net` 不存在或者没有权限。
+
+> [!tip] 实际用途
+>
+> 虚拟机网络慢的时候，先在 host 上用 `top -H` 看哪个线程占满了 CPU：
+>
+> - VMM 的 I/O 线程占满：换成 vhost-net。
+> - 只有一个 `vhost-` 线程占满：增加队列数量。
+> - vCPU 占满：瓶颈在 guest 里，修改网卡后端没有帮助。
+
+最后关闭虚拟机，再清理 TAP 和 iperf3 服务端：
+
+```text
+guest# poweroff -f
+host$  sudo ip link del tap0; kill %1
+```
+
+
+
+## 附录：查得到的细节
+
+### 三个容易混淆的名字
+
+| 名字 | 是什么 |
+| --- | --- |
+| vhost | host 内核里处理 virtio 队列的公共代码，以及用户态配置它的一组 ioctl |
+| vhost-net | 建立在 vhost 上的网络后端，字符设备是 `/dev/vhost-net`，数据的另一端是 TAP |
+| vhost-user | 同样的约定，但处理队列的是另一个用户态进程，配置通过 unix socket 而不是 ioctl 传递 |
+
+### 交接用到的 ioctl
+
+每次打开 `/dev/vhost-net` 得到一个实例，其中 0 号队列接收，1 号队列发送，由同一个 vhost 线程处理。网卡的第 k 对队列（k 从 0 开始）对应第 k 个实例。
+
+| ioctl | 作用 |
+| --- | --- |
+| `VHOST_SET_OWNER` | 把实例绑定到当前进程，创建 vhost 线程 |
+| `VHOST_GET_FEATURES`、`VHOST_SET_FEATURES` | 告诉 vhost 驱动协商了哪些会影响队列读写方式的 feature |
+| `VHOST_SET_MEM_TABLE` | 内存表 |
+| `VHOST_SET_VRING_NUM`、`VHOST_SET_VRING_BASE`、`VHOST_SET_VRING_ADDR` | 队列的长度、起始位置、三个数组的地址 |
+| `VHOST_SET_VRING_KICK`、`VHOST_SET_VRING_CALL` | 两个方向的 eventfd |
+| `VHOST_SET_VRING_ERR` | 队列内容非法时写的 eventfd |
+| `VHOST_NET_SET_BACKEND` | 接上 TAP 队列，开始收发；传入 -1 则停止，返回时保证已经停下 |
+
+队列本身的地址是 VMM 的虚拟地址，由 VMM 翻译好再交给 vhost；buffer 的地址是 GPA，由 vhost 用内存表翻译，因为它们由 guest 在运行中写入，VMM 看不到。
+
+### mini-vmm 的做法
+
+| 项目 | 说明 |
+| --- | --- |
+| 命令行 | `--netdev tap,...,vhost=on`，默认是 `off` |
+| 不能用于 e1000 | vhost 只会处理 virtio 队列，e1000 使用自己的描述符环 |
+| 不能和 `packed=on` 一起使用 | vhost-net 没有实现 packed 格式的队列 |
+| 收发队列和控制队列 | 逐条决定由谁处理。没有协商多队列时，2 号队列是控制队列；协商了多队列时，它是第 1 对的接收队列。所以每次协商完成后重新决定，复位时全部收回 |
+| 减少队列时 | 先停止 vhost 接收，再停用 TAP 队列，因为 vhost 会一次取出一批帧，只停用 TAP 队列挡不住已经取出的帧 |
+| MAC 过滤 | TAP 只能精确匹配 8 个地址，放不下时放宽规则，宁可多收，guest 的协议栈会丢弃多余的帧 |
+| 中断不能直接交给 KVM 时 | 例如 guest 屏蔽了中断，vhost 改为通知 I/O 线程，由它按照当时的状态处理 |
+
+vhost 线程的名字是 `vhost-` 加上创建它的线程号。线程号按最外层的 PID namespace 计算，在容器或 WSL 里可能和 `ps` 显示的 VMM 进程号不同。它是 VMM 的线程还是单独的内核线程，由 `vhost` 模块的参数 `fork_from_owner_default` 决定。
+
+### 对应的代码
+
+| 内容 | 位置 |
+| --- | --- |
+| 实例、内存表、交出和收回队列 | `src/vhost/vhost.c`：`vhost_instance_setup`、`vhost_vq_hand_over`、`vhost_call_sync` |
+| 接上和摘下 TAP | `src/vhost/net.c`：`start_all`、`set_backend`、`vn_stop` |
+| 控制命令和复位 | `src/virtio/net.c`：`set_pairs`、`net_reset` |
+| 过滤和清空 TAP | `src/net/netdev.c`：`netdev_rx_drain`；`src/net/tap.c` |
+| 内核的收发 | `drivers/vhost/net.c`：`handle_rx`、`handle_tx_copy`、`vhost_net_set_backend` |
+| 内核的地址翻译和线程 | `drivers/vhost/vhost.c`：`translate_desc`、`vhost_worker_create` |
+
+### 参考资料
+
+- Linux 头文件 `include/uapi/linux/vhost.h`、`include/uapi/linux/vhost_types.h`：各个 ioctl 和它们的参数。
+- Linux 提交 `3a4d5c94e959`（vhost_net: a kernel-level virtio server）：最初的设计，目标是减少收发过程中的系统调用，并且不假设 guest 怎样发出通知。
+- Linux 提交 `c23f3445e68e`（vhost: replace vhost_workqueue with per-vhost kthread）、`6e890c5d5021`（vhost: use vhost_tasks for worker threads）和 `7d9896e9f6d0`（vhost: Reintroduce kthread API and add mode selection）：vhost 线程归属的三次变化。
+- 本仓库的 `tests/net_iperf.py`：用 iperf3 比较不同后端在各种负载下的吞吐量，“什么时候会变快”一节的对比可以用它重现。

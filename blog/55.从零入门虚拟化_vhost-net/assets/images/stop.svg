@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="420" viewBox="0 0 870 420" role="img" aria-label="复位时必须先等 vhost 停下，再告诉驱动复位完成">
+<title>复位时必须先等 vhost 停下，再告诉驱动复位完成</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="420" rx="12" fill="#fff"/>
+<rect x="50" y="20" width="180" height="44" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="140" y="47.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">驱动（guest）</text>
+<rect x="350" y="20" width="180" height="44" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="440" y="47.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">VMM</text>
+<rect x="650" y="20" width="180" height="44" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="740" y="47.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">vhost 线程</text>
+<path d="M140 64 L140 318" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M140 364 L140 400" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M440 64 L440 400" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M740 64 L740 204" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<path d="M740 250 L740 400" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<text x="290" y="98" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">复位设备</text>
+<path d="M144 108 L436 108" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="590" y="138" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">摘下 TAP</text>
+<path d="M444 148 L736 148" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<rect x="650" y="204" width="180" height="46" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="740" y="232.4" font-size="15" text-anchor="middle" fill="#25364a">做完手上的帧</text>
+<path d="M740 152 L740 200" fill="none" stroke="#38835b" stroke-width="1.8" marker-end="url(#g)"/>
+<text x="590" y="262" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">已停下</text>
+<path d="M736 272 L444 272" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<text x="290" y="292" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">复位完成</text>
+<path d="M436 302 L144 302" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<rect x="24" y="318" width="232" height="46" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="140" y="346.4" font-size="15" text-anchor="middle" fill="#25364a">收回队列和 buffer 的内存</text>
+<text x="596" y="346" font-size="15" text-anchor="middle" fill="#38835b" font-weight="600">从这里起，vhost 不会再写 guest 内存</text>
+</g></svg>
