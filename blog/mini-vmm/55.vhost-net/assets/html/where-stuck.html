@@ -1,0 +1,309 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>包卡在哪里</title>
+<style>
+:root {
+  --ink:#25364a; --muted:#556474; --line:#cbd9e5; --blue:#4677b8; --ice:#eaf2ff; --red:#c8473d;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif; color:var(--ink); background:#fff;
+}
+* {box-sizing:border-box}
+/* 宽度按 vw 算，不随滚动条出现而变：否则图变窄就变矮，嵌入时按内容定高的一方会停在多出滚动条的状态 */
+html {overflow-x:hidden}
+body {width:min(100vw,900px);margin:auto;padding:12px}
+p {margin:0}
+.loads {display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+button {font:600 15px/1.35 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif;color:var(--ink);border:1.5px solid var(--blue);border-radius:10px;background:#fff;cursor:pointer;padding:9px 4px}
+button:hover {background:var(--ice)}
+button[aria-pressed=true] {background:var(--blue);color:#fff}
+button:focus-visible {outline:3px solid #dd892e;outline-offset:2px}
+svg {display:block;width:100%;margin-top:10px}
+svg text {fill:var(--ink);font-size:17px;text-anchor:middle}
+svg .small {font-size:15px;fill:var(--muted)}
+svg .head {font-size:19px;font-weight:600}
+.box {fill:#fff;stroke:#8793a0;stroke-width:1.5}
+.stuck {stroke:var(--red);stroke-width:3.5}
+.wire {stroke:#c3ced8;stroke-width:2;fill:none}
+.past {stroke:#8dbd9f;stroke-width:3}
+.says {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:8px 0 0 9%}
+.says p {border-left:4px solid #38835b;background:#f7faf8;border-radius:0 8px 8px 0;padding:8px 12px;font-size:15px;min-height:112px}
+.says p.bad {border-color:var(--red);background:#fdf6f5}
+.says b {display:block}
+</style>
+</head>
+<body>
+<div class="loads" id="loads"></div>
+<svg id="map" viewBox="0 0 900 480" role="img" aria-label="同样的包经过 I/O 线程和 vhost 线程到达 guest，卡住的位置会堆积"></svg>
+<div class="says" aria-live="polite"><p id="say0"></p><p id="say1"></p></div>
+<script>
+// 两边处理完全相同的包。线程（圆）一次处理一个包（方块）：I/O 线程住在用户态，碰 TAP 和 KVM 都要
+// 自己走进内核再走出来；vhost 线程就住在内核里。时间都是示意的比例，位置和先后次序是真实的。
+// 右边的 VMM 画在和左边相同的位置，包绕过它，这样两条路的差别一眼可见。
+const CROSS = 150, WALK = 80;       // 停在内核边界上的时间、走到边界的时间
+const BATCH = 4;                      // 取够几个包就发一次中断，没有包可取时不等凑够；一大块数据本身就算一批
+const LOADS = [
+  { name: '发送大量小包', send: true, lanes: 1, size: 13, every: 290, stack: 0, copy: 130,
+    say: [['卡在 I/O 线程', 'VMM 一次取走了全部的包，但是 TAP 的一次 write 只收一个包。所以每发一个，线程都要进出一次内核，时间几乎全花在来回的路上。', 'io'],
+          ['不再堆积', 'vhost 线程和 TAP 都在内核里，取出包直接交过去，没有来回。这种负载提高得最多。', null]] },
+  { name: '接收大块数据', lanes: 1, size: 26, every: 1550, stack: 750, copy: 480, guest: 500, batch: 1,
+    say: [['卡在 I/O 线程', 'TAP 的一次 read 也只给一个包，但这个包有几十 KB，来回的时间已经不算什么。慢在复制：先复制到 VMM，再复制到 guest，一共两次。', 'io'],
+          ['快一些', '只复制一次。但是协议栈的工作和这一次复制省不掉，所以提高有限。', null]] },
+  { name: '4 对队列同时接收', lanes: 4, size: 13, every: 1400, stack: 0, copy: 130, guest: 330,
+    say: [['卡在 I/O 线程', '四条队列都有包，却只有一个线程。它处理其中一条时，另外三条都在等。', 'io'],
+          ['不再堆积', '每对队列有自己的 vhost 线程，四条队列同时前进。', null]] },
+  { name: 'guest 处理得慢', full: true, lanes: 1, size: 13, every: 420, stack: 0, copy: 130, guest: 1100,
+    say: [['卡在 guest 程序', 'RX 队列已经放满，I/O 线程没有空位可放，只能等 guest 取走一个，才能再放一个。', 'guest'],
+          ['还是卡在 guest 程序', 'vhost 线程再快，也要等同一个 guest，所以换后端没有用。', 'guest']] },
+];
+const Y = { app: 42, rx: 104, io: 214, border: 272, vhost: 308, tap: 380, wire: 452 };
+const KVM = { x: 346, y: 380 };
+const HOLD = 24, DOOR = 232;          // 发送时 VMM 手里的包从哪里开始排，线程从哪里进出内核
+const SIDES = ['io', 'vhost'], ORIGIN = [84, 496];
+const COLOR = { io: '#d98a2b', vhost: '#38835b' };
+const $ = (id) => document.getElementById(id);
+let load, sides = [], tasks = [];
+
+// 一格放得下几个包：队列和 TAP 都从左往右排，TAP 有两行
+const laneW = () => load.lanes === 1 ? 210 : 58;
+const room = () => Math.floor((laneW() - 6) / (load.size + 4));
+const tapRoom = () => room() * (load.size > 20 ? 1 : 2);
+
+// 一个动作是一个生成器，每帧收到经过的毫秒数
+function* wait(ms) { for (let t = 0; t < ms;) t += yield; }
+function* go(o, x, y, ms) {
+  const x0 = o.x, y0 = o.y;
+  for (let t = 0; t < ms;) {
+    t += yield;
+    const k = Math.min(1, t / ms);
+    o.x = x0 + (x - x0) * k; o.y = y0 + (y - y0) * k;
+  }
+}
+function* until(ready) { while (!ready()) yield; }
+function spawn(gen) { gen.next(); tasks.push(gen); }
+
+const laneX = (k) => load.lanes === 1 ? 148 : 50 + k * 66;
+
+// 包的来源：接收时是 TAP，发送时是 guest 程序。放不下就等，或者由网络另一端放慢
+function* arrivals(s, k) {
+  const [queue, max] = load.send ? [s.rx[k], room()] : [s.tap[k], tapRoom()];
+  yield* wait(k * 90);
+  for (;;) {
+    if (queue.length < max) queue.push({});
+    yield* wait(load.every);
+  }
+}
+
+// 进出内核：走到边界，停一下，再走进去。停的这一下就是系统调用本身的开销
+function* cross(s, o, x, y, ms) {
+  const from = o.y, mid = o.x + (x - o.x) * (Y.border - from) / (y - from);
+  yield* go(o, mid, Y.border, ms);
+  s.flash = { x: mid, left: CROSS };
+  yield* wait(CROSS);
+  yield* go(o, x, y, ms);
+}
+
+function* fly(s, p, x, y, ms) {
+  s.packets.push(p);
+  yield* go(p, x, y, ms);
+  s.packets.splice(s.packets.indexOf(p), 1);
+}
+
+// vhost 线程和队列之间的路：从 VMM 旁边弯过去。由两段贝塞尔曲线组成，线和包用同一组控制点
+function bypass(k) {
+  const x = laneX(k), side = load.lanes === 1 ? 242 : [28, 62, 234, 268][k];
+  return [[[x, Y.vhost], [x, 260], [side, 266], [side, Y.io]], [[side, Y.io], [side, 162], [x, 168], [x, Y.rx + 17]]];
+}
+
+function* flyPast(s, k, up, ms) {
+  const halves = bypass(k), p = {};
+  const put = (way) => {
+    const u = up ? way : 1 - way, [a, b, c, d] = halves[u < .5 ? 0 : 1], t = u < .5 ? u * 2 : u * 2 - 1, v = 1 - t;
+    [p.x, p.y] = [0, 1].map((i) => v * v * v * a[i] + 3 * v * v * t * b[i] + 3 * v * t * t * c[i] + t * t * t * d[i]);
+  };
+  put(0);
+  s.packets.push(p);
+  for (let t = 0; t < ms;) { t += yield; put(Math.min(1, t / ms)); }
+  s.packets.splice(s.packets.indexOf(p), 1);
+}
+
+function* leave(s, x) { yield* fly(s, { x, y: Y.tap }, x, Y.wire, 220); s.done++; }
+
+// 队列在 guest 内存里，VMM 一次就能全部取走；TAP 在内核里，只能一个一个交
+function* ioSender(s, w) {
+  const at = (n, x) => x + 5 + load.size / 2 + n * (load.size + 4);
+  for (;;) {
+    yield* until(() => s.rx[0].length);
+    const n = s.rx[0].splice(0).length;
+    for (let i = 0; i < n; i++) spawn(fly(s, { x: at(i, 43), y: Y.rx }, at(i, HOLD), Y.io, 300));
+    yield* wait(300);
+    for (w.hold = n; w.hold;) {
+      w.hold--;
+      w.load = true;
+      yield* cross(s, w, DOOR, Y.tap - 34, WALK);
+      w.load = false;
+      spawn(leave(s, DOOR));
+      yield* cross(s, w, DOOR, Y.io, WALK);
+    }
+  }
+}
+
+function* vhostSender(s, w) {
+  const x = laneX(0);
+  for (;;) {
+    yield* until(() => s.rx[0].length);
+    s.rx[0].shift();
+    yield* flyPast(s, 0, false, load.copy);
+    w.load = true;
+    yield* go(w, x, Y.tap - 34, WALK / 2);
+    w.load = false;
+    spawn(leave(s, x));
+    yield* go(w, x, Y.vhost, WALK / 2);
+  }
+}
+
+function* receiver(s, w) {
+  const user = s.kind === 'io', home = { x: w.x, y: w.y };
+  let sent = [], turn = 0;
+  for (;;) {
+    const ready1 = (k) => s.tap[k].length && s.rx[k].length < room(), ready = () => w.lanes.some(ready1);
+    if (sent.length >= (load.batch || BATCH) || (sent.length && !ready())) {             // 通知 guest：一批只发一次
+      if (user) yield* cross(s, w, KVM.x, KVM.y - 26, WALK);
+      else yield* go(w, KVM.x - 42, KVM.y - 30, WALK);
+      spawn(interrupt(s, sent)); sent = [];
+      if (user) yield* cross(s, w, home.x, home.y, WALK); else yield* go(w, home.x, home.y, WALK);
+      continue;
+    }
+    yield* until(ready);
+    const order = w.lanes.map((_, n) => w.lanes[(turn + n) % w.lanes.length]);           // 轮流处理各条队列
+    const k = order.find(ready1), x = laneX(k);
+    turn = w.lanes.indexOf(k) + 1;
+    if (user) yield* cross(s, w, x, Y.tap - 34, WALK); else yield* go(w, x, Y.tap - 34, WALK / 2);
+    yield* wait(load.stack);
+    s.tap[k].shift();
+    w.load = true;
+    if (user) yield* cross(s, w, home.x, home.y, WALK + load.copy / 2); else yield* go(w, home.x, home.y, WALK / 2);
+    w.load = false;
+    if (user) yield* fly(s, { x: w.x, y: w.y }, x, Y.rx, load.copy); else yield* flyPast(s, k, true, load.copy);
+    s.rx[k].push({});
+    sent.push(k);
+  }
+}
+
+function* interrupt(s, lanes) {
+  const dot = { x: KVM.x, y: KVM.y - 24 };
+  s.dots.push(dot);
+  yield* go(dot, KVM.x, Y.app + 20, 260);
+  s.dots.splice(s.dots.indexOf(dot), 1);
+  for (const k of lanes) s.awake[k] = true;
+}
+
+function* guest(s, k) {
+  for (;;) {
+    yield* until(() => s.awake[k] && s.rx[k].length);
+    yield* wait(load.guest);
+    s.rx[k].shift(); s.done++;
+    if (!s.rx[k].length) s.awake[k] = false;
+  }
+}
+
+const box = (x, y, w, h, cls = '', fill = '#fff') =>
+  `<rect class="box ${cls}" x="${x - w / 2}" y="${y - h / 2}" width="${w}" height="${h}" rx="7" style="fill:${fill}"/>`;
+const text = (x, y, t, cls = '', more = '') => `<text x="${x}" y="${y}" class="${cls}" ${more}>${t}</text>`;
+const pack = (x, y) => `<rect x="${x - load.size / 2}" y="${y - load.size / 2}" width="${load.size}" height="${load.size}" rx="2.5" fill="#4677b8"/>`;
+const lanesOf = (n) => Array.from({ length: n }, (_, k) => k);
+
+const row = (packs, x, y, step) => packs.map((_, n) =>
+  pack(x - laneW() / 2 + 5 + load.size / 2 + (n % room()) * step, y - Math.floor(n / room()) * step)).join('');
+const START = 'style="text-anchor:start"';
+
+function drawSide(s, i) {
+  const user = s.kind === 'io', stuck = load.say[i][2], w = laneW(),
+    pile = !stuck ? '' : load.send ? 'vmm' : stuck === 'guest' ? 'rx' : 'tap', step = load.size + 4;
+  // 红框标出两处：包堆在哪里，和是谁慢
+  let out = text(196, 18, `后端是 ${user ? 'I/O 线程' : 'vhost-net'}`, 'head') +
+    box(196, Y.app + 4, 376, 32, stuck === 'guest' ? 'stuck' : '', '#eaf2ff') +
+    text(196, Y.app + 10, `guest 程序　已${load.send ? '发出' : '收到'} ${s.done} 个`) +
+    (load.send ? '' : `<path class="wire" d="M${KVM.x} ${KVM.y - 20}V${Y.app + 20}"/>` +
+      box(KVM.x, KVM.y, 74, 40, '', '#eef1f4') + text(KVM.x, KVM.y + 6, 'KVM') + text(KVM.x + 8, 150, '中断', 'small', START));
+  for (const k of lanesOf(load.lanes)) {
+    const x = laneX(k);
+    out += `<path class="wire" d="${user && load.send ? `M${x} ${Y.rx}V${Y.io}M${DOOR} ${Y.io}V${Y.wire}` : `M${x} ${Y.wire}V${user ? Y.rx : Y.vhost}`}"/>` +
+      (user ? '' : `<path class="wire past" d="M${bypass(k)[0][0]}${bypass(k).map(([, ...c]) => `C${c}`).join('')}"/>`) + box(x, Y.rx, w, 34, pile === 'rx' ? 'stuck' : '', '#eaf2ff') + box(x, Y.tap, w, 52, pile === 'tap' ? 'stuck' : '', '#eef1f4') +
+      row(s.rx[k], x, Y.rx, step) + row(s.tap[k], x, Y.tap + 20 - load.size / 2, step);
+  }
+  out += text(282, Y.rx + 6, load.send ? 'TX 队列' : 'RX 队列', 'small', START) + text(282, Y.tap + 42, 'TAP', 'small', START) +
+    text(282, 448, load.send ? '↓ 网络' : '↑ 网络', 'small', START);
+  if (user) out += box(148, Y.io, 250, 42, pile === 'vmm' ? 'stuck' : '', '#fff3e4') +
+    lanesOf(s.workers[0].hold).map((n) => pack(HOLD + 5 + load.size / 2 + n * step, Y.io)).join('') + text(282, Y.io + 6, 'VMM', 'small', START);
+  else out += box(148, Y.io, 122, 42, '', '#f4f5f7') + text(148, Y.io + 6, 'VMM 不参与', 'small');
+  if (s.flash) out += `<path d="M${s.flash.x - 62} ${Y.border}h124" stroke="#c8473d" stroke-width="6" stroke-linecap="round"/>` +
+    text(s.flash.x - 68, Y.border + 20, '进出内核', 'small', 'style="text-anchor:end;fill:#c8473d"');
+  out += s.packets.map((p) => pack(p.x, p.y)).join('');
+  out += s.dots.map((d) => `<circle cx="${d.x}" cy="${d.y}" r="7" fill="#7964a8"/>`).join('');
+  out += s.workers.map((o) => `<circle cx="${o.x}" cy="${o.y}" r="15" ${stuck === 'io' ? 'class="stuck" ' : ''}fill="${COLOR[s.kind]}"/>` +
+    (o.load ? pack(o.x, o.y) : '')).join('');
+  const last = s.workers[s.workers.length - 1];
+  out += text(last.x + 20, last.y + 6, user ? 'I/O 线程' : 'vhost 线程', 'small', `style="text-anchor:start;fill:${COLOR[s.kind]};font-weight:600;stroke:#fff;stroke-width:5;paint-order:stroke"`);
+  return `<g transform="translate(${ORIGIN[i]} 0)">${out}</g>`;
+}
+
+function draw() {
+  const band = (y, h, fill, name) => `<rect x="0" y="${y}" width="900" height="${h}" fill="${fill}"/>` +
+    name.split(' ').map((t, n, a) => text(40, y + h / 2 + 6 + (n - (a.length - 1) / 2) * 20, t, 'small')).join('');
+  $('map').innerHTML = band(26, 136, '#f5f9ff', 'guest') + band(166, 104, '#fffaf2', 'host 用户态') +
+    band(274, 180, '#f4f8f5', 'host 内核') +
+    `<path d="M0 ${Y.border}H900" stroke="#8793a0" stroke-width="2" stroke-dasharray="7 5"/>` +
+    sides.map(drawSide).join('') +
+    `<circle cx="300" cy="470" r="8" fill="${COLOR.io}"/><circle cx="322" cy="470" r="8" fill="${COLOR.vhost}"/>` +
+    text(336, 476, '线程', 'small', 'style="text-anchor:start"') +
+    `<rect x="404" y="463" width="13" height="13" rx="2.5" fill="#4677b8"/>` + text(424, 476, '网络包', 'small', 'style="text-anchor:start"') +
+    `<circle cx="510" cy="470" r="6" fill="#7964a8"/>` + text(524, 476, '中断', 'small', 'style="text-anchor:start"');
+}
+
+function choose(n) {
+  load = LOADS[n];
+  tasks = [];
+  const all = lanesOf(load.lanes), per = (v) => all.map(v);
+  sides = SIDES.map((kind) => ({ kind, tap: per(() => []), rx: per(() => Array(load.full ? room() : 0).fill({})), awake: per(() => !!load.full),
+    done: 0, packets: [], dots: [], flash: null,
+    workers: kind === 'io' ? [{ x: load.send ? DOOR : 148, y: Y.io, lanes: all, hold: 0 }] : all.map((k) => ({ x: laneX(k), y: Y.vhost, lanes: [k] })) }));
+  for (const s of sides) {
+    for (const k of all) { spawn(arrivals(s, k)); if (!load.send) spawn(guest(s, k)); }
+    for (const w of s.workers) spawn((!load.send ? receiver : s.kind === 'io' ? ioSender : vhostSender)(s, w));
+  }
+  [...$('loads').children].forEach((b, i) => b.setAttribute('aria-pressed', i === n));
+  load.say.forEach(([head, why, stuck], i) => {
+    $(`say${i}`).innerHTML = `<b>${head}</b>${why}`;
+    $(`say${i}`).className = stuck ? 'bad' : '';
+  });
+  if (still) for (let t = 0; t < 9000; t += 16) step(16);
+  draw();
+}
+
+function step(dt) {
+  for (const t of [...tasks]) t.next(dt);
+  for (const s of sides) if (s.flash && (s.flash.left -= dt) <= 0) s.flash = null;
+}
+
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+LOADS.forEach(({ name }, n) => {
+  const b = document.createElement('button');
+  b.textContent = name;
+  b.onclick = () => choose(n);
+  $('loads').append(b);
+});
+choose(0);
+if (!still) {
+  let last = performance.now();
+  requestAnimationFrame(function frame(now) {
+    step(Math.min(50, now - last));                 // 切到别的页面再回来时不要一下子跳过很久
+    last = now;
+    draw();
+    requestAnimationFrame(frame);
+  });
+}
+</script>
+</body>
+</html>

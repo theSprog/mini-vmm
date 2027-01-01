@@ -2,7 +2,7 @@
 
 一台 4 个 CPU 的虚拟机，网卡已经有 4 对队列，有四条连接同时接收数据。按理说收包已经并行，可是四个 CPU 都没有用满，速度也上不去。
 
-在 host 上用 `top -H` 查看虚拟机监控程序（VMM）的各个线程：
+在 host 上用 `top -H` （以线程为单位显示 CPU 使用情况）查看虚拟机监控程序（VMM）的各个线程：
 
 ```text
    %CPU COMMAND
@@ -58,13 +58,17 @@ virtio 的队列只是 guest 内存里的几个数组。怎样取出 buffer、�
 
 所以“由谁处理队列”是一个可以自由选择的问题。下面三种方案从 I/O 线程出发，依次减少它的开销。
 
+
+
 ### 方案一：I/O 线程批量提交系统调用
 
-处理队列的仍然是 I/O 线程，但它把多次读写合成一批，一次提交给内核，例如使用 io_uring。
+处理队列的仍然是 I/O 线程，但它把多次读写合成一批，一次提交给内核，例如使用 `io_uring`。
 
 **解决了一部分系统调用开销**：每个帧平均不到一次。
 
 **问题是跨越内核和用户态的往返还在**。数据和通知的两端都在内核里，I/O 线程仍然要被唤醒，回到用户态放好数据，再进入内核发通知。
+
+
 
 ### 方案二：内核线程处理队列
 
@@ -80,6 +84,12 @@ virtio 的队列只是 guest 内存里的几个数组。怎样取出 buffer、�
 
 **剩下的开销是 host 的网络协议栈**。帧在到达 TAP 之前，仍然要经过 host 的协议栈和网桥。对大多数虚拟机来说这是优点：防火墙、网桥、抓包这些 host 的功能都能照常使用。
 
+> [!note]
+> Linux vhost-net 早在 2011 年就引入过实验性的 TX 零拷贝支持。但是，这会产生一个新的问题：**什么时候才能把 descriptor 归还给 Guest？** 这就引入了更复杂的引用计数、页面管理和异步完成机制，所以它曾经默认开启过几年，后来才改回默认关闭。
+
+
+
+
 ### 方案三：另一个用户态进程直接控制物理网卡
 
 如果连 host 协议栈的开销也不能接受，就由一个专门的用户态进程直接控制物理网卡，同时处理虚拟机的队列。它不等待中断，而是在独占的 CPU 上不停检查有没有新的帧，这种方式叫作轮询：
@@ -89,6 +99,8 @@ virtio 的队列只是 guest 内存里的几个数组。怎样取出 buffer、�
 **解决了协议栈开销**，也没有唤醒的延迟。
 
 **代价是独占资源**：没有流量时，轮询的 CPU 也是占满的；物理网卡交给这个进程之后，host 的防火墙、网桥和抓包工具都看不到这些帧，需要的功能要由这个进程自己实现。
+
+
 
 ### 三种方案对比
 
@@ -112,9 +124,11 @@ vhost 线程要代替 I/O 线程，就需要知道 I/O 线程所知道的事情�
 
 驱动启动网卡时，VMM 把这五样东西交给 vhost，之后就不再参与收发。
 
+
+
 ### 内存表：为什么内核可以放心使用 guest 给的地址
 
-队列里的每个 buffer 都有一个地址，它由 guest 填写，是 guest 物理地址（GPA）。内核线程要按照这个地址写数据，而 guest 可以填任何值。如果 guest 填了一个恶意的地址，会不会让内核写坏别的数据？
+队列里的每个 buffer 都有一个地址，它由 guest 填写，是 GPA。内核线程要按照这个地址写数据，而 guest 可以填任何值。如果 guest 填了一个恶意的地址，会不会让内核写坏别的数据？
 
 不会。VMM 交给 vhost 一张**内存表**，说明哪一段 GPA 对应 VMM 的哪一段虚拟地址。vhost 只使用能在表里查到的地址：
 
@@ -124,6 +138,8 @@ vhost 线程要代替 I/O 线程，就需要知道 I/O 线程所知道的事情�
 
 - **表里只有 guest 的内存。** 查不到的地址会被拒绝，所以 guest 碰不到 VMM 的代码和数据。
 - **查到的结果是 VMM 的虚拟地址。** vhost 线程在 VMM 的地址空间里访问它，所以即使 VMM 给了一张错误的表，vhost 能访问的也只有这个 VMM 进程自己的内存。
+
+
 
 ### 两个 eventfd：vhost 和 KVM 为什么不需要认识对方
 
@@ -157,6 +173,8 @@ VMM 创建两个 eventfd，一端交给 KVM，另一端交给 vhost。双方都�
 
 这种划分也决定了 vhost-net 不是一个完整的网卡。guest 看到的 PCI 设备、寄存器和控制队列全部由 VMM 提供，vhost 只处理收发队列。
 
+
+
 ### 划分带来的问题：VMM 看不到帧
 
 有些设置要对每一个帧生效。例如 guest 告诉网卡“只接收发给这个 MAC 地址的帧”。I/O 线程处理收发时，每收到一个帧就检查一次。现在帧不经过 VMM，vhost 也不检查 MAC 地址，这条规则由谁执行？
@@ -164,6 +182,8 @@ VMM 创建两个 eventfd，一端交给 KVM，另一端交给 vhost。双方都�
 解决办法是把规则交给数据经过的另一个位置。TAP 自己有一个 MAC 地址过滤器，VMM 收到 guest 的命令之后，把规则设置到 TAP 上，不符合的帧在进入队列之前就被丢弃。
 
 这是数据面和控制面分离之后的普遍做法：**控制面不再处理每一个数据，而是把决定变成规则，安装到数据面上。**
+
+
 
 ### 修改设置时的次序
 
@@ -182,17 +202,21 @@ VMM 创建两个 eventfd，一端交给 KVM，另一端交给 vhost。双方都�
 
 ## 五、怎样安全地停下来
 
-guest 重启时，驱动先复位网卡，然后收回队列和 buffer 占用的内存，用来存放别的数据。
+guest 卸载 virtio_net 驱动，此时 guest 内核需要收回队列和 buffer 占用的内存，用来存放别的数据。
 
-如果这时 vhost 线程还在运行，它会继续把收到的帧写进原来的 buffer。那里现在可能是另一个程序的数据，结果是 guest 内存被随机破坏，而且错误出现的位置和网卡毫无关系，很难查找。
+如果这时 vhost 线程还在运行，它会继续把收到的帧写进原来的 buffer。那里现在可能是另一个 guest 程序的数据，或者是 guest 内核的 page cache，结果是 guest 内存被随机破坏，而且错误出现的位置和网卡毫无关系，很难查找。
 
-因此，**停止不能只是一个请求，必须能够确认**。VMM 摘下 vhost 的 TAP，这个操作要等 vhost 线程做完手上的工作才返回：
+所以驱动在收回内存之前，要先**复位**网卡，也就是要求网卡停止工作，不再使用这些内存。网卡答复“复位完成”，驱动才能动手收回。
+
+没有 vhost 时，这很容易做到：收发和复位都由 VMM 自己的代码处理，用一把锁就能保证先后。有了 vhost，收到复位命令的是 VMM，正在写内存的却是 vhost 线程。VMM 必须先确认 vhost 线程已经停下，才能答复驱动。
+
+因此，**停止不能只是一个请求，必须能够确认，或者说，这里有一个同步点**。vhost 的接口保证了这一点：VMM 摘下 TAP 时，这个操作要等 vhost 线程做完手上的工作才返回。
 
 ![复位时必须先等 vhost 停下，再告诉驱动复位完成](./assets/images/stop.svg)
 
-I/O 线程处理收发时，停止比较容易，因为收发和复位都由 VMM 自己的代码控制，用一把锁就能保证先后。处理者换成别人之后，“确认已经停止”就成了接口必须提供的功能。
+摘下 TAP 也可以只是临时暂停。vhost 停下时会记住处理到了队列的哪个位置，再次接上 TAP 就从那里继续。
 
-vhost 停下时还会记住处理到了队列的哪个位置，再次接上 TAP 就从那里继续，所以也可以用同样的方法临时暂停。虚拟机迁移时，这个位置会随队列一起交给目标机器。
+`virtqueue` 的数据在 Guest 内存中，但 vhost 处理队列的进度，还记录在 Host 内核中。虚拟机迁移时，Guest 内存可以复制到目标机器，所以 `avail.idx`、descriptor table 和 ring 中的数据都可以跟着迁移。但 vhost 的位置也要迁移。所以 VMM 把这个位置读出来，连同 guest 内存一起交给目标机器，由那里的 vhost 接着处理。
 
 
 
@@ -200,19 +224,22 @@ vhost 停下时还会记住处理到了队列的哪个位置，再次接上 TAP 
 
 换成 vhost-net 不一定提高速度。它减少的是**系统调用、一次接收复制和线程切换**，并且让每对队列有自己的线程。只有瓶颈正好在这些地方，才能看到效果：
 
-| 负载 | 效果 | 原因 |
-| --- | --- | --- |
-| guest 发送大量小包 | 提高最多 | 每个包的数据很少，时间主要花在系统调用上 |
-| guest 接收大量数据 | 提高 | 少一次复制 |
-| 多条连接同时收发，网卡有多对队列 | 提高 | 每对队列有自己的 vhost 线程，不再共用一个 I/O 线程 |
-| guest 发送大量数据，只有一对队列 | 几乎不变 | 一次系统调用能送出几十 KB，开销分摊之后已经很小；两种后端都由一个线程完成其余的工作 |
-| guest 里的程序处理得慢 | 不变，甚至变慢 | 瓶颈在 guest |
+![选择一种负载，看包在哪里堆积，是谁慢](./assets/html/where-stuck.html)
+
+图中红色标出两处：包堆在哪里，是谁慢。**整条路的速度由最慢的一站决定**，vhost-net 改变的只有中间这一站：
+
+- 慢的是中间这一站，换成 vhost-net 就会变快，直到另一站成为最慢的。
+- 慢的是 guest 程序，中间这一站再快，也只是让包更早地开始排队。
+
+图中紫色的点是中断。后端不为每个包都发一次中断：它一直取包，直到 TAP 空了，或者已经取够一批，才发一次。
 
 判断方法和开头一样：在 host 上用 `top -H` 查看哪个线程占满了一个 CPU。如果是 I/O 线程，换成 vhost-net 会有帮助；如果是 vCPU，就没有帮助。
 
+
+
 ### 为什么有时反而变慢
 
-表格的最后一行不只是“没有提高”，有时速度还会下降。原因在于通知的次数。
+guest 处理得慢时，换成 vhost-net 不只是没有提高，有时速度还会下降。原因在于通知的次数。
 
 中断和 kick 都有固定的开销，和这一次通知包含多少个帧无关，所以每次通知包含的帧越多越划算。帧能不能攒成一批，取决于后端处理得有多快：
 
@@ -258,8 +285,8 @@ vhost 停下时还会记住处理到了队列的哪个位置，再次接上 TAP 
 | 做法 | 效果 |
 | --- | --- |
 | 所有 vhost 共用内核的工作队列 | 分不清哪台虚拟机用了多少 CPU |
-| 每个实例一个内核线程，加入 VMM 所在的 cgroup | CPU 时间能够统计和限制，但是它不属于 VMM 进程，线程数量等限制按内核的身份计算，不起作用 |
-| 成为 VMM 进程的一个线程 | 各种限制都自然生效，但是一些管理工具没有预料到 VMM 会多出一个线程 |
+| 内核为每个实例创建一个线程，再放进 VMM 所在的 cgroup | CPU 时间算对了。但是线程由内核创建，不计入 VMM 的线程数量，管理员对 VMM 设置的线程数上限管不到它 |
+| vhost 线程成为 VMM 进程的一个线程 | CPU 时间和线程数量都算在 VMM 头上。但是它不再单独出现在进程列表里，依赖旧行为的管理工具会受影响：以前 `vhost-1234` 在进程列表里单独占一项，现在要在 VMM 的线程列表里才能看到 |
 
 现在的内核默认采用最后一种，同时保留了第二种供选择，因为两种行为都已经有程序依赖。这也说明了一条设计原则：**代替别人工作的线程，从一开始就应该归属于委托它的一方。**
 
@@ -278,10 +305,14 @@ vhost-net 出现的时候，用户态批量提交系统调用的 io_uring 还不
 
 它们要交接的内容几乎相同：队列在哪里、内存怎样翻译、两个方向怎样通知、怎样停下。所以 vhost-user 和 vDPA 都沿用了 vhost 的这套接口。**vhost 留下来的不只是一个内核线程，还有一份“把队列交给别人”的约定。**
 
-如果只去掉历史包袱，我会做两处修改（这是设想，没有实现过）：
+如果只去掉历史包袱，我会做两处修改：
 
-- 一个实例管理任意多对队列，由 VMM 指定哪些队列共用一个线程。这样内存表只需要交一次，线程的数量也不再受队列数量限制。
-- vhost 线程从一开始就属于 VMM 进程。
+- **vhost 线程从一开始就属于 VMM 进程。**
+- **把队列和线程拆开。** 一个实例管理网卡的全部队列，内存表只交一次；用几个线程、每个线程处理哪些队列，由 VMM 决定。
+
+![把队列和线程拆开：一个实例管理全部队列，线程怎样分配由 VMM 决定](./assets/images/split.svg)
+
+拆开之后，VMM 可以按负载选择：流量小时，很多队列共用一个线程；流量大时，一对队列的接收和发送各用一个线程。内核的 vhost-scsi 已经能这样分配线程，vhost-net 还不能。
 
 ### 同样的思路在其他系统中
 
@@ -304,7 +335,7 @@ vhost-net 的核心方法是：**数据的两端都在内核里，就不要让�
 
 开两个终端，都进到 mini-vmm 目录。终端 1 启动虚拟机，之后它就是 **guest**；终端 2 留在 **host**。
 
-测试工具是 iperf3，它在 guest 和 host 之间收发数据，报告速度。guest 用的 BusyBox 系统里没有它，所以把 host 上的 iperf3 和它需要的动态库一起放进根文件系统：
+测试工具是 iperf3，它在 guest 和 host 之间收发数据，报告速度。guest 用的 BusyBox 系统里没有它，所以用 `--add-program` 把 host 上的 iperf3 放进根文件系统，它需要的动态库会一起打包：
 
 ```sh
 # 编译 guest 内核，已经有 guest-kernel/vmlinux 时跳过；--src 换成你的 Linux 源码目录
@@ -312,8 +343,7 @@ tools/build_guest_kernel.sh --src ~/upstream/src/linux
 
 # 编译 VMM，准备带有 iperf3 的根文件系统
 make
-{ ldd $(which iperf3) | grep -o '/[^ ]*'; realpath $(gcc -print-file-name=libgcc_s.so.1); } |
-  sed 's/.*/--add &:&/' | xargs tools/build_initramfs.sh build/iperf.cpio.gz --add $(which iperf3):/bin/iperf3
+tools/build_initramfs.sh build/iperf.cpio.gz --add-program iperf3
 ```
 
 在终端 2 确认 host 支持 vhost-net，并且当前用户可以读写它：
@@ -324,14 +354,16 @@ ls -l /dev/vhost-net
 
 如果没有这个文件，用 `sudo modprobe vhost_net` 加载模块；如果没有权限，用 `sudo setfacl -m u:$USER:rw /dev/vhost-net` 授权。
 
-建一块多队列的 TAP，再启动 iperf3 的服务端：
+建一块多队列的 TAP，再启动 iperf3 的服务端（`-D` 让它在后台运行）：
 
 ```sh
 sudo ip tuntap add dev tap0 mode tap multi_queue user $USER
 sudo ip addr add 10.0.2.1/24 dev tap0
 sudo ip link set tap0 up
-iperf3 -s > /dev/null 2>&1 &
+iperf3 -s -D
 ```
+
+
 
 ### 1. 找到瓶颈
 
@@ -344,57 +376,63 @@ build/vmm --mode linux --smp 4 --mem 512M --append quiet \
   --initrd build/iperf.cpio.gz guest-kernel/vmlinux
 ```
 
-看到 `[guest ~]#` 以后，给网卡配上地址，再定义一个测试命令 `bench`，它用 4 条连接测试 3 秒：
+下面用 `guest#` 和 `host$` 表示命令在哪一边敲。看到 `[guest ~]#` 以后，给网卡配上地址：
 
 ```text
-guest# ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0
-guest# bench() { iperf3 -c 10.0.2.1 -t 3 -P 4 "$@" | grep 'SUM.*receiver'; }
+guest# ip link set eth0 up
+guest# ip addr add 10.0.2.15/24 dev eth0
 ```
 
-下面用 `guest#` 和 `host$` 表示命令在哪一边敲。先后测试 guest 接收大量数据、guest 发送 64 字节的小包：
+第一项测试：guest 用 4 条连接（`-P 4`）接收数据（`-R`），持续 3 秒（`-t 3`）。`[SUM]` 那一行是 4 条连接的总和：
 
 ```text
-guest# bench -R
+guest# iperf3 -c 10.0.2.1 -P 4 -t 3 -R | grep receiver
 [SUM]   0.00-3.00   sec  5.44 GBytes  15.6 Gbits/sec                  receiver
-guest# bench -u -b 0 -l 64
+```
+
+第二项测试：guest 发送 UDP 小包（`-u`），每个包 64 字节（`-l 64`），不限速度（`-b 0`）：
+
+```text
+guest# iperf3 -c 10.0.2.1 -P 4 -t 3 -u -l 64 -b 0 | grep receiver
 [SUM]   0.00-3.00   sec  24.7 MBytes  68.9 Mbits/sec  0.104 ms  0/404332 (0%)  receiver
 ```
 
-让接收在后台一直运行，在 host 上查看 VMM 的各个线程（下面只列出 CPU 占用和线程名两列）：
+第三项测试：让接收在后台运行 60 秒，趁这段时间在 host 上查看各个线程。下面只列出 VMM 的线程和其中三列，按 `q` 退出：
 
 ```text
-guest# iperf3 -c 10.0.2.1 -t 60 -P 4 -R > /dev/null &
-host$  top -H -p $(pgrep -x vmm)
-   %CPU COMMAND
-   99.6 io
-   29.3 vcpu0
-   28.3 vcpu2
-   28.0 vcpu3
-   23.6 vcpu1
+guest# iperf3 -c 10.0.2.1 -P 4 -t 60 -R > /dev/null &
+host$  top -H
+    PID  %CPU COMMAND
+   1715  99.8 io
+   1717  28.3 vcpu1
+   1719  28.3 vcpu2
+   1716  28.0 vcpu0
+   1720  27.3 vcpu3
 ```
 
-`io` 占满了一个 CPU，它就是瓶颈。用 `strace` 统计它在 3 秒里做了什么：
+`io` 占满了一个 CPU，它就是瓶颈。记下它的 PID，用 `strace` 看它在做什么，等几秒再按 Ctrl-C，就会得到一张统计表：
 
 ```text
-host$  io() { ps -L -o tid=,comm= -p $(pgrep -x vmm) | awk '$2 == "io" { print $1 }'; }
-host$  sudo timeout -s INT 3 strace -c -p $(io)
+host$  sudo strace -c -p 1715
 % time     seconds  usecs/call     calls    errors syscall
 ------ ----------- ----------- --------- --------- ----------------
- 49.77    0.349080          35      9785       203 read
- 28.49    0.199839         109      1827           writev
- 14.59    0.102309          49      2052           write
-  3.94    0.027603          34       806           epoll_ctl
-  3.22    0.022618          55       406           epoll_wait
+ 58.35    0.462237          27     16840      1110 read
+ 23.66    0.187412          38      4902           writev
+ 13.48    0.106796          33      3171           write
+  3.12    0.024711          33       741           epoll_wait
+  1.39    0.011044          22       490           epoll_ctl
 ```
 
 其中 `read` 是从 TAP 收帧，`writev` 是向 TAP 发帧，`write` 是通知 KVM 注入中断。`strace` 会让被跟踪的线程变慢，所以只看各种调用的比例。
 
+
+
 ### 2. 换成 vhost-net
 
-先结束测试，再关闭虚拟机。如果测试没有结束就关机，iperf3 的服务端会以为它还在进行，拒绝之后的测试：
+先结束测试，等 1 秒再关闭虚拟机。如果测试没有结束就关机，iperf3 的服务端会以为它还在进行，拒绝之后的测试：
 
 ```text
-guest# killall iperf3; sleep 1
+guest# killall iperf3
 guest# poweroff -f
 ```
 
@@ -410,50 +448,52 @@ build/vmm --mode linux --smp 4 --mem 512M --append quiet \
 重复同样的测试：
 
 ```text
-guest# ip link set eth0 up; ip addr add 10.0.2.15/24 dev eth0
-guest# bench() { iperf3 -c 10.0.2.1 -t 3 -P 4 "$@" | grep 'SUM.*receiver'; }
-guest# bench -R
+guest# ip link set eth0 up
+guest# ip addr add 10.0.2.15/24 dev eth0
+guest# iperf3 -c 10.0.2.1 -P 4 -t 3 -R | grep receiver
 [SUM]   0.00-3.00   sec  9.38 GBytes  26.8 Gbits/sec                  receiver
-guest# bench -u -b 0 -l 64
+guest# iperf3 -c 10.0.2.1 -P 4 -t 3 -u -l 64 -b 0 | grep receiver
 [SUM]   0.00-3.00   sec   119 MBytes   331 Mbits/sec  0.032 ms  1159/1942712 (0.06%)  receiver
 ```
 
 两项都提高了，小包提高得更多。再看各个线程：
 
 ```text
-guest# iperf3 -c 10.0.2.1 -t 60 -P 4 -R > /dev/null &
-host$  top -H -p $(pgrep -x vmm)
-   %CPU COMMAND
-   98.2 vcpu3
-   97.2 vcpu0
-   96.2 vcpu2
-   95.9 vcpu1
-   72.9 vhost-1+
-   72.2 vhost-1+
-   69.9 vhost-1+
-   63.9 vhost-1+
-    0.0 io
+guest# iperf3 -c 10.0.2.1 -P 4 -t 60 -R > /dev/null &
+host$  top -H
+    PID  %CPU COMMAND
+   1749  99.8 vcpu2
+   1746  99.5 vcpu0
+   1747  99.5 vcpu1
+   1750  99.5 vcpu3
+   1743  42.6 vhost-1+
+   1744  41.6 vhost-1+
+   1741  41.3 vhost-1+
+   1742  41.3 vhost-1+
+   1745   0.0 io
 ```
 
 出现了四个 `vhost-` 开头的线程，每对队列一个，`io` 空闲了。现在占满 CPU 的是四个 vCPU，瓶颈转移到了 guest。
 
-再统计一次 I/O 线程的系统调用：
+再看一次 I/O 线程的系统调用，同样等几秒再按 Ctrl-C。重新启动的虚拟机，`io` 的 PID 也变了：
 
 ```text
-host$  sudo timeout -s INT 3 strace -c -p $(io)
-strace: Process 1165214 attached
-strace: Process 1165214 detached
+host$  sudo strace -c -p 1745
+strace: Process 1745 attached
+strace: Process 1745 detached
 ```
 
-没有统计表，因为这 3 秒里 I/O 线程**一次系统调用也没有**，而数据一直在传输。
+没有统计表，因为这几秒里 I/O 线程**一次系统调用也没有**，而数据一直在传输。
+
+
 
 ### 3. 瓶颈在 guest 时没有效果
 
 iperf3 默认每次读取 128 KB。很多普通程序每次只读几 KB，读同样多的数据要多做几十次系统调用，guest 就更容易成为瓶颈。用 `-l 4K` 模拟这种程序：
 
 ```text
-guest# killall iperf3; sleep 1
-guest# bench -R -l 4K
+guest# killall iperf3
+guest# iperf3 -c 10.0.2.1 -P 4 -t 3 -R -l 4K | grep receiver
 [SUM]   0.00-3.00   sec  6.76 GBytes  19.4 Gbits/sec                  receiver
 ```
 
@@ -461,18 +501,34 @@ guest# bench -R -l 4K
 
 具体数字因机器而异，关注两种后端之间的差别。
 
+
+
 ### 4. 故意拖慢 I/O 线程
 
 这个实验直接显示哪些工作留在 VMM，哪些已经交给内核。`strace` 可以给系统调用增加延迟，让 I/O 线程每次醒来都多等 0.1 秒。
 
-先从 host ping 虚拟机，再拖慢 I/O 线程 10 秒，趁这段时间再 ping 一次，并在 guest 里修改队列数量：
+先从 host ping 虚拟机，记下正常的时间：
 
 ```text
-host$  ping -c 3 10.0.2.15 | tail -1
-rtt min/avg/max/mdev = 0.401/0.457/0.515/0.046 ms
-host$  sudo timeout -s INT 10 strace -qq -o /dev/null -e inject=epoll_wait:delay_exit=100000 -p $(io) &
-host$  ping -c 3 10.0.2.15 | tail -1
-rtt min/avg/max/mdev = 0.295/0.680/1.104/0.331 ms
+host$  ping -c 3 10.0.2.15
+64 bytes from 10.0.2.15: icmp_seq=1 ttl=64 time=0.385 ms
+64 bytes from 10.0.2.15: icmp_seq=2 ttl=64 time=0.373 ms
+64 bytes from 10.0.2.15: icmp_seq=3 ttl=64 time=0.488 ms
+```
+
+然后拖慢 I/O 线程。它平时在 `epoll_wait` 里等待，有事情做才返回，所以让每次返回都多等 100000 微秒。`-o /dev/null` 是不显示跟踪的过程：
+
+```text
+host$  sudo strace -o /dev/null -e inject=epoll_wait:delay_exit=100000 -p 1745
+```
+
+保持它运行，再开一个 host 终端 ping 一次，并在 guest 里把队列改成 1 对：
+
+```text
+host$  ping -c 3 10.0.2.15
+64 bytes from 10.0.2.15: icmp_seq=1 ttl=64 time=0.661 ms
+64 bytes from 10.0.2.15: icmp_seq=2 ttl=64 time=0.587 ms
+64 bytes from 10.0.2.15: icmp_seq=3 ttl=64 time=0.656 ms
 guest# time ethchan eth0 1
 CHANNELS max=4 combined=1
 real    0m 0.10s
@@ -481,9 +537,11 @@ real    0m 0.10s
 - **ping 没有变慢**，因为收发由 vhost 线程处理，不经过 I/O 线程。
 - **修改队列数量变慢了**，因为控制命令仍然由 I/O 线程处理。`ethchan` 是 mini-vmm 自带的小工具，相当于 `ethtool -L`。
 
-这 10 秒里在 guest 终端打字也会有延迟，因为串口同样由 I/O 线程处理。
+这段时间在 guest 终端打字也会有延迟，因为串口同样由 I/O 线程处理。看完之后按 Ctrl-C 结束 `strace`。
 
 用 `vhost=off` 启动虚拟机，重复这一组命令，ping 的时间会变成 200 毫秒左右：收到请求和发出应答，I/O 线程各要醒来一次。
+
+
 
 ### 5. 用在日常的虚拟机上
 
@@ -524,7 +582,8 @@ host$  ps -eLo pid,tid,comm | grep vhost-
 
 ```text
 guest# poweroff -f
-host$  sudo ip link del tap0; kill %1
+host$  killall iperf3
+host$  sudo ip link del tap0
 ```
 
 

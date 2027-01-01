@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="880" height="384" viewBox="0 0 880 384" role="img" aria-label="把队列和线程拆开：一个实例管理全部队列，线程怎样分配由 VMM 决定" font-family="Noto Sans CJK SC, Microsoft YaHei, sans-serif" font-size="15" fill="#25364a" text-anchor="middle">
+<title>把队列和线程拆开：一个实例管理全部队列，线程怎样分配由 VMM 决定</title>
+<rect width="880" height="384" rx="12" fill="#fff"/>
+<text x="215" y="34" font-size="18" font-weight="600">现在：4 个实例</text>
+<text x="665" y="34" font-size="18" font-weight="600">改后：1 个实例</text>
+<line x1="440" y1="20" x2="440" y2="364" stroke="#cbd9e5" stroke-dasharray="6 5"/>
+<g fill="#f4f7f9" stroke="#8793a0" stroke-width="1.5">
+<rect x="18" y="56" width="92" height="270" rx="10"/><rect x="118" y="56" width="92" height="270" rx="10"/><rect x="218" y="56" width="92" height="270" rx="10"/><rect x="318" y="56" width="92" height="270" rx="10"/>
+<rect x="462" y="56" width="400" height="270" rx="10"/></g>
+<g fill="#fff3e4" stroke="#b7792a" stroke-width="1.5">
+<rect x="26" y="72" width="76" height="40" rx="6"/><rect x="126" y="72" width="76" height="40" rx="6"/><rect x="226" y="72" width="76" height="40" rx="6"/><rect x="326" y="72" width="76" height="40" rx="6"/>
+<rect x="478" y="72" width="368" height="40" rx="6"/></g>
+<text x="64" y="97">内存表</text><text x="164" y="97">内存表</text><text x="264" y="97">内存表</text><text x="364" y="97">内存表</text><text x="662" y="97">内存表（只交一次）</text>
+<g fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5">
+<rect x="26" y="146" width="76" height="44" rx="6"/><rect x="126" y="146" width="76" height="44" rx="6"/><rect x="226" y="146" width="76" height="44" rx="6"/><rect x="326" y="146" width="76" height="44" rx="6"/>
+<rect x="478" y="146" width="80" height="44" rx="6"/><rect x="574" y="146" width="80" height="44" rx="6"/><rect x="670" y="146" width="80" height="44" rx="6"/><rect x="766" y="146" width="80" height="44" rx="6"/></g>
+<text x="64" y="173">队列对 0</text><text x="164" y="173">队列对 1</text><text x="264" y="173">队列对 2</text><text x="364" y="173">队列对 3</text>
+<text x="518" y="173">队列对 0</text><text x="614" y="173">队列对 1</text><text x="710" y="173">队列对 2</text><text x="806" y="173">队列对 3</text>
+<g stroke="#38835b" stroke-width="2.2">
+<line x1="64" y1="190" x2="64" y2="262"/><line x1="164" y1="190" x2="164" y2="262"/><line x1="264" y1="190" x2="264" y2="262"/><line x1="364" y1="190" x2="364" y2="262"/>
+<line x1="518" y1="190" x2="552" y2="262"/><line x1="614" y1="190" x2="580" y2="262"/><line x1="710" y1="190" x2="744" y2="262"/><line x1="806" y1="190" x2="772" y2="262"/></g>
+<g fill="#e9f6ee" stroke="#38835b" stroke-width="1.5">
+<rect x="26" y="262" width="76" height="44" rx="6"/><rect x="126" y="262" width="76" height="44" rx="6"/><rect x="226" y="262" width="76" height="44" rx="6"/><rect x="326" y="262" width="76" height="44" rx="6"/>
+<rect x="506" y="262" width="120" height="44" rx="6"/><rect x="698" y="262" width="120" height="44" rx="6"/></g>
+<text x="64" y="289">线程 0</text><text x="164" y="289">线程 1</text><text x="264" y="289">线程 2</text><text x="364" y="289">线程 3</text><text x="566" y="289">线程 0</text><text x="758" y="289">线程 1</text>
+<text x="215" y="360" fill="#556474">队列和线程固定一一对应</text>
+<text x="665" y="360" fill="#556474">这条连线由 VMM 决定，这里选了 2 个线程</text>
+</svg>
