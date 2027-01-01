@@ -245,7 +245,7 @@ def guest_steps(a: argparse.Namespace, offload: str, mtu: int) -> list[str]:
     if offload == "off":
         steps += [x for f in FEATURES for x in ("--cmd", f"ethfeat eth0 {f} off")]
     # 第一个连接：ARP、iperf3 自己的载入都不算进负载里
-    steps += ["--cmd", f"PATH=$PATH:{os.path.dirname(shutil.which('iperf3'))}; iperf3 -c {HOST_IP} -n 1M > /dev/null; echo WARM-RC-$?"]
+    steps += ["--cmd", f"iperf3 -c {HOST_IP} -n 1M > /dev/null; echo WARM-RC-$?"]
     trace = f"python3 {Path(__file__).resolve()} strace"
     for name in a.loads:
         steps += [*(["--host", f"{trace} start"] if a.syscalls else []), "--host", snap,
@@ -352,14 +352,8 @@ def make_wire(wire: str) -> None:
 
 def make_initrd(work: Path) -> Path:
     """The initramfs of the suites plus this host's iperf3 with its libraries."""
-    initrd, iperf = work / "initramfs.cpio.gz", shutil.which("iperf3")
-    ldd = subprocess.run(["ldd", iperf], text=True, stdout=subprocess.PIPE, check=True).stdout
-    # 每一行里的绝对路径，动态链接器那一行有的有两个。在 guest 里放在同样的路径上，就都找得到
-    libs = set(re.findall(r"(?:^|\s)(/\S+)", ldd))
-    # glibc 结束线程时才用 dlopen 载入它，ldd 看不出来
-    libs |= {str(x) for lib in libs if (x := Path(lib).with_name("libgcc_s.so.1")).exists()}
-    adds = [f"{x}:{x}" for x in [iperf, *sorted(libs)]]
-    subprocess.run([ROOT / "tools" / "build_initramfs.sh", initrd, *(x for s in adds for x in ("--add", s))],
+    initrd = work / "initramfs.cpio.gz"
+    subprocess.run([ROOT / "tools" / "build_initramfs.sh", initrd, "--add-program", "iperf3"],
                    check=True, stdout=subprocess.DEVNULL)
     return initrd
 
@@ -398,7 +392,7 @@ def main(argv: list[str]) -> int:
     a = parse_args(argv)
     if os.environ.get(IN_NETNS) == "1":
         return run_in_netns(a)
-    for tool in ["ip", "ss", "ldd", "iperf3", "unshare",
+    for tool in ["ip", "ss", "iperf3", "unshare",
                  *(["qemu-system-x86_64"] if any(n.startswith("qemu") for n in a.backends) else []),
                  *(["strace"] if a.syscalls else []),
                  *([XDP_PRIVILEGED] if "af-xdp" in a.backends else []),

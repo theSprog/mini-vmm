@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # tools/build_initramfs.sh — linux-boot 等 e2e 用的最小 busybox initramfs
 #
-# 用法：tools/build_initramfs.sh [输出文件] [--add 源[:目的]]...
+# 用法：tools/build_initramfs.sh [输出文件] [--add 源[:目的]]... [--add-program 程序]...
 #       默认 build/initramfs.cpio.gz
 #
 # 依赖一个静态链接的 busybox（Ubuntu: apt install busybox-static，
@@ -15,24 +15,35 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 usage() {
     cat <<EOF
-usage: tools/build_initramfs.sh [OUTPUT] [--add SRC[:DEST]]...   (default build/initramfs.cpio.gz)
+usage: tools/build_initramfs.sh [OUTPUT] [--add SRC[:DEST]]... [--add-program PROGRAM]...
+
+OUTPUT defaults to build/initramfs.cpio.gz.
 
 Pack static busybox plus every tools/guest/*.c (compiled with \$CC, static) into a gzip cpio.
 
   --add SRC[:DEST]  also pack SRC at DEST (absolute path in the initramfs,
                     default /root/<basename>); may be repeated
+  --add-program PROGRAM
+                    pack a program of this host (a name in PATH, or a path) as
+                    /bin/<basename>, with the shared libraries it needs; may be repeated
   -h, --help        show this help
 
 Environment: BUSYBOX=/path/to/static/busybox, CC=compiler.
+
+EXAMPLE
+  tools/build_initramfs.sh build/iperf.cpio.gz --add-program iperf3
 EOF
 }
 
 OUT=""
 adds=()
+programs=()
 while [ $# -gt 0 ]; do
     case "$1" in
     --add) [ $# -ge 2 ] || { echo "--add needs SRC[:DEST]" >&2; exit 2; }
            adds+=("$2"); shift 2 ;;
+    --add-program) [ $# -ge 2 ] || { echo "--add-program needs PROGRAM" >&2; exit 2; }
+           programs+=("$2"); shift 2 ;;
     -h|--help) usage; exit 0 ;;
     -*) echo "unknown option: $1 (see --help)" >&2; exit 2 ;;
     *) [ -z "$OUT" ] || { echo "unexpected argument: $1 (see --help)" >&2; exit 2; }
@@ -54,6 +65,31 @@ if ! file -L "$BUSYBOX" | grep -q 'statically linked'; then
     echo "$BUSYBOX is not statically linked" >&2
     exit 1
 fi
+
+# 把 host 上的一个程序变成一组 --add：程序本身，加上它运行时载入的共享库。库放在和 host 相同的
+# 路径上，动态链接器就能照原样找到它们。
+add_program() {
+    local prog lib libs
+    prog="$(command -v "$1" || true)"
+    [ -f "$prog" ] || { echo "--add-program: $1 not found" >&2; exit 1; }
+    adds+=("$prog:/bin/$(basename "$prog")")
+    # 静态链接的程序没有库，ldd 对它返回失败
+    libs="$(ldd "$prog" 2>/dev/null || true)"
+    if grep 'not found' <<< "$libs" >&2; then
+        echo "--add-program: $prog misses libraries on this host" >&2
+        exit 1
+    fi
+    # 每一行里的绝对路径，动态链接器那一行有两个，两处都要有
+    for lib in $(grep -o '/[^ ]*' <<< "$libs" || true); do
+        adds+=("$lib:$lib")
+        # glibc 在线程退出时才载入 libgcc_s，ldd 列不出来，缺了它程序会在那时中止
+        lib="$(dirname "$lib")/libgcc_s.so.1"
+        [ ! -e "$lib" ] || adds+=("$lib:$lib")
+    done
+}
+for prog in "${programs[@]}"; do
+    add_program "$prog"
+done
 
 STAGE="$(mktemp -d)"
 trap 'rm -rf "$STAGE"' EXIT
@@ -173,7 +209,8 @@ for spec in "${adds[@]}"; do
     *"/../"*) echo "--add destination must not contain ..: $add_dest" >&2; exit 2 ;;
     esac
     mkdir -p "$STAGE$(dirname "$add_dest")"
-    cp "$add_src" "$STAGE$add_dest"
+    # 目的地可能是指向 busybox 的 applet 链接，不先删掉就会写穿到 busybox 上
+    cp --remove-destination "$add_src" "$STAGE$add_dest"
 done
 
 # 内核在执行 /init 之前就要打开 /dev/console 作为 PID 1 的 stdin/stdout/stderr，
