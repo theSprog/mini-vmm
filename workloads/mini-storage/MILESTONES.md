@@ -21,6 +21,20 @@
 - [ ] 在随机位置杀掉整台虚拟机，恢复之后检查器通过，文件系统检查干净，`fsync` 过的文件都在
 - [ ] 底层返回写错误时，错误到达应用的 `fsync`，不会只丢一次就当作成功
 
+### nbd-volume — 把卷交给另一台机器
+
+依赖: volume-crash · 参考: NBD 协议规范（NetworkBlockDevice 项目的 `doc/proto.md`）、`linux/nbd.h`、`linux/nbd-netlink.h`、Linux `drivers/block/nbd.c`
+
+前提: 两台网络互通的虚拟机，客户端一侧的内核启用 nbd 驱动
+
+ublk 让内核把块请求交给本机的进程，NBD 让内核把块请求写进一个 socket，处理它的进程可以在另一台机器上。两者共用同一个存储后端，差别只在请求怎样送达，以及对端消失时怎么办。
+
+- [ ] 服务端把 `ublk-disk` 的后端导出为 NBD，`nbdinfo` 和 `nbdcopy` 能识别并读出正确内容
+- [ ] 自己的客户端程序在用户态完成握手，再通过 netlink 把 socket 交给内核，得到 `/dev/nbdN`；上面建 ext4，解压内核源码并校验
+- [ ] 一个设备使用多条连接时，在任意一条连接上 flush，其余连接上此前已完成的写也已持久化；做不到时服务端不声明支持多连接
+- [ ] 网络中断后在期限内重连，未完成的请求继续执行；超过期限时应用得到错误，不会永远挂起
+- [ ] 服务端整机断电后重连，已完成但未 flush 的写可能已经丢失，客户端却不知道，它的下一次 flush 仍会成功。检查器能报出这种丢失，服务端的设计能避免它
+
 ### volume-snapshot — 快照与克隆
 
 依赖: volume-crash · 参考: Linux `Documentation/admin-guide/device-mapper/snapshot.rst`、`Documentation/admin-guide/device-mapper/thin-provisioning.rst`

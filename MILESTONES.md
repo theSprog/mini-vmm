@@ -647,13 +647,14 @@ TSO 只管 TCP。QUIC 在 UDP 上自己做可靠传输，虚拟网络把整个�
 
 ### virtio-input — 输入设备
 
-依赖: virtio-pci, monitor, bochs-display · 参考: OASIS VirtIO Spec（Input Device）、`linux/virtio_input.h`、`linux/input-event-codes.h`、RFC 6143（KeyEvent、PointerEvent）、RFB 协议社区版文档（QEMU Extended Key Event）
+依赖: virtio-pci, monitor, bochs-display · 参考: OASIS VirtIO Spec（Input Device）、`linux/virtio_input.h`、`linux/input-event-codes.h`、RFC 6143（KeyEvent、PointerEvent）、RFB 协议社区版文档（QEMU Extended Key Event）、`linux/input.h`（EVIOCGRAB）、Linux `Documentation/input/uinput.rst`
 
 指点设备做成绝对坐标设备（tablet），因为 VNC 客户端发来的就是画面上的绝对坐标；相对移动的鼠标要求客户端把光标锁在窗口里，guest 光标和客户端光标还会错位。标准 RFB 的 KeyEvent 携带的是 X keysym，表示字符而不是物理键位，换算成 evdev 键码依赖键盘布局；QEMU Extended Key Event 直接携带扫描码，没有这个问题，所以两条路径都要支持。
 
 - [ ] 提供键盘和 tablet 两个设备，guest `evtest` 能看到正确的设备能力描述
 - [ ] VNC 客户端的按键、指针移动和点击送达 guest：客户端支持 QEMU Extended Key Event 时按扫描码转换，否则按 keysym 转换，两条路径都有测试
 - [ ] monitor 命令注入的按键和指针事件送达 guest
+- [ ] 把 host 的一个输入设备直通给 guest：VMM 读取它的 evdev 节点并用 `EVIOCGRAB` 独占，约定的组合键在 host 和 guest 之间切换归属，VMM 退出后设备归还 host。切换时仍按着的键不会在任何一侧停留在按下状态。测试用 uinput 创建的虚拟键盘，不碰真实的输入设备
 
 ### virtio-vsock — guest 与 host 的 socket 通信
 
