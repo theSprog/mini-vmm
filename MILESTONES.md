@@ -31,13 +31,13 @@
 | 8 | monitor ✓ · pvpanic ✓ · edu-dev ✓ · pcie-ecam · watchdog · cpu-model · split-irqchip ✓ · cmos-rtc · acpi-pm-timer · hpet · mem-backend ✓ · virtqueue ✓ · usernet-link ✓ · fw-cfg-seabios · iommufd-selftest |
 | 9 | vm-pause · acpi-events ✓ · pci-msix ✓ · pci-bridge · pv-features · vpmu · user-lapic · nested-virt · pv-channel · tsc · guest-memfd · numa · bochs-display · usernet-dhcp ✓ · vtd-emu · amd-vi-emu · ovmf-uefi |
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
-| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · snapshot · sev-snp |
-| 12 | virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · libvirt-driver · guest-agent · dirty-log · live-update · tee-io |
-| 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · live-migration |
-| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · vhost-migration · migration-multifd · storage-migration · migration-lab · postcopy · vfio-migration |
-| 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting · libvirt-migration |
-| 16 | vf-migration · guest-runner ✓ |
-| 17 | virtio-fault-inject ✓ |
+| 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · sev-snp |
+| 12 | qcow2 · virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · libvirt-driver · tee-io |
+| 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · snapshot |
+| 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · guest-agent · dirty-log · live-update |
+| 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting · live-migration |
+| 16 | vhost-migration · migration-multifd · storage-migration · migration-lab · postcopy · vfio-migration · guest-runner ✓ |
+| 17 | libvirt-migration · vf-migration · virtio-fault-inject ✓ |
 
 层级表由 `tools/check_milestones.py --write` 生成，增删里程碑或改依赖后重新生成；`make test milestones` 会检查依赖有没有写错、表有没有过时。层级只说明“能不能开始”，不是推荐顺序。
 
@@ -46,7 +46,7 @@
 做完一项就从这里删掉，改变主意时直接改这里。没有列出的里程碑还没有排。
 
 1. 全系统体检：找出偶然复杂度，每一处写明证据、改了能省什么、风险多大，由用户圈定重构的范围
-2. 存储路径：nvme → io-uring → spdk-blk。固定磁盘和负载，分别换设备前端、提交方式和完成通知方式，区分并发、轮询和减少 VM exit 的收益。
+2. 存储路径：qcow2 → nvme → io-uring → spdk-blk。先弄清一块虚拟磁盘怎样映射到 host 的文件；之后固定磁盘和负载，分别换设备前端、提交方式和完成通知方式，区分并发、轮询和减少 VM exit 的收益。
 3. 网络路径：virtio-net-coal、virtio-net-uso。先看通知和分段在 guest 与后端之间怎样分工，再用短请求与批量传输对照延迟和 CPU 开销。
 4. 设备分配：pcie-ecam → sriov-emu，再分别做 virtio-admin-vq 和 guest-vfio。区分 PF 管理 VF 与 guest 进程直接驱动 VF 两条路径。
 5. 图形与输入：bochs-display → virtio-input → virtio-gpu → virtio-gpu-3d → virtio-gpu-venus。
@@ -569,6 +569,19 @@ CXL 把内存挂到 PCIe 物理层上：一块 Type 3 设备就是一段可以�
 - [x] 复用 emu-blk 的磁盘后端，读、写、flush、discard 正确，guest 能从 `/dev/vda` 启动
 - [x] 支持多队列，队列数与 vCPU 数对应
 - [x] 同一镜像、同一 fio 负载下，和 emu-blk 对比每次 IO 的 exit 次数和吞吐，结论写进笔记
+
+### qcow2 — 只保存写过的部分
+
+依赖: virtio-blk · 参考: QEMU `docs/interop/qcow2.rst`；实现参考 QEMU `block/qcow2*.c`；只作对照的其他做法：VHDX 格式规范、`ioctl_ficlonerange(2)`、Linux `Documentation/admin-guide/device-mapper/thin-provisioning.rst`
+
+raw 镜像里第 N 个字节就是磁盘的第 N 个字节，所以给十台虚拟机各一份系统盘就要复制十次，改坏了也退不回去。qcow2 在中间加了一层映射：虚拟磁盘按簇划分，经过两级表找到它在文件里的位置，和 CPU 页表是同一个思路。没写过的簇不占空间，也可以指向另一个只读的镜像。难点在于一次写变成了好几次写（数据、引用计数、映射表），进程随时可能在中间被杀。
+
+- [ ] `--drive format=qcow2` 读写 `qemu-img` 创建的镜像，所有磁盘控制器都能用；guest 随机读写后 `qemu-img compare` 与按同样次序写的 raw 镜像一致，`qemu-img check` 没有错误
+- [ ] 两台虚拟机各用一个以同一只读镜像为底的镜像，互相看不到对方的写，底镜像一个字节都没有变；新镜像的大小只随改过的簇增长
+- [ ] 创建、退回、删除内部快照，与 `qemu-img snapshot` 互相认识；删除后不再被引用的簇能重新使用
+- [ ] 在随机位置杀掉 VMM，再打开时镜像可用，已经 flush 的写都在，`qemu-img check` 最多报告泄漏的簇；故意颠倒两次元数据写的次序时，同一个测试必须失败
+- [ ] 镜像来自别人：表项越界、表互相重叠、底镜像成环时打开失败或请求报错，不越界读写
+- [ ] 对比同一件事的几种做法，结论写进笔记：映射表放在镜像文件里（qcow2、VHDX）、交给文件系统（btrfs、xfs 的 reflink）、交给块设备（dm-thin），说明分配单位、崩溃时靠什么保证一致、快照多了之后读写各付出什么
 
 ### virtio-net — 半虚拟化网卡
 
@@ -1197,12 +1210,13 @@ VMM 只管一台正在运行的虚拟机，libvirt 管一台机器上所有的�
 
 ### snapshot — 暂停、保存与恢复
 
-依赖: vm-pause, kvmclock · 参考: `linux/kvm.h`（vCPU、irqchip、PIT、clock 状态相关 ioctl，`KVM_VCPU_TSC_CTRL`、`KVM_CLOCK_REALTIME`）
+依赖: vm-pause, kvmclock, qcow2 · 参考: `linux/kvm.h`（vCPU、irqchip、PIT、clock 状态相关 ioctl，`KVM_VCPU_TSC_CTRL`、`KVM_CLOCK_REALTIME`）
 
 前提: 恢复 TSC offset 和墙钟需要 host 内核提供 `KVM_VCPU_TSC_CTRL` 和 `KVM_CLOCK_REALTIME`，开始前查 host 的 `linux/kvm.h`。
 
 - [ ] vCPU 寄存器、LAPIC/IOAPIC/PIT、kvmclock、TSC offset、所有已实现设备的状态都能序列化，格式带版本号
 - [ ] 保存后在新进程里恢复，guest 继续运行，网络和磁盘 I/O 正常
+- [ ] 磁盘和内存停在同一时刻：保存后 guest 继续写盘，再恢复到保存点，磁盘内容也回到那一刻，文件系统不需要修复。只恢复内存会让 guest 缓存的文件系统状态和磁盘对不上
 - [ ] 恢复后 guest 的 TSC 和 kvmclock 不回退，`CLOCK_REALTIME` 按 kvmclock 里程碑定下的暂停语义衔接
 
 ### guest-agent — 请 guest 配合的操作
