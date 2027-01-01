@@ -44,6 +44,19 @@ ublk 让内核把块请求交给本机的进程，NBD 让内核把块请求写�
 - [ ] 快照对应的是一个时刻：检查器证明它包含此前 flush 过的所有写，配合 `fsfreeze` 时文件系统不需要恢复日志
 - [ ] 删除快照后空间能收回，断电后重新统计引用不多也不少；空间耗尽时报错而不损坏已有数据
 
+### volume-raid — 把几块小盘拼成一块大盘
+
+依赖: volume-crash · 参考: RAID 论文（Patterson、Gibson、Katz，*A Case for Redundant Arrays of Inexpensive Disks (RAID)*）、Linux `Documentation/admin-guide/device-mapper/linear.rst`、`Documentation/admin-guide/md.rst`、`Documentation/driver-api/md/raid5-ppl.rst`、`Documentation/driver-api/md/raid5-cache.rst`
+
+一张映射表就能把几块盘拼成一块：收到读写时查表，转给对应的盘。难处在于盘越多，越经常有一块坏掉，而为此保存的校验和数据在不同的盘上，无法同时写完。
+
+- [ ] 首尾相接和轮流存放两种排法对外都是一块盘，检查器通过；容量相同，大块顺序读写时用各盘的 I/O 计数说明哪种排法让几块盘同时工作
+- [ ] 加上校验，容量只少一块盘；运行中拔掉任意一块，读写继续，内容由其余的盘算出，检查器通过
+- [ ] 换上新盘后在线重建，期间读写不停；重建完成后再拔掉另一块盘，数据仍然正确。重建期间又坏一块盘时明确报错，不返回错误的数据
+- [ ] 小块写要先读出旧数据和旧校验：统计一次小写变成几次盘 I/O，与写满一整条时对比
+- [ ] 数据写完而校验没写完时断电，随后坏掉一块盘，没有保护的版本会算出错误的内容，而且坏的是没有被写过的块；检查器必须能报出来，加上日志或等价的办法后不再出现
+- [ ] 同一组盘和负载与 Linux md 的 RAID 0、RAID 5 对照，解释差别来自哪里
+
 ### volume-replica — 多个副本
 
 依赖: volume-snapshot · 参考: Raft 论文（Ongaro、Ousterhout，*In Search of an Understandable Consensus Algorithm*）
