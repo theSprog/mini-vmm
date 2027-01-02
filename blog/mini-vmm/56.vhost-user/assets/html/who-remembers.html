@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>后端被杀之后，从哪里接着做</title>
+<style>
+:root {
+  --ink:#25364a; --muted:#556474; --blue:#4677b8; --ice:#eaf2ff; --red:#b8483f; --green:#38835b;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif; color:var(--ink); background:#fff;
+}
+* {box-sizing:border-box}
+/* 宽度按 vw 算，不随滚动条出现而变：否则图变窄就变矮，嵌入时按内容定高的一方会停在多出滚动条的状态 */
+html {overflow-x:hidden}
+body {width:min(100vw,900px);margin:auto;padding:12px}
+p {margin:0}
+button {font:600 16px/1.35 inherit;font-family:inherit;color:#fff;border:0;border-radius:10px;background:var(--red);cursor:pointer;padding:10px 26px;display:block;margin:0 auto;min-width:190px}
+button.again {background:var(--blue)}
+button:focus-visible {outline:3px solid #dd892e;outline-offset:2px}
+svg {display:block;width:100%;margin-top:10px}
+svg text {fill:var(--ink);font-size:17px;text-anchor:middle}
+svg .small {font-size:15px;fill:var(--muted)}
+svg .left {text-anchor:start}
+svg .head {font-size:18px;font-weight:600;text-anchor:start}
+.ways {display:grid;grid-template-columns:1fr 1fr;gap:12px;margin-top:8px}
+.ways section {border:1.5px solid #cbd9e5;border-radius:10px;padding:10px 12px}
+.ways h2 {font-size:16px;margin:0 0 8px}
+.chips {display:grid;grid-template-columns:repeat(6,1fr);gap:5px}
+.chips span {border-radius:7px;background:#eef1f4;text-align:center;font-size:13px;line-height:1.35;padding:5px 0;min-height:48px;color:var(--muted)}
+.chips b {display:block;font-size:16px;color:var(--ink)}
+.chips .do {background:var(--ice)}
+.chips .bad {background:#fbdcd9;color:var(--red);font-weight:600}
+.ways p {font-size:15px;margin-top:8px;min-height:70px}
+</style>
+</head>
+<body>
+<button id="act"></button>
+<svg id="map" viewBox="0 0 900 372" role="img" aria-label="请求从 guest 内存里的队列取出，在后端进程里处理，再按完成的次序归还"></svg>
+<div class="ways" aria-live="polite">
+  <section><h2>只看归还了几个，从下一个开始</h2><div class="chips" id="chips0"></div><p id="say0"></p></section>
+  <section><h2>按共享的记录接着做</h2><div class="chips" id="chips1"></div><p id="say1"></p></section>
+</div>
+<script>
+// 后端同时处理 SLOTS 个请求，谁先做完就先归还谁。每个请求要多久是固定的，所以同一时刻按下按钮结果相同。
+const TIME = [5200, 2300, 3600, 1500, 3000, 2200], NAME = [...'ABCDEF'], SLOTS = 3, MOVE = 350, PAUSE = 1600;
+const X = (i) => 210 + i * 108;
+const $ = (id) => document.getElementById(id);
+let taken, returned, slots, killed, rest;
+
+function reset() { taken = 0; returned = []; slots = Array(SLOTS).fill(null); killed = false; rest = 0; draw(); }
+
+function step(ms) {
+  if (killed) return;
+  slots.forEach((s, k) => {
+    if (s && (s.t += ms) >= s.need) { returned.push(s.i); slots[k] = null; }
+    if (!slots[k] && taken < NAME.length) slots[k] = { i: taken++, t: -MOVE, need: 0 };
+    if (slots[k]) slots[k].need = TIME[slots[k].i];
+  });
+  if (returned.length === NAME.length && (rest += ms) > PAUSE) reset();
+}
+
+const box = (x, y, w, h, fill, stroke, dash) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="8" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash ? ' stroke-dasharray="6 5"' : ''}/>`;
+const text = (x, y, t, cls = '') => `<text x="${x}" y="${y}" class="${cls}">${t}</text>`;
+
+function draw() {
+  const busy = slots.filter(Boolean).map((s) => s.i).sort();
+  let g = text(10, 48, 'guest 内存', 'head') + text(10, 72, '按次序放入的请求', 'small left') + text(10, 120, '归还的次序', 'small left');
+  NAME.forEach((n, i) => {
+    const back = returned.includes(i), out = busy.includes(i);
+    g += box(X(i), 30, 88, 44, back ? '#e9f6ee' : out ? '#fff' : '#eaf2ff', back ? '#38835b' : '#4677b8', out)
+       + text(X(i) + 44, 58, back ? n + ' ✓' : n, out ? 'small' : '');
+    g += box(X(i) + 14, 98, 60, 32, '#fff', '#c3ced8') + (i < returned.length ? text(X(i) + 44, 120, NAME[returned[i]]) : '');
+  });
+  g += text(10, 196, '后端进程', 'head') + box(210, 158, 628, 114, killed ? '#f4f5f6' : '#fff3e4', killed ? '#aab6c2' : '#b7792a', killed);
+  if (killed) {
+    g += text(524, 208, '进程没有了') + text(524, 236, '“取到第几个、正在做哪几个”也跟着没有了', 'small');
+  } else {
+    g += text(524, 258, `已经取到第 ${taken} 个`, 'small');
+    slots.forEach((s, k) => {
+      if (!s) return;
+      const x = 250 + k * 200, way = Math.max(0, Math.min(1, (s.t + MOVE) / MOVE));
+      const px = X(s.i) + (x - X(s.i)) * way, py = 30 + (176 - 30) * way;
+      g += box(px, py, 148, 44, '#fff', '#b7792a')
+         + `<rect x="${px + 8}" y="${py + 32}" width="${132 * Math.max(0, s.t) / s.need}" height="5" rx="2.5" fill="#d98a2b"/>` + text(px + 74, py + 24, NAME[s.i]);
+    });
+  }
+  g += text(10, 318, '共享的记录', 'head') + text(10, 342, '取走了，还没归还', 'small left');
+  NAME.forEach((n, i) => {
+    const on = busy.includes(i);
+    g += box(X(i) + 14, 304, 60, 36, on ? '#f4efff' : '#fff', on ? '#7964a8' : '#dde3e8') + (on ? text(X(i) + 44, 328, n) : '');
+  });
+  $('map').innerHTML = g;
+  $('act').textContent = killed ? '再来一次' : '杀掉后端';
+  $('act').className = killed ? 'again' : '';
+  result(busy);
+}
+
+function result(busy) {
+  const n = returned.length, lost = [], twice = [];
+  const count = NAME.map((_, i) => {
+    const back = returned.includes(i);
+    if (i < n) return back ? ['', '已归还'] : (lost.push(NAME[i]), ['bad', '漏掉']);
+    return back ? (twice.push(NAME[i]), ['bad', '做两遍']) : ['do', '做'];
+  });
+  const record = NAME.map((_, i) => returned.includes(i) ? ['', '已归还'] : ['do', busy.includes(i) ? '重做' : '做']);
+  [count, record].forEach((list, k) => {
+    $('chips' + k).innerHTML = list.map(([cls, what], i) => `<span class="${killed ? cls : ''}"><b>${NAME[i]}</b>${killed ? what : ''}</span>`).join('');
+  });
+  $('say0').textContent = !killed ? '后端被杀之后，新后端的做法会显示在这里。'
+    : lost.length ? `归还了 ${n} 个，就从第 ${n + 1} 个开始。等 ${lost.join('、')} 的程序永远等不到结果，${twice.join('、')} 的 buffer 可能已经被 guest 拿去做别的事。`
+    : n ? `归还了 ${n} 个，就从第 ${n + 1} 个开始。这一次没有出错，因为已经归还的正好是最前面的 ${n} 个。`
+    : '一个都没有归还，就从头开始。这一次没有出错。';
+  $('say1').textContent = !killed ? '' : busy.length ? `记录里还有 ${busy.map((i) => NAME[i]).join('、')}，重做它们，再从没有取过的开始。` : '记录是空的，从没有取过的开始。';
+}
+
+$('act').onclick = () => { if (killed) reset(); else { killed = true; draw(); } };
+reset();
+let last = performance.now();
+requestAnimationFrame(function frame(now) {
+  if (!killed) { step(Math.min(50, now - last)); draw(); }
+  last = now;
+  requestAnimationFrame(frame);
+});
+</script>
+</body>
+</html>

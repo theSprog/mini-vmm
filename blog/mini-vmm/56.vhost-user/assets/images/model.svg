@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="450" viewBox="0 0 870 450" role="img" aria-label="VMM 提供 PCI 设备，后端处理请求；两者共享 guest 内存，通知经过 KVM">
+<title>VMM 提供 PCI 设备，后端处理请求；两者共享 guest 内存，通知经过 KVM</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker><marker id="v" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#7964a8"/></marker><marker id="a" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b7792a"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="450" rx="12" fill="#fff"/>
+<text x="24" y="36" font-size="14" text-anchor="start" fill="#556474">guest</text>
+<text x="24" y="214" font-size="14" text-anchor="start" fill="#556474">用户态</text>
+<text x="24" y="392" font-size="14" text-anchor="start" fill="#556474">host 内核</text>
+<path d="M20 150 L850 150" fill="none" stroke="#d3dae1" stroke-width="1.8" stroke-dasharray="6 5"/>
+<path d="M20 340 L850 340" fill="none" stroke="#d3dae1" stroke-width="1.8" stroke-dasharray="6 5"/>
+<rect x="110" y="56" width="210" height="62" rx="8" fill="#f4efff" stroke="#7964a8" stroke-width="1.5"/>
+<text x="215" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">PCI 设备的寄存器</text>
+<text x="215" y="104" font-size="13" text-anchor="middle" fill="#556474">guest 驱动通过它操作设备</text>
+<rect x="480" y="56" width="290" height="62" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="625" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">队列和 buffer</text>
+<text x="625" y="104" font-size="13" text-anchor="middle" fill="#556474">在 guest 内存里</text>
+<rect x="110" y="206" width="210" height="76" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="215" y="238" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">VMM 进程</text>
+<text x="215" y="262" font-size="13" text-anchor="middle" fill="#556474">PCI 设备、复位、协商</text>
+<rect x="480" y="206" width="290" height="76" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="625" y="238" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">后端进程</text>
+<text x="625" y="262" font-size="13" text-anchor="middle" fill="#556474">qcow2、SPDK……</text>
+<rect x="110" y="366" width="660" height="50" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="440" y="396.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">KVM</text>
+<path d="M215 125 L215 199" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" marker-start="url(#k)"/>
+<path d="M560 125 L560 199" fill="none" stroke="#38835b" stroke-width="2.6" marker-end="url(#g)" marker-start="url(#g)"/>
+<text x="572" y="174" font-size="14" text-anchor="start" fill="#38835b">直接读写</text>
+<path d="M327 244 L473 244" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" marker-start="url(#k)" stroke-dasharray="6 5"/>
+<text x="400" y="234" font-size="13" text-anchor="middle" fill="#556474">开始、停止</text>
+<path d="M580 362 L580 289" fill="none" stroke="#7964a8" stroke-width="2.2" marker-end="url(#v)"/>
+<text x="592" y="330" font-size="14" text-anchor="start" fill="#7964a8">kick</text>
+<path d="M680 286 L680 359" fill="none" stroke="#7964a8" stroke-width="2.2" marker-end="url(#v)"/>
+<text x="692" y="330" font-size="14" text-anchor="start" fill="#7964a8">call</text>
+</g></svg>

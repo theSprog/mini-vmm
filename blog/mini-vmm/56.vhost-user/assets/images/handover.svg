@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="520" viewBox="0 0 870 520" role="img" aria-label="VMM 和后端的交接次序：先问能力，再给内存，再给队列，最后启动">
+<title>VMM 和后端的交接次序：先问能力，再给内存，再给队列，最后启动</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker><marker id="v" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#7964a8"/></marker><marker id="a" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b7792a"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="520" rx="12" fill="#fff"/>
+<rect x="200" y="20" width="200" height="42" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="300" y="46.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">VMM</text>
+<path d="M300 62 L300 500" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="600" y="20" width="200" height="42" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="700" y="46.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">后端</text>
+<path d="M700 62 L700 500" fill="none" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
+<rect x="20" y="82" width="120" height="84" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="80" y="120" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">问</text>
+<text x="80" y="142" font-size="13" text-anchor="middle" fill="#556474">VMM 启动时</text>
+<rect x="20" y="180" width="120" height="60" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="80" y="206" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">给内存</text>
+<text x="80" y="228" font-size="13" text-anchor="middle" fill="#556474">VMM 启动时</text>
+<rect x="20" y="254" width="120" height="140" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="80" y="320" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">给队列</text>
+<text x="80" y="342" font-size="13" text-anchor="middle" fill="#556474">驱动就绪时</text>
+<rect x="20" y="408" width="120" height="84" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="80" y="446" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">启动</text>
+<text x="80" y="468" font-size="13" text-anchor="middle" fill="#556474">驱动就绪时</text>
+<text x="500" y="104" font-size="15" text-anchor="middle" fill="#25364a">你支持什么？几条队列？磁盘多大？</text>
+<path d="M304 112 L693 112" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="500" y="144" font-size="15" text-anchor="middle" fill="#25364a">支持这些，2 条，2 GB</text>
+<path d="M696 152 L307 152" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<text x="500" y="214" font-size="15" text-anchor="middle" fill="#25364a">内存表 + memfd</text>
+<path d="M304 222 L693 222" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="500" y="276" font-size="15" text-anchor="middle" fill="#25364a">协商好的功能</text>
+<path d="M304 284 L693 284" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="500" y="316" font-size="15" text-anchor="middle" fill="#25364a">队列多长、在哪里</text>
+<path d="M304 324 L693 324" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="500" y="356" font-size="15" text-anchor="middle" fill="#25364a">call：做完了写这个 eventfd</text>
+<path d="M304 364 L693 364" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="500" y="432" font-size="15" text-anchor="middle" fill="#25364a">kick：有新请求时，这个 eventfd 会被写</text>
+<path d="M304 440 L693 440" fill="none" stroke="#7964a8" stroke-width="2.2" marker-end="url(#v)"/>
+<text x="500" y="478" font-size="14" text-anchor="middle" fill="#7964a8" font-weight="600">收到它，后端就可以开始处理</text>
+</g></svg>

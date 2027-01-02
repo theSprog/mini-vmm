@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="330" viewBox="0 0 870 330" role="img" aria-label="同一个字节有三个地址，后端用内存表互相换算">
+<title>同一个字节有三个地址，后端用内存表互相换算</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker><marker id="v" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#7964a8"/></marker><marker id="a" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b7792a"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="330" rx="12" fill="#fff"/>
+<rect x="40" y="128" width="170" height="64" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
+<text x="125" y="154" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">guest</text>
+<text x="125" y="178" font-size="15" text-anchor="middle" fill="#25364a" font-family="DejaVu Sans Mono, Consolas, monospace">GPA 0x5000</text>
+<rect x="40" y="30" width="170" height="64" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
+<text x="125" y="56" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">VMM</text>
+<text x="125" y="80" font-size="15" text-anchor="middle" fill="#25364a" font-family="DejaVu Sans Mono, Consolas, monospace">H + 0x5000</text>
+<rect x="330" y="54" width="220" height="116" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="440" y="82" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">内存表</text>
+<text x="440" y="110" font-size="14" text-anchor="middle" fill="#25364a">GPA 从 0 开始</text>
+<text x="440" y="132" font-size="14" text-anchor="middle" fill="#25364a">VMM 地址从 H 开始</text>
+<text x="440" y="154" font-size="14" text-anchor="middle" fill="#25364a">长度 512 MB</text>
+<rect x="660" y="80" width="180" height="64" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="750" y="106" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">后端</text>
+<text x="750" y="130" font-size="15" text-anchor="middle" fill="#25364a" font-family="DejaVu Sans Mono, Consolas, monospace">K + 0x5000</text>
+<path d="M214 62 L323.08 87.322" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<text x="228" y="48" font-size="13" text-anchor="start" fill="#556474">队列的位置</text>
+<path d="M214 160 L323.07 136.63" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<text x="228" y="196" font-size="13" text-anchor="start" fill="#556474">请求里的 buffer 地址</text>
+<path d="M554 112 L653 112" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)"/>
+<rect x="40" y="240" width="170" height="50" rx="8" fill="#fdecec" stroke="#b8483f" stroke-width="1.5"/>
+<text x="125" y="271" font-size="14" text-anchor="middle" fill="#25364a" font-family="DejaVu Sans Mono, Consolas, monospace">GPA 0x90000000</text>
+<path d="M214 265 L440 265 L440 179" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
+<text x="454" y="270" font-size="14" text-anchor="start" fill="#b8483f">表里没有，后端拒绝这个请求</text>
+</g></svg>
