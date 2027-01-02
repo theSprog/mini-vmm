@@ -33,7 +33,7 @@
 | 10 | pci-hotplug · pcie-aer · hyperv-enlight · guest-pv-probe · cpu-hotplug · exit-cost · kvmclock · cxl-mem · dimm-hotplug · nvme · virtio-pci ✓ · usernet-udp ✓ · vfio-user · irq-remap · pasid-sva · sev-csv · tdx |
 | 11 | rt-latency · ptp-kvm · virtio-blk ✓ · virtio-net ✓ · virtio-console ✓ · virtio-scsi ✓ · virtio-input · virtio-vsock ✓ · virtio-gpu · virtio-balloon ✓ · virtio-mem ✓ · virtio-pmem ✓ · custom-virtio ✓ · ioeventfd-irqfd ✓ · usernet-tcp ✓ · viommu ✓ · sev-snp |
 | 12 | qcow2 · virtio-net-mq ✓ · virtio-net-uso · virtio-mmio ✓ · virtqueue-packed ✓ · virtio-gpu-3d · vhost-vdpa ✓ · vhost-vsock ✓ · vhost-user-blk ✓ · io-uring · shmem-channel · usernet-tcp-recovery ✓ · usernet-hostfwd ✓ · usernet-ipv6 ✓ · net-stream ✓ · usb-xhci · vfio-mdev · sriov-emu · libvirt-driver · tee-io |
-| 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · snapshot |
+| 13 | virtio-net-coal · virtio-gpu-venus · vduse ✓ · vhost-net ✓ · vhost-user-reconnect · spdk-blk · virtio-fs ✓ · iothread-mq ✓ · usernet-offload ✓ · vhost-user-net ✓ · sriov-pf-driver · virtio-admin-vq · igb-sriov · guest-vfio · snapshot |
 | 14 | virtio-net-rss ✓ · virtio-fs-server ✓ · switchdev · vfio-pci · guest-agent · dirty-log · live-update |
 | 15 | virtio-9p ✓ · af-xdp ✓ · virtio-net-ff · iommufd-nesting · live-migration |
 | 16 | vhost-migration · migration-multifd · storage-migration · migration-lab · postcopy · vfio-migration · guest-runner ✓ |
@@ -812,6 +812,18 @@ VDUSE 把方向反过来：一个用户态进程实现 virtio 设备的数据面
 - [x] vhost-user 前端协议实现和具体设备分离，virtio-fs 直接复用
 - [x] 后端进程崩溃时 VMM 能检测到并给出明确报错
 - [x] 自己的后端进程复用 virtio-blk 的设备代码，能被本 VMM 和 QEMU 使用，读写正确
+
+### vhost-user-reconnect — 后端重启之后接着做
+
+依赖: vhost-user-blk · 参考: QEMU `docs/interop/vhost-user.rst`（Inflight I/O tracking）、`hw/block/vhost-user-blk.c`、`subprojects/libvhost-user`
+
+后端死掉时，队列和 buffer 都还在 guest 内存里，丢掉的是“取走了哪几个请求、还没有归还”。磁盘请求不按次序完成，只看归还了几个推不出是哪几个，所以后端要把它记在一块共享内存里，由 VMM 保管，交给下一个后端。还没有归还的请求重做一遍没有害处，因为 guest 还在等它，buffer 没有变；已经归还的不能重做，它的 buffer 可能已经用来做别的事。
+
+- [ ] 后端支持 in-flight 记录时，断开之后按 `reconnect-ms` 重新连接，把内存表、队列、eventfd 和记录重新交接；后端不支持记录时只报告错误，不重新连接
+- [ ] 后端不在的时候 guest 照常运行，这期间提交的请求在重新连接之后被处理；guest 在这期间复位设备也能完成，之后不使用复位之前的记录
+- [ ] `build/vhost-user-blk` 维护记录，启动时只补做没有归还的请求；记录来自另一个进程，内容不合法时报错，不越界
+- [ ] guest 不停读写时反复杀掉并重新启动后端：每个请求都得到结果，已经归还的请求不再执行，最后数据全部正确
+- [ ] VMM 与 QEMU 的 `contrib/vhost-user-blk`、`build/vhost-user-blk` 与 QEMU，两种组合都能恢复
 
 ### spdk-blk — 一直轮询的磁盘后端
 
