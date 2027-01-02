@@ -438,6 +438,9 @@ static void case_reset_and_access(void)
     CHECK_U64(rd(E1000_RDTR), 0x3344, "16-bit write ignored");
     S->pci.bars[0].read(S, E1000_RDTR + 1, 1, b);
     CHECK_U64(b[0], 0x33, "byte read at +1");
+    /* 第 13.4.30 节：FPD 写 1 后自清零，保留位读 0。驱动的 offline 自检逐位核对 */
+    wr(E1000_RDTR, 0xFFFFFFFF);
+    CHECK_U64(rd(E1000_RDTR), 0xFFFF, "RDTR.FPD self-clears, reserved bits read 0");
     v = E1000_TIDV;
     S->pci.bars[2].write(S, 0, 4, &v);
     v = 0x1234;

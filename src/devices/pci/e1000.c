@@ -887,7 +887,7 @@ static const struct reg_desc plain_regs[] = {
     { E1000_RDBAH,    1, 0xFFFFFFFF },
     { E1000_RDLEN,    1, 0x000FFF80 },
     { E1000_RDH,      1, 0x0000FFFF },
-    { E1000_RDTR,     1, 0x8000FFFF },
+    { E1000_RDTR,     1, 0x0000FFFF },
     { E1000_RXDCTL,   1, 0x01FFFFFF },
     { E1000_RADV,     1, 0x0000FFFF },
     { E1000_RSRPD,    1, 0x00000FFF },
