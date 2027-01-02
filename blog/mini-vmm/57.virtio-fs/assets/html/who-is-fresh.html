@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>guest 读到的是新内容还是旧内容</title>
+<style>
+:root {
+  --ink:#25364a; --muted:#556474; --blue:#4677b8; --ice:#eaf2ff; --red:#b8483f; --green:#2f7a50; --line:#cbd9e5;
+  font:16px/1.5 system-ui,'Noto Sans CJK SC','Microsoft YaHei',sans-serif; color:var(--ink); background:#fff;
+}
+* {box-sizing:border-box}
+/* 宽度按 vw 算，不随滚动条出现而变：否则图变窄就变矮，嵌入时按内容定高的一方会停在多出滚动条的状态 */
+html {overflow-x:hidden}
+body {width:min(100vw,900px);margin:auto;padding:10px}
+p,h2,ol {margin:0}
+button {font:600 14px/1.3 inherit;font-family:inherit;color:#fff;border:0;border-radius:8px;background:var(--blue);cursor:pointer;padding:7px 10px}
+button:focus-visible {outline:3px solid #dd892e;outline-offset:2px}
+button:disabled {background:#c5ced7;cursor:default}
+.host button {background:#a7652a}
+.host button:disabled {background:#d9cbbd}
+.bar {display:flex;align-items:center;gap:10px;margin-bottom:8px}
+.bar b {min-width:120px}
+.bar span {color:var(--muted);font-size:14px;flex:1}
+.bar button {background:#566b82}
+.cards {display:grid;grid-template-columns:repeat(3,minmax(0,1fr)) minmax(0,1.1fr);gap:8px}
+.cards section {border:1.5px solid var(--line);border-radius:10px;padding:8px 10px;display:flex;flex-direction:column;gap:6px}
+.cards .host {border-color:#e0c4a6;background:#fffaf4}
+.cards h2 {font-size:15px;line-height:1.35}
+.cards h2 small {display:block;font-weight:400;color:var(--muted);font-size:13px}
+.row {display:flex;flex-wrap:wrap;gap:6px}
+.saw {display:flex;gap:3px;min-height:26px;align-items:center;font-size:13px;color:var(--muted);white-space:nowrap}
+.saw i {font-style:normal;font-weight:600;border-radius:5px;padding:1px 4px;color:var(--ink);border:1px solid #0002}
+.judge {font-size:13px;font-weight:600;min-height:20px;line-height:1.35}
+.good {color:var(--green)} .bad {color:var(--red)}
+svg {display:block;width:100%;margin-top:8px}
+svg text {fill:var(--ink);font-size:16px}
+svg .small {font-size:14px;fill:var(--muted)}
+svg .mid {text-anchor:middle}
+svg .head {font-weight:600;font-size:17px}
+svg .ok {fill:var(--green);font-size:14px;font-weight:600}
+svg .warn {fill:#a55a10;font-size:14px;font-weight:600}
+svg .late {fill:var(--red);font-size:14px;font-weight:600}
+.what {border-top:1.5px solid var(--line);margin-top:6px;padding-top:6px;min-height:232px}
+.what h2 {font-size:15px}
+.what ol {padding-left:24px;font-size:15px}
+.what li {line-height:1.6}
+.what li.now {font-weight:600}
+.what code {background:var(--ice);border-radius:4px;padding:0 5px;font-size:14px}
+.what p {font-weight:600;margin-top:2px}
+</style>
+</head>
+<body>
+<div class="bar"><b id="clock"></b><button id="wait">过一秒</button><span>时间不会自己前进，每次操作只花 0.01 秒</span><button id="again">重来</button></div>
+<div class="cards">
+  <section><h2>cat<small>每次重新打开文件</small></h2><div class="row"><button data-op="cat">打开并读取</button></div><div class="saw" id="sawB"></div><div class="judge" id="judgeB"></div></section>
+  <section><h2>程序 A<small>一直开着文件</small></h2><div class="row"><button data-op="read">读</button><button data-op="write">写第 1 页</button></div><div class="saw" id="sawA"></div><div class="judge" id="judgeA"></div></section>
+  <section><h2>程序 C<small>映射了文件的前两页</small></h2><div class="row"><button data-op="look">读内存</button></div><div class="saw" id="sawC"></div><div class="judge" id="judgeC"></div></section>
+  <section class="host"><h2>host<small>别的程序修改 a.txt</small></h2><div class="row"><button data-op="modify">改内容，长度不变</button><button data-op="append">末尾追加一页</button><button data-op="replace">换成新文件</button></div></section>
+</div>
+<svg id="map" viewBox="0 0 900 372" role="img" aria-label="左边是 guest 内核缓存的名字、属性和文件页，右边是 host 上真正的文件，中间是两边来往的请求"></svg>
+<div class="what" aria-live="polite"><h2 id="title"></h2><ol id="steps"></ol><p id="end"></p></div>
+<script>
+/* model: 纯计算，不碰页面。每个操作返回一串步骤，每步带着走完这一步以后的状态 */
+const VOID = -1;       // 属性的到期时刻：guest 自己写过文件，不等到期就作废
+const VALID = 1, MAPPED = 2, MAX_PAGES = 4;
+
+function fresh() {
+  return {
+    now: 2, ver: 1, dir: 1,
+    host: { 1: { pages: [1, 1], mtime: 0 }, 2: null },
+    name: { file: 1, until: 1 },
+    node: { 1: { size: 2, mtime: 0, until: 1, pages: Array(MAX_PAGES).fill(null) }, 2: null },
+    map: Array(MAPPED).fill(false),
+    saw: { A: null, B: null, C: null },
+  };
+}
+
+function run(before, op) {
+  const s = structuredClone(before), steps = [];
+  const step = (say, req) => steps.push({ say, req, state: structuredClone(s) });
+  s.now = Math.round((s.now + (op === 'wait' ? VALID + 0.01 : 0.01)) * 100) / 100;
+
+  const drop = (f) => { s.node[f].pages.fill(null); if (f === 1) s.map.fill(false); };
+  const attr = (f) => {
+    const h = s.host[f], old = s.node[f], n = { size: h.pages.length, mtime: h.mtime, until: s.now + VALID };
+    s.node[f] = { ...n, pages: old ? old.pages : Array(MAX_PAGES).fill(null) };
+    if (!old || (old.size === n.size && old.mtime === n.mtime)) return '';
+    const had = old.pages.some((p) => p !== null);
+    drop(f);
+    return had ? `发现${old.size !== n.size ? '大小' : '修改时间'}变了，丢掉缓存的页` : `更新了${old.size !== n.size ? '大小' : '修改时间'}`;
+  };
+  const lookup = () => {
+    if (s.now <= s.name.until) return step(`名字还没有到期，直接使用：a.txt 是文件 ${s.name.file}`);
+    s.name = { file: s.dir, until: s.now + VALID };
+    const more = attr(s.dir);
+    step(`名字到期了，查找 a.txt：是文件 ${s.dir}，附带大小和修改时间${more ? '。' + more : ''}`, { name: 'LOOKUP', back: `文件 ${s.dir}，属性`, file: 0 });
+  };
+  const check = (f) => {
+    if (s.now <= s.node[f].until) return step(`大小和修改时间还没有到期，不询问 host`);
+    const why = s.node[f].until === VOID ? '已经作废' : '到期了';
+    step(`大小和修改时间${why}，重新取得。${attr(f) || '没有变化，不丢掉缓存的页'}`, { name: 'GETATTR', back: '大小、修改时间', file: f });
+  };
+  const fill = (f) => {
+    const n = s.node[f], need = [];
+    for (let i = 0; i < n.size; i++) if (n.pages[i] === null) need.push(i);
+    need.forEach((i) => { n.pages[i] = s.host[f].pages[i]; });
+    return { name: 'READ', back: `${need.length} 页内容`, file: f };
+  };
+  const read = (f, who) => {
+    const n = s.node[f], all = n.pages.slice(0, n.size).every((p) => p !== null);
+    const req = all ? undefined : fill(f);
+    s.saw[who] = { file: f, pages: n.pages.slice(0, n.size) };
+    step(all ? '需要的页都在页缓存里，直接读取' : `页缓存里没有，按照记下的大小读取，共 ${n.size} 页`, req);
+  };
+
+  const ops = {
+    cat() {
+      lookup();
+      const f = s.name.file, had = s.node[f].pages.some((p) => p !== null);
+      drop(f);
+      step(`打开文件 ${f}。${had ? '答复里没有 FOPEN_KEEP_CACHE，所以丢掉缓存的页' : '缓存里没有它的页，不需要丢掉'}`, { name: 'OPEN', back: '成功', file: f });
+      check(f);
+      read(f, 'B');
+    },
+    read() { check(1); read(1, 'A'); },
+    write() {
+      s.ver++;
+      s.host[1].pages[0] = s.ver; s.host[1].mtime = s.now;
+      if (s.node[1].pages[0] === null) s.map[0] = false;
+      s.node[1].pages[0] = s.ver;
+      s.node[1].until = VOID;
+      step('写进页缓存，同时把内容发给 host。guest 自己改了文件，知道记下的大小和修改时间不再可信，立刻作废', { name: 'WRITE', back: '成功', file: 1 });
+    },
+    look() {
+      const n = s.node[1], todo = s.map.some((m) => !m), missing = n.pages.slice(0, MAPPED).some((p) => p === null);
+      if (!todo) { s.saw.C = { file: 1, pages: n.pages.slice(0, MAPPED) }; return step('两页都已经映射，就是普通的内存读取，内核不参与'); }
+      const req = missing ? fill(1) : undefined;
+      s.map.fill(true);
+      s.saw.C = { file: 1, pages: n.pages.slice(0, MAPPED) };
+      step(missing ? '还没有映射，触发缺页。页缓存里没有，向 host 读取，再映射给 C' : '还没有映射，触发缺页。页缓存里有，直接映射给 C，不检查是否到期', req);
+    },
+    modify() { const h = s.host[s.dir]; s.ver++; h.pages.fill(s.ver); h.mtime = s.now; step('host 上的文件变了。没有人通知 guest，guest 的缓存不变'); },
+    append() { const h = s.host[s.dir]; s.ver++; h.pages.push(s.ver); h.mtime = s.now; step('host 上的文件变长了。没有人通知 guest，guest 的缓存不变'); },
+    replace() {
+      s.ver++; s.host[2] = { pages: [s.ver, s.ver], mtime: s.now }; s.dir = 2;
+      step('host 新建了文件 2，再让它使用 a.txt 这个名字。文件 1 没有名字了，但 A 和 C 还开着它，所以还在');
+    },
+    wait() { step('guest 记下的名字、大小和修改时间都到期了，下次用到时要重新询问。页缓存没有期限，不受影响'); },
+  };
+  ops[op]();
+  return steps;
+}
+
+const allowed = (s, op) => op === 'append' ? s.host[s.dir].pages.length < MAX_PAGES : op === 'replace' ? s.dir === 1 : true;
+/* model end */
+
+const $ = (id) => document.getElementById(id);
+const TITLE = { cat: 'cat 打开并读取', read: '程序 A 读', write: '程序 A 写第 1 页', look: '程序 C 读内存', modify: 'host 改内容', append: 'host 追加一页', replace: 'host 换成新文件', wait: '过了一秒' };
+const COLOR = ['#cfe0f7', '#ffd9a8', '#c5e8cd', '#dccff5', '#f9cbd6', '#f4e796', '#bfe6ea'];
+const color = (v) => COLOR[(v - 1) % COLOR.length];
+const LEG = 420, HOLD = 260, QUIET = 620;
+let state = fresh(), play = null, verdict = {};
+
+// 读完的那一刻，和 host 上的 a.txt 相比是新还是旧，以及为什么。文件再被修改以后，这个结论就不再成立，所以清掉
+function judge(s, who) {
+  const saw = s.saw[who];
+  const now = who === 'C' ? s.host[s.dir].pages.slice(0, MAPPED) : s.host[s.dir].pages;
+  if (saw.file === s.dir && saw.pages.join() === now.join()) return ['good', '和 host 一致', 'guest 读到的就是 host 上现在的内容。'];
+  if (saw.file !== s.dir) return ['bad', '旧文件', who === 'B' ? '名字还没有到期，guest 没有重新查找，所以打开的仍然是旧文件。'
+    : `${who} 打开的是文件 1，无论等多久都不会变成文件 2，要重新打开才行。`];
+  const same = saw.pages.every((v, i) => v === now[i]);
+  if (who === 'B') return ['bad', same ? '少了末尾' : '旧内容', '内容是刚取来的，大小却还没有到期，仍然是以前记下的，所以按照旧的长度，读不到末尾。'];
+  if (who === 'C') return ['bad', '旧内容', '读内存时内核不参与，缺页时内核也不检查是否到期，所以发现不了变化。别的程序打开文件，或者 A 发现文件变了，这些页才会被丢掉。'];
+  return ['bad', same ? '少了末尾' : '旧内容', '大小和修改时间还没有到期，guest 没有询问 host，所以不知道文件变了。'];
+}
+
+const rect = (x, y, w, h, fill, stroke, dash) =>
+  `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="7" fill="${fill}" stroke="${stroke}" stroke-width="1.5"${dash ? ' stroke-dasharray="5 4"' : ''}/>`;
+const text = (x, y, t, cls = '') => `<text x="${x}" y="${y}" class="${cls}">${t}</text>`;
+const sec = (t) => t.toFixed(2) + ' 秒';
+const rowY = (f) => [46, 100, 238][f];
+
+function pages(x, y, list, size) {
+  let g = '';
+  for (let i = 0; i < MAX_PAGES; i++) {
+    const v = list[i] ?? null, px = x + i * 54;
+    g += rect(px, y, 48, 38, v === null ? '#fff' : color(v), v === null ? '#cdd6de' : '#7b8b9b', v === null)
+       + (v === null ? (i < size ? text(px + 24, y + 24, '空', 'small mid') : '') : text(px + 24, y + 25, 'v' + v, 'mid'));
+  }
+  return g;
+}
+
+function draw(s, req, way, back) {
+  const tag = (until) => s.now <= until ? text(404, 0, '未到期', 'ok') : text(404, 0, until === VOID ? '写过，已作废' : '已到期', 'late');
+  // guest 记下的和 host 上的不同：未到期只表示允许直接使用，不表示两边一致
+  const differ = (until) => s.now <= until ? 'host 已经变了，guest 不知道' : '和 host 不同，下次用时会发现';
+  const put = (y, t) => `<g transform="translate(0 ${y})">${t.replace('<text ', '<text text-anchor="end" ')}</g>`;
+  let g = rect(4, 6, 414, 360, '#f8fbff', '#bcd0e6') + text(16, 30, 'guest 内核的缓存', 'head')
+        + rect(560, 6, 336, 360, '#fffaf4', '#e0c4a6') + text(674, 30, 'host 上的文件', 'head')
+        + rect(570, 46, 86, 310, '#fff', '#a7652a') + text(613, 206, 'virtiofsd', 'small mid');
+  const moved = s.name.file !== s.dir;
+  g += rect(14, 46, 398, 40, moved ? '#ffeed6' : '#fff', moved ? '#d98a2b' : '#9fb4c8') + text(26, 72, `a.txt → 文件 ${s.name.file}`)
+     + put(72, tag(s.name.until)) + (moved ? put(72, text(350, 0, differ(s.name.until), 'warn')) : '');
+  g += rect(668, 46, 220, 40, '#fff', '#c9ab8c') + text(680, 72, `a.txt → 文件 ${s.dir}`);
+  for (const f of [1, 2]) {
+    const y = rowY(f), n = s.node[f], h = s.host[f], old = n && (n.size !== h.pages.length || n.mtime !== h.mtime);
+    g += rect(14, y, 398, 118, old ? '#ffeed6' : n ? '#fff' : 'none', old ? '#d98a2b' : n ? '#9fb4c8' : '#d5dde5', !n) + rect(668, y, 220, 118, h ? '#fff' : 'none', h ? '#c9ab8c' : '#e6dacd', !h);
+    if (n) {
+      g += text(26, y + 26, `文件 ${f}：${n.size} 页，修改于 ${sec(n.mtime)}`) + put(y + 26, tag(n.until)) + text(26, y + 68, '页缓存', 'small') + pages(92, y + 42, n.pages, n.size);
+      if (old) g += put(y + 104, text(404, 0, differ(n.until), 'warn'));
+      if (f === 1) s.map.forEach((m, i) => { if (m) g += text(92 + i * 54 + 24, y + 101, 'C 映射', 'small mid'); });
+    } else g += text(213, y + 64, '文件 2 的缓存：还没有', 'small mid');
+    if (h) g += text(680, y + 26, `文件 ${f}：${h.pages.length} 页，${sec(h.mtime)}`) + pages(674, y + 42, h.pages, 0) + (f !== s.dir ? text(680, y + 104, '没有名字了，还有程序开着它', 'small') : '');
+    else g += text(778, y + 64, '文件 2：还没有', 'small mid');
+  }
+  if (req) {
+    const w = 132, x0 = 400, x1 = 592, t = back ? 1 - way : way, x = x0 + (x1 - x0 - w + 24) * t - 12, y = rowY(req.file) + (req.file ? 40 : 2);
+    g += rect(x, y, w, 36, back ? '#e9f6ee' : '#fff', back ? '#38835b' : '#4677b8') + text(x + w / 2, y + 24, back ? req.back : req.name, 'mid');
+  }
+  $('map').innerHTML = g;
+  $('clock').textContent = `时间 ${sec(s.now)}`;
+  for (const who of ['A', 'B', 'C']) {
+    const saw = s.saw[who], j = verdict[who];
+    $('saw' + who).innerHTML = saw ? '读到 ' + saw.pages.map((v) => `<i style="background:${color(v)}">v${v}</i>`).join('') : '还没有读';
+    $('judge' + who).textContent = j ? j[1] : '';
+    $('judge' + who).className = 'judge ' + (j ? j[0] : '');
+  }
+}
+
+function list(steps, upto, op) {
+  $('title').textContent = op ? TITLE[op] : '点上面的按钮，看请求怎样来往、缓存怎样变化';
+  $('steps').innerHTML = steps.slice(0, upto + 1).map((t, i) =>
+    `<li class="${i === upto ? 'now' : ''}">${t.req ? `<code>${t.req.name}</code> ` : ''}${t.say}</li>`).join('');
+  $('end').textContent = '';
+}
+
+function finish() {
+  if (!play) return;
+  const { steps, op } = play;
+  state = steps.at(-1).state;
+  play = null;
+  list(steps, steps.length, op);
+  const who = { cat: 'B', read: 'A', look: 'C' }[op], j = who && judge(state, who);
+  if (j) verdict[who] = j;
+  draw(state);
+  $('end').textContent = j ? j[2] : '';
+  $('end').className = j ? j[0] : '';
+  buttons();
+}
+
+function buttons() {
+  const s = play ? play.steps.at(-1).state : state;
+  document.querySelectorAll('[data-op]').forEach((b) => { b.disabled = !allowed(s, b.dataset.op); });
+}
+
+// 上一个操作还没演完就按了下一个：直接跳到上一个的结果
+function start(op) {
+  finish();
+  if (!allowed(state, op)) return;
+  play = { op, steps: run(state, op), at: 0, t: 0, from: state };
+  if (['write', 'modify', 'append', 'replace'].includes(op)) verdict = {};
+  else delete verdict[{ cat: 'B', read: 'A', look: 'C' }[op]];
+  list(play.steps, 0, op);
+  buttons();
+}
+
+function tick(ms) {
+  if (!play) return;
+  const cur = play.steps[play.at], long = cur.req ? 2 * LEG + HOLD : QUIET;
+  play.t += ms;
+  if (play.t >= long) {
+    play.from = cur.state; play.at++; play.t = 0;
+    if (play.at === play.steps.length) return finish();
+    list(play.steps, play.at, play.op);
+    return tick(0);
+  }
+  if (!cur.req) return draw(cur.state);
+  if (play.t < LEG) draw({ ...play.from, now: cur.state.now }, cur.req, play.t / LEG, false);
+  else if (play.t < 2 * LEG) draw({ ...play.from, now: cur.state.now }, cur.req, (play.t - LEG) / LEG, true);
+  else draw(cur.state);
+}
+
+document.querySelectorAll('[data-op]').forEach((b) => { b.onclick = () => start(b.dataset.op); });
+$('wait').onclick = () => start('wait');
+$('again').onclick = () => { play = null; state = fresh(); verdict = {}; list([], 0); draw(state); buttons(); };
+$('again').onclick();
+let last = performance.now();
+requestAnimationFrame(function frame(now) { tick(Math.min(50, now - last)); last = now; requestAnimationFrame(frame); });
+</script>
+</body>
+</html>

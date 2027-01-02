@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="870" height="300" viewBox="0 0 870 300" role="img" aria-label="同一棵目录树：host 看到全部，virtiofsd 只看到共享目录，并把它当作根目录">
+<title>同一棵目录树：host 看到全部，virtiofsd 只看到共享目录，并把它当作根目录</title>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker><marker id="v" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#7964a8"/></marker><marker id="a" markerWidth="10" markerHeight="9" refX="6" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b7792a"/></marker></defs>
+<g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
+<rect width="870" height="300" rx="12" fill="#fff"/>
+<text x="230" y="30" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">host 的目录树</text>
+<text x="670" y="30" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">virtiofsd 看到的</text>
+<rect x="175" y="48" width="110" height="38" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="230" y="72.4" font-size="15" text-anchor="middle" fill="#25364a">/</text>
+<rect x="40" y="122" width="110" height="38" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="95" y="146.4" font-size="15" text-anchor="middle" fill="#25364a">etc</text>
+<rect x="175" y="122" width="110" height="38" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
+<text x="230" y="146.4" font-size="15" text-anchor="middle" fill="#25364a">home</text>
+<rect x="310" y="122" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="365" y="146.4" font-size="15" text-anchor="middle" fill="#25364a">share</text>
+<path d="M95 122 L95 104 L365 104 L365 122 M230 86 L230 122" fill="none" stroke="#8793a0" stroke-width="1.8"/>
+<rect x="245" y="200" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="300" y="224.4" font-size="15" text-anchor="middle" fill="#25364a">hello.c</text>
+<rect x="375" y="200" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="430" y="224.4" font-size="15" text-anchor="middle" fill="#25364a">log</text>
+<path d="M300 200 L300 180 L430 180 L430 200 M365 160 L365 180" fill="none" stroke="#38835b" stroke-width="1.8"/>
+<rect x="615" y="122" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="670" y="146.4" font-size="15" text-anchor="middle" fill="#25364a">/</text>
+<rect x="545" y="200" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="600" y="224.4" font-size="15" text-anchor="middle" fill="#25364a">hello.c</text>
+<rect x="685" y="200" width="110" height="38" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
+<text x="740" y="224.4" font-size="15" text-anchor="middle" fill="#25364a">log</text>
+<path d="M600 200 L600 180 L740 180 L740 200 M670 160 L670 180" fill="none" stroke="#38835b" stroke-width="1.8"/>
+<path d="M424 141 L608 141" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)" stroke-dasharray="6 5"/>
+<text x="518" y="130" font-size="13" text-anchor="middle" fill="#38835b">同一个目录</text>
+<text x="670" y="274" font-size="14" text-anchor="middle" fill="#556474">根目录之上什么也没有</text>
+</g></svg>
