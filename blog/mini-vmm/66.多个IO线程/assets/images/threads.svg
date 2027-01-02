@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="900" height="430" viewBox="0 0 900 430" role="img" aria-label="一块四队列磁盘的锁和线程">
 <title>一块四队列磁盘的锁和线程</title>
 <defs>
-<marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker>
+<marker id="a" markerWidth="9" markerHeight="9" refX="6.7" refY="4" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker>
 </defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a">
 <rect width="900" height="430" rx="12" fill="#fff"/>
@@ -45,10 +45,10 @@
 <rect x="672.5" y="320" width="160" height="66" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
 <text x="752.5" y="348" text-anchor="middle" font-size="15" font-family="DejaVu Sans Mono, Consolas, monospace">io</text>
 <text x="752.5" y="371" text-anchor="middle" font-size="13" fill="#556474">主循环</text>
-<line x1="150" y1="314" x2="115" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="190" y1="314" x2="400" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="445" y1="314" x2="262" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="485" y1="314" x2="545" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
-<line x1="752.5" y1="314" x2="752.5" y2="200" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="150" y1="314" x2="115.57" y2="201.86" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="190" y1="314" x2="398.29" y2="200.93" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="445" y1="314" x2="263.66" y2="201.03" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="485" y1="314" x2="544.09" y2="201.73" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
+<line x1="752.5" y1="314" x2="752.5" y2="201.95" stroke="#4b5968" stroke-width="1.5" marker-end="url(#a)"/>
 </g>
 </svg>

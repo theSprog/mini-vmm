@@ -1,8 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="870" height="590" viewBox="0 0 870 590" role="img" aria-label="一个新端口从出现到能用，驱动和设备之间的消息">
 <title>一个新端口从出现到能用，驱动和设备之间的消息</title>
 <defs>
-<marker id="g" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#38835b"/></marker>
-<marker id="b" markerWidth="11" markerHeight="10" refX="10" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#4677b8"/></marker>
+<marker id="g" markerWidth="11" markerHeight="10" refX="7.1" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#38835b"/></marker>
+<marker id="b" markerWidth="11" markerHeight="10" refX="7.1" refY="5" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L10 5 L0 10 Z" fill="#4677b8"/></marker>
 </defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16" text-anchor="middle">
 <rect width="870" height="590" rx="12" fill="#fff"/>
@@ -13,17 +13,17 @@
 <path d="M170 466 L170 560" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
 <path d="M700 66 L700 560" stroke="#aab6c2" stroke-width="1.6" stroke-dasharray="6 5"/>
 <text x="435" y="102"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">DEVICE_READY</tspan><tspan dx="14" font-size="14" fill="#556474">我可以收消息了</tspan></text>
-<path d="M174 112 L696 112" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<path d="M174 112 L693.1 112" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
 <text x="435" y="162"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">PORT_ADD(5)</tspan><tspan dx="14" font-size="14" fill="#556474">新增 5 号端口</tspan></text>
-<path d="M696 172 L174 172" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<path d="M696 172 L176.9 172" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
 <rect x="60" y="192" width="220" height="42" rx="9" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/><text x="170" y="219">建好 5 号，摆上空 buffer</text>
 <text x="435" y="274"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">PORT_READY(5, 1)</tspan><tspan dx="14" font-size="14" fill="#556474">建好了（0 表示没建成）</tspan></text>
-<path d="M174 284 L696 284" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<path d="M174 284 L693.1 284" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
 <text x="435" y="334"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">PORT_NAME(5, backup)</tspan><tspan dx="14" font-size="14" fill="#556474">它叫 backup</tspan></text>
-<path d="M696 344 L174 344" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<path d="M696 344 L176.9 344" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
 <text x="435" y="394"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">PORT_OPEN(5, 1)</tspan><tspan dx="14" font-size="14" fill="#556474">host 一侧有人了</tspan></text>
-<path d="M696 404 L174 404" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
+<path d="M696 404 L176.9 404" fill="none" stroke="#4677b8" stroke-width="2.2" marker-end="url(#b)"/>
 <rect x="60" y="424" width="220" height="42" rx="9" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/><text x="170" y="451">程序打开设备文件</text>
 <text x="435" y="506"><tspan font-family="DejaVu Sans Mono, Consolas, monospace" font-weight="600">PORT_OPEN(5, 1)</tspan><tspan dx="14" font-size="14" fill="#556474">guest 一侧有人了</tspan></text>
-<path d="M174 516 L696 516" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
+<path d="M174 516 L693.1 516" fill="none" stroke="#38835b" stroke-width="2.2" marker-end="url(#g)"/>
 </g></svg>

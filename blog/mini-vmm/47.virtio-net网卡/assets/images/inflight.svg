@@ -13,7 +13,7 @@
 <marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
 </marker>
-<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="5.7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
 </marker>
 <marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
@@ -36,8 +36,8 @@
 <text x="790" y="108" font-size="18" text-anchor="middle" fill="#16263a" font-weight="600">Guest</text>
 <rect x="660" y="124" width="260" height="67" rx="6" fill="#fff4e6" stroke="#a85a13" stroke-width="1.3"/>
 <text x="790.0" y="162.94" font-size="16" text-anchor="middle" fill="#a85a13" font-weight="600">used ring 中尚未消费的帧</text>
-<path d="M312 159 L338 159" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)"/>
-<path d="M622 159 L648 159" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)"/>
+<path d="M312 159 L335.79 159" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)"/>
+<path d="M622 159 L645.79 159" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)"/>
 <rect x="648" y="226" width="284" height="50" rx="6" fill="#f2eefa" stroke="#7154aa" stroke-width="1.3"/>
 <text x="790.0" y="255.76" font-size="14" text-anchor="middle" fill="#7154aa" font-weight="600">avail 中按旧配置分配的空 buffer</text>
 <text x="28" y="255" font-size="17" text-anchor="start" fill="#16263a" font-weight="600">配置改变并不会自动更新已产生的数据或资源。</text>

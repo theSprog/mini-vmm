@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">5GiB guest 的 GPA、VMM 映射与 memfd 文件偏移</title><defs><marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f3f5f8"/><path d="M0 0 L0 8" stroke="#c9d2dd" stroke-width="3"/></pattern></defs>
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="470" viewBox="0 0 960 470" role="img" aria-labelledby="title"><title id="title">5GiB guest 的 GPA、VMM 映射与 memfd 文件偏移</title><defs><marker id="arr-n" markerWidth="8" markerHeight="8" refX="5.7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/></marker><marker id="arr-r" markerWidth="8" markerHeight="8" refX="5.7" refY="3.5" orient="auto" markerUnits="strokeWidth"><path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/></marker><pattern id="hatch" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="8" height="8" fill="#f3f5f8"/><path d="M0 0 L0 8" stroke="#c9d2dd" stroke-width="3"/></pattern></defs>
 <rect width="960" height="470" rx="14" fill="#fff" stroke="#dbe3ec"/>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, sans-serif">
 <text x="28" y="36" font-size="22" fill="#16263a" font-weight="600">5GiB guest：GPA、VMM 映射与 memfd 文件偏移</text>
@@ -44,10 +44,10 @@
 <text x="460" y="411" font-size="14" fill="#7154aa" text-anchor="middle">同一批物理页，双向可见</text>
 
 <!-- 连线 -->
-<path d="M606 152 L514 182" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
-<path d="M226 152 L226 182" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
-<path d="M512 230 L512 282" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
-<path d="M226 230 L226 282" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
+<path d="M606 152 L516.47 181.19" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
+<path d="M226 152 L226 180.05" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
+<path d="M512 230 L512 279.4" fill="none" stroke="#bd3540" stroke-width="2" marker-end="url(#arr-r)"/>
+<path d="M226 230 L226 280.05" fill="none" stroke="#607187" stroke-width="1.5" marker-end="url(#arr-n)"/>
 <path d="M460 330 L460 382" fill="none" stroke="#7154aa" stroke-width="1.5" stroke-dasharray="5 4"/>
 
 <!-- 说明 -->

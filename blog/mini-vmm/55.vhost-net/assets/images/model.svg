@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="870" height="480" viewBox="0 0 870 480" role="img" aria-label="数据面走内核里的 vhost 线程，控制面留在 VMM">
 <title>数据面走内核里的 vhost 线程，控制面留在 VMM</title>
-<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6.7" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="5.9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
 <rect width="870" height="480" rx="12" fill="#fff"/>
 <text x="24" y="40" font-size="14" text-anchor="start" fill="#556474">guest</text>
@@ -11,31 +11,31 @@
 <rect x="100" y="56" width="92" height="60" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="146" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">队列对 0</text>
 <text x="146" y="104" font-size="13" text-anchor="middle" fill="#556474">RX + TX</text>
-<path d="M146 120 L146 312" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M146 123.1 L146 308.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="100" y="316" width="92" height="44" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
 <text x="146" y="343.04" font-size="14" text-anchor="middle" fill="#25364a">vhost 线程</text>
-<path d="M146 364 L146 402" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M146 367.1 L146 398.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="210" y="56" width="92" height="60" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="256" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">队列对 1</text>
 <text x="256" y="104" font-size="13" text-anchor="middle" fill="#556474">RX + TX</text>
-<path d="M256 120 L256 312" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M256 123.1 L256 308.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="210" y="316" width="92" height="44" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
 <text x="256" y="343.04" font-size="14" text-anchor="middle" fill="#25364a">vhost 线程</text>
-<path d="M256 364 L256 402" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M256 367.1 L256 398.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="320" y="56" width="92" height="60" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="366" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">队列对 2</text>
 <text x="366" y="104" font-size="13" text-anchor="middle" fill="#556474">RX + TX</text>
-<path d="M366 120 L366 312" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M366 123.1 L366 308.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="320" y="316" width="92" height="44" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
 <text x="366" y="343.04" font-size="14" text-anchor="middle" fill="#25364a">vhost 线程</text>
-<path d="M366 364 L366 402" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M366 367.1 L366 398.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="430" y="56" width="92" height="60" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="476" y="82" font-size="15" text-anchor="middle" fill="#25364a" font-weight="600">队列对 3</text>
 <text x="476" y="104" font-size="13" text-anchor="middle" fill="#556474">RX + TX</text>
-<path d="M476 120 L476 312" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M476 123.1 L476 308.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="430" y="316" width="92" height="44" rx="8" fill="#e9f6ee" stroke="#38835b" stroke-width="1.5"/>
 <text x="476" y="343.04" font-size="14" text-anchor="middle" fill="#25364a">vhost 线程</text>
-<path d="M476 364 L476 402" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
+<path d="M476 367.1 L476 398.9" fill="none" stroke="#38835b" stroke-width="2.4" marker-end="url(#g)" marker-start="url(#g)"/>
 <rect x="100" y="406" width="422" height="48" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
 <text x="311" y="435.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">TAP（每个线程一条队列）</text>
 <rect x="620" y="56" width="200" height="60" rx="8" fill="#f4efff" stroke="#7964a8" stroke-width="1.5"/>
@@ -43,9 +43,9 @@
 <text x="720" y="104" font-size="13" text-anchor="middle" fill="#556474">复位、协商、改设置</text>
 <rect x="620" y="184" width="200" height="56" rx="8" fill="#fff3e4" stroke="#b7792a" stroke-width="1.5"/>
 <text x="720" y="217.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">VMM</text>
-<path d="M720 120 L720 180" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" marker-start="url(#k)"/>
-<path d="M720 244 L720 338 L526 338" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" stroke-dasharray="6 5"/>
+<path d="M720 122.3 L720 177.7" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" marker-start="url(#k)"/>
+<path d="M720 244 L720 338 L528.3 338" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" stroke-dasharray="6 5"/>
 <text x="708" y="306" font-size="14" text-anchor="end" fill="#556474">启动、停止</text>
-<path d="M780 244 L780 430 L526 430" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" stroke-dasharray="6 5"/>
+<path d="M780 244 L780 430 L528.3 430" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)" stroke-dasharray="6 5"/>
 <text x="640" y="422" font-size="14" text-anchor="middle" fill="#556474">过滤、队列数量</text>
 </g></svg>

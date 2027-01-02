@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="870" height="330" viewBox="0 0 870 330" role="img" aria-label="用户态后端：I/O 线程每收一个帧都要进出一次内核">
 <title>用户态后端：I/O 线程每收一个帧都要进出一次内核</title>
-<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6.7" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="5.9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
 <rect width="870" height="330" rx="12" fill="#fff"/>
 <path d="M24 190 L846 190" fill="none" stroke="#8793a0" stroke-width="1.8" stroke-dasharray="6 5"/>
@@ -16,14 +16,14 @@
 <text x="225" y="280.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">TAP</text>
 <rect x="520" y="250" width="210" height="50" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
 <text x="625" y="280.76" font-size="16" text-anchor="middle" fill="#25364a" font-weight="600">KVM</text>
-<path d="M250 246 L250 164" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
+<path d="M250 246 L250 167.1" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
 <text x="262" y="222" font-size="14" text-anchor="start" fill="#b8483f">② read：每个帧一次</text>
-<path d="M225 112 L225 72" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<path d="M225 112 L225 74.3" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
 <text x="237" y="98" font-size="14" text-anchor="start" fill="#25364a">③ 放进队列</text>
-<path d="M150 246 L150 164" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)" stroke-dasharray="6 5"/>
+<path d="M150 246 L150 167.1" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)" stroke-dasharray="6 5"/>
 <text x="162" y="222" font-size="14" text-anchor="start" fill="#b8483f">① 唤醒</text>
-<path d="M625 164 L625 246" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
+<path d="M625 164 L625 242.9" fill="none" stroke="#b8483f" stroke-width="2.4" marker-end="url(#r)"/>
 <text x="637" y="222" font-size="14" text-anchor="start" fill="#b8483f">④ write</text>
-<path d="M734 275 L790 275 L790 46 L734 46" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<path d="M734 275 L790 275 L790 46 L736.3 46" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
 <text x="782" y="98" font-size="14" text-anchor="end" fill="#25364a">⑤ 中断</text>
 </g></svg>

@@ -4,7 +4,7 @@
 <marker id="arr-b" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#2563a6"/>
 </marker>
-<marker id="arr-g" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<marker id="arr-g" markerWidth="8" markerHeight="8" refX="5.7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#16794a"/>
 </marker>
 <marker id="arr-a" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
@@ -13,7 +13,7 @@
 <marker id="arr-r" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#bd3540"/>
 </marker>
-<marker id="arr-n" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
+<marker id="arr-n" markerWidth="8" markerHeight="8" refX="5.7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
 <path d="M0 0 L7 3.5 L0 7 Z" fill="#607187"/>
 </marker>
 <marker id="arr-p" markerWidth="8" markerHeight="8" refX="7" refY="3.5" orient="auto-start-reverse" markerUnits="strokeWidth">
@@ -40,12 +40,12 @@
 <text x="812.5" y="117.28" font-size="17" text-anchor="middle" fill="#2563a6" font-weight="600">Payload</text>
 <path d="M218 147 L218 180" fill="none" stroke="#607187" stroke-width="1.7"/>
 <path d="M503 147 L503 180" fill="none" stroke="#607187" stroke-width="1.7"/>
-<path d="M218 172 L503 172" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
+<path d="M220.21 172 L500.79 172" fill="none" stroke="#607187" stroke-width="1.7" marker-end="url(#arr-n)" marker-start="url(#arr-n)"/>
 <text x="361" y="195" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">csum_start = 34</text>
 <path d="M503 180 L503 220" fill="none" stroke="#16794a" stroke-width="1.7"/>
 <rect x="654" y="84" width="18" height="54" rx="6" fill="#fcebec" stroke="#bd3540" stroke-width="1.3"/>
 <path d="M663 145 L663 220" fill="none" stroke="#16794a" stroke-width="1.7"/>
-<path d="M503 215 L663 215" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
+<path d="M505.21 215 L660.79 215" fill="none" stroke="#16794a" stroke-width="1.7" marker-end="url(#arr-g)" marker-start="url(#arr-g)"/>
 <text x="583" y="238" font-size="16" text-anchor="middle" fill="#16263a" font-weight="400">csum_offset = 16</text>
 <text x="480" y="279" font-size="17" text-anchor="middle" fill="#16263a" font-weight="400">hdr_len = 54；gso_size = 1460（示例，无 VLAN 与 options）</text>
 </g>

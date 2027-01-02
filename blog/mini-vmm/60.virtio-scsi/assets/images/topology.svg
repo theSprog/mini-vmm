@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="320" viewBox="0 0 760 320" role="img" aria-label="一个控制器、两个 target、四个 logical unit">
 <title>一个控制器、两个 target、四个 logical unit</title>
-<defs><marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="5.4" refY="4" orient="auto" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="14">
 <rect width="760" height="320" rx="12" fill="#fff"/>
 <text x="110" y="35" text-anchor="middle">一个 PCI function</text>
@@ -27,7 +27,7 @@
 <text x="650" y="85" text-anchor="middle">a.img</text><text x="650" y="135" text-anchor="middle">b.img</text>
 <text x="650" y="185" text-anchor="middle">c.img</text><text x="650" y="270" text-anchor="middle">d.img</text>
 <g fill="none" stroke="#4b5968" stroke-width="2" marker-end="url(#a)">
-<line x1="460" y1="80" x2="575" y2="80"/><line x1="460" y1="130" x2="575" y2="130"/>
-<line x1="460" y1="180" x2="575" y2="180"/><line x1="460" y1="265" x2="575" y2="265"/>
-<path d="M190 145 H240 V130 H285"/><path d="M190 175 H240 V265 H285"/></g>
+<line x1="460" y1="80" x2="572.4" y2="80"/><line x1="460" y1="130" x2="572.4" y2="130"/>
+<line x1="460" y1="180" x2="572.4" y2="180"/><line x1="460" y1="265" x2="572.4" y2="265"/>
+<path d="M190 145 H240 V130 H282.4"/><path d="M190 175 H240 V265 H282.4"/></g>
 </g></svg>

@@ -2,13 +2,13 @@
   <title id="title">8254 PIT 接线</title>
   <desc id="desc">固定 CLK 并行接到三个独立通道。GATE0 和 GATE1 固定接高电平，GATE2 由端口 0x61 的 bit 0 驱动。各通道分别输出 OUT0、OUT1、OUT2。</desc>
   <defs>
-    <marker id="gate-in" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto">
+    <marker id="gate-in" viewBox="0 0 10 10" refX="7.2" refY="5" markerUnits="userSpaceOnUse" markerWidth="7" markerHeight="7" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#6353a0"/>
     </marker>
-    <marker id="irq-out" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
+    <marker id="irq-out" viewBox="0 0 10 10" refX="7.1" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#925520"/>
     </marker>
-    <marker id="signal-out" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
+    <marker id="signal-out" viewBox="0 0 10 10" refX="7.8" refY="5" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="9" orient="auto">
       <path d="M0 0L10 5L0 10Z" fill="#58728d"/>
     </marker>
   </defs>
@@ -50,9 +50,9 @@
   <path d="M225 160H269" class="tealWire"/>
   <circle cx="225" cy="160" r="4" class="tapTeal"/>
   <rect x="269" y="140" width="239" height="40" rx="6" class="blue"/>
-  <path d="M449 133H477V140" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
+  <path d="M449 133H477V138.74" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
   <text x="441" y="137" font-size="11" font-weight="700" text-anchor="end" fill="#533c86">固定高电平（GATE0 输入）</text>
-  <path d="M508 160H591" class="accent" marker-end="url(#irq-out)"/>
+  <path d="M508 160H589.29" class="accent" marker-end="url(#irq-out)"/>
   <text x="283" y="165" font-size="15" font-weight="700" text-anchor="start" class="ink">通道 0 · 0x40</text>
   <text x="495" y="165" font-size="13" font-weight="400" text-anchor="end" class="muted">16 位倒计数</text>
   <text x="548" y="152" font-size="12" font-weight="700" text-anchor="middle" class="goldText">OUT0</text>
@@ -61,9 +61,9 @@
   <path d="M225 216H269" class="tealWire"/>
   <circle cx="225" cy="216" r="4" class="tapTeal"/>
   <rect x="269" y="196" width="239" height="40" rx="6" class="res"/>
-  <path d="M449 189H477V196" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
+  <path d="M449 189H477V194.74" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
   <text x="441" y="193" font-size="11" font-weight="700" text-anchor="end" fill="#533c86">固定高电平（GATE1 输入）</text>
-  <path d="M508 216H591" class="line" marker-end="url(#signal-out)"/>
+  <path d="M508 216H589.92" class="line" marker-end="url(#signal-out)"/>
   <text x="283" y="221" font-size="15" font-weight="700" text-anchor="start" class="ink">通道 1 · 0x41</text>
   <text x="495" y="221" font-size="13" font-weight="400" text-anchor="end" class="muted">16 位倒计数</text>
   <text x="548" y="208" font-size="12" font-weight="700" text-anchor="middle" class="muted">OUT1</text>
@@ -72,9 +72,9 @@
   <path d="M225 272H269" class="tealWire"/>
   <circle cx="225" cy="272" r="4" class="tapTeal"/>
   <rect x="269" y="252" width="239" height="40" rx="6" class="teal"/>
-  <path d="M449 245H477V252" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
+  <path d="M449 245H477V250.74" fill="none" stroke="#6353a0" stroke-width="1.5" marker-end="url(#gate-in)"/>
   <text x="441" y="249" font-size="11" font-weight="700" text-anchor="end" fill="#533c86">0x61 bit 0（GATE2 输入）</text>
-  <path d="M508 272H591" class="line" marker-end="url(#signal-out)"/>
+  <path d="M508 272H589.92" class="line" marker-end="url(#signal-out)"/>
   <text x="283" y="277" font-size="15" font-weight="700" text-anchor="start" class="ink">通道 2 · 0x42</text>
   <text x="495" y="277" font-size="13" font-weight="400" text-anchor="end" class="muted">16 位倒计数</text>
   <text x="548" y="264" font-size="12" font-weight="700" text-anchor="middle" class="muted">OUT2</text>

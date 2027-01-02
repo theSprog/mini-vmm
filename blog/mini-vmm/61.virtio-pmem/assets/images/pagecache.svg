@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="760" height="330" viewBox="0 0 760 330" role="img" aria-label="virtio-blk 有两份页缓存，virtio-pmem 只有 Host 的一份">
 <title>virtio-blk 有两份页缓存，virtio-pmem 只有 Host 的一份</title>
-<defs><marker id="a" markerWidth="9" markerHeight="9" refX="8" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
+<defs><marker id="a" markerWidth="9" markerHeight="9" refX="5.4" refY="4" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L8 4 L0 8 Z" fill="#4b5968"/></marker></defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="14">
 <rect width="760" height="330" rx="12" fill="#fff"/>
 <text x="230" y="30" text-anchor="middle">virtio-blk</text>
@@ -22,7 +22,7 @@
 <g fill="none" stroke="#4b5968" stroke-width="2">
 <line x1="230" y1="84" x2="230" y2="122"/><line x1="590" y1="84" x2="590" y2="218"/>
 <line x1="230" y1="256" x2="230" y2="280"/><line x1="590" y1="256" x2="590" y2="280"/>
-<line x1="230" y1="164" x2="230" y2="214" stroke-dasharray="4 4" marker-start="url(#a)" marker-end="url(#a)"/></g>
+<line x1="230" y1="166.6" x2="230" y2="211.4" stroke-dasharray="4 4" marker-start="url(#a)" marker-end="url(#a)"/></g>
 <text x="244" y="180">virtqueue，拷贝</text>
 <text x="604" y="150">同一批物理页</text>
 </g></svg>

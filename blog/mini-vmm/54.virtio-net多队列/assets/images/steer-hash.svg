@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="700" height="392" viewBox="0 0 700 392" role="img" aria-label="按连接哈希：每条连接固定在一条队列">
 <title>按连接哈希：每条连接固定在一条队列</title>
-<defs><marker id="k" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
+<defs><marker id="k" markerWidth="10" markerHeight="9" refX="6.7" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4b5968"/></marker><marker id="g" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#38835b"/></marker><marker id="b" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#4677b8"/></marker><marker id="r" markerWidth="10" markerHeight="9" refX="9" refY="4.5" orient="auto-start-reverse" markerUnits="userSpaceOnUse"><path d="M0 0 L9 4.5 L0 9 Z" fill="#b8483f"/></marker></defs>
 <g font-family="Noto Sans CJK SC, Microsoft YaHei, PingFang SC, Arial, sans-serif" fill="#25364a" font-size="16">
 <rect width="700" height="392" rx="12" fill="#fff"/>
 <rect x="270" y="18" width="160" height="42" rx="8" fill="#eef1f4" stroke="#8793a0" stroke-width="1.5"/>
@@ -9,12 +9,12 @@
 <text x="140" y="108" font-size="14" text-anchor="middle" fill="#556474">RX 0</text>
 <rect x="100" y="256" width="80" height="34" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="140" y="278.04" font-size="14" text-anchor="middle" fill="#25364a">CPU 0</text>
-<path d="M350 62 L140 90" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<path d="M350 62 L142.28 89.7" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
 <path d="M240 118 L240 246 L320 246 L320 118" fill="none" stroke="#8793a0" stroke-width="1.5"/>
 <text x="280" y="108" font-size="14" text-anchor="middle" fill="#556474">RX 1</text>
 <rect x="240" y="256" width="80" height="34" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="280" y="278.04" font-size="14" text-anchor="middle" fill="#25364a">CPU 1</text>
-<path d="M350 62 L280 90" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<path d="M350 62 L282.14 89.15" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
 <path d="M380 118 L380 246 L460 246 L460 118" fill="none" stroke="#8793a0" stroke-width="1.5"/>
 <text x="420" y="108" font-size="14" text-anchor="middle" fill="#556474">RX 2</text>
 <rect x="380" y="256" width="80" height="34" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
@@ -23,7 +23,7 @@
 <text x="560" y="108" font-size="14" text-anchor="middle" fill="#556474">RX 3</text>
 <rect x="520" y="256" width="80" height="34" rx="8" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="560" y="278.04" font-size="14" text-anchor="middle" fill="#25364a">CPU 3</text>
-<path d="M350 62 L560 90" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
+<path d="M350 62 L557.72 89.7" fill="none" stroke="#4b5968" stroke-width="1.8" marker-end="url(#k)"/>
 <rect x="108" y="208" width="30" height="30" rx="5" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
 <text x="123" y="227.68" font-size="13" text-anchor="middle" fill="#25364a" font-weight="600">A1</text>
 <rect x="142" y="208" width="30" height="30" rx="5" fill="#eaf2ff" stroke="#4677b8" stroke-width="1.5"/>
