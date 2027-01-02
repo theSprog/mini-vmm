@@ -2,13 +2,14 @@
 # tests/e2e/emu-net.py — --netdev tap 后端的命令行约束
 #
 #   --netdev tap 后端的命令行约束；e1000 在真实 guest 里探测、连通、
-#   TCP 双向传输、INTx 计数，以及 --trace-mmio 记录的寄存器访问
+#   TCP 双向传输、网卡自己的统计和自检、INTx 计数，以及 --trace-mmio 记录的寄存器访问
 #
 # 后端的收发和流控由单元测试 netdev_test、e1000 的寄存器语义和 offload
 # 由 e1000_test 验证；这里验证真实的 vmm 程序和真实的 Linux e1000 驱动。
 # TAP、对端和 VMM 在独立的 user + net namespace 里运行，无需 root，也不会改动 host 的网络配置。
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -82,6 +83,40 @@ def transfers(t: Suite, g: Guest, ns: Netns, peer: NetPeer) -> None:
         c.eq("guest InCsumErrors", counters(g.out("cat /proc/net/snmp"), "Tcp")["InCsumErrors"], 0)
 
 
+def hardware_stats(g: Guest) -> dict[str, int]:
+    return {k: int(v) for k, v in (line.split(": ") for line in g.out("ethdiag eth0 stats").splitlines())}
+
+
+def diagnostics(t: Suite, g: Guest) -> None:
+    # 驱动在软件里自己数过一遍收发，硬件计数读自设备的统计寄存器，两者的来源互相独立。
+    with t.case("ethtool -S：网卡数出来的收发包数、字节数和驱动自己数的一致，TSO 有计数，没有错误") as c:
+        # 两次软件计数之间没有别的帧经过时才能比，IPv6 的邻居发现之类随时会插进来。
+        sw = "cat /sys/class/net/eth0/statistics/rx_packets /sys/class/net/eth0/statistics/rx_bytes " \
+             "/sys/class/net/eth0/statistics/tx_packets"
+
+        def snapshot():
+            before, hw, after = g.out(sw), hardware_stats(g), g.out(sw)
+            return ([int(n) for n in after.split()], hw) if before == after else None
+
+        (rx_packets, rx_bytes, tx_packets), hw = wait_for(snapshot, 10, "no traffic while reading the counters")
+        c.eq("rx_packets", hw["rx_packets"], rx_packets)
+        c.eq("tx_packets", hw["tx_packets"], tx_packets)
+        # 硬件按线上的长度数，含 4 字节 FCS；驱动不算它。
+        c.eq("rx_bytes", hw["rx_bytes"], rx_bytes + 4 * rx_packets)
+        c.true("want TSO", hw["tx_tcp_seg_good"] > 0)
+        c.eq("failures", [k for k in ("rx_errors", "rx_missed_errors", "tx_tcp_seg_failed") if hw[k]], [])
+    with t.case("ethtool -t offline：寄存器、EEPROM、中断、环回和链路五项自检都通过，之后照常通信") as c:
+        report = g.run("ethdiag eth0 offline", check=False, timeout=60).out
+        results = dict(line.split(": ") for line in report.splitlines() if ": " in line)
+        # 环回一项里，13 是收回来的帧不对；14 是 64 帧全对，但驱动比对它们用了两个时钟节拍以上，
+        # 说明 vCPU 中途没有得到 CPU，和网卡无关（e1000_run_loopback_test）。
+        loopback = results.pop("Loopback test  (offline)")
+        c.true(f"loopback result {loopback}", loopback in ("0", "14"))
+        c.eq("other results", list(results.values()), ["0"] * 4)
+        g.run('until [ "$(cat /sys/class/net/eth0/carrier)" = 1 ]; do usleep 100000; done', timeout=10)
+        c.has(g.out(f"ping -c 1 -W 5 {HOST}"), "1 packets received")
+
+
 def flood(c: Case, g: Guest, ns: Netns) -> None:
     rx = "cat /sys/class/net/eth0/statistics/rx_packets"
     before = int(g.out(rx))
@@ -119,17 +154,22 @@ def auto_tests(t: Suite) -> None:
     g = t.vmm("e1000", "--netdev", "tap,id=n0,ifname=tap0", "--device", f"e1000,netdev=n0,mac={MAC}",
               "--trace-mmio", path, append=f"e1000.RxDescriptors={RX_DESCS}", mem="512M", wrap=ns.wrap)
     transfers(t, g, ns, peer)
+    diagnostics(t, g)
     with t.case(f"host -> guest UDP 洪泛 {PACKETS} 个包：除 host 内核丢的外 guest 一个不少地收到，后端因环满暂停过") as c:
         flood(c, g, ns)
         # 关机前读 guest 计数，关机后才有完整的 MMIO trace 和后端统计。
         interrupts = g.out("grep -a eth0 /proc/interrupts")
+        no_buffer = hardware_stats(g)["rx_no_buffer_count"]
         packets = sum(map(int, g.out("cat /sys/class/net/eth0/statistics/[rt]x_packets").split()))
         c.eq("exit code", g.poweroff(), 0)
         c.lacks(g.log, "unimplemented register")
         # 上传命令结束时 host 的 TCP 连接可能还没关闭，关机后再核一次，覆盖最后的段和重传。
         c.eq("final host InCsumErrors", counters(ns.run("cat", "/proc/net/snmp"), "Tcp")["InCsumErrors"], 0)
         # 没有暂停说明环从没满过，流控没测到。
-        c.match(g.log, r"netdev n0: rx \d+ frames, \d+ dropped by the NIC, [1-9]\d* pauses")
+        pauses = int(re.search(r"netdev n0: rx \d+ frames, \d+ dropped by the NIC, (\d+) pauses", g.log.text)[1])
+        # 每次暂停都有一帧在等。反过来不成立：后端停读之前会马上重试一次，这时成功就不算暂停，
+        # 但那一帧确实遇到过环满，网卡要计入 RNBC。
+        c.true(f"RNBC={no_buffer}, pauses={pauses}", 0 < pauses <= no_buffer)
     with t.case("INTx 经 IOAPIC 送达：/proc/interrupts 计数与 ICR 读次数、收发包数对得上") as c:
         c.match(interrupts, r"^ *17: .*IO-APIC +17-fasteoi +eth0")
         irqs = int(interrupts.split()[1])

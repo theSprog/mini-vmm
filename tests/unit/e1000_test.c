@@ -441,6 +441,10 @@ static void case_reset_and_access(void)
     /* 第 13.4.30 节：FPD 写 1 后自清零，保留位读 0。驱动的 offline 自检逐位核对 */
     wr(E1000_RDTR, 0xFFFFFFFF);
     CHECK_U64(rd(E1000_RDTR), 0xFFFF, "RDTR.FPD self-clears, reserved bits read 0");
+    wr(E1000_RA + 12, 0xFFFFFFFF);
+    CHECK_U64(rd(E1000_RA + 12), 0x8003FFFF, "RAH reserved bits read 0");
+    wr(E1000_TXCW, 0xC000A5A5);
+    CHECK_U64(rd(E1000_TXCW), 0xC000A5A5, "TXCW is plain storage on this chip");
     v = E1000_TIDV;
     S->pci.bars[2].write(S, 0, 4, &v);
     v = 0x1234;
@@ -867,6 +871,191 @@ static void case_rx_vlan(void)
     CHECK(!memcmp(g_ram + RXBUF + 12, f + 16, 84), "payload after the tag");
 }
 
+/* ------------------------------------------------------------------ */
+/* 统计寄存器与环回                                                    */
+/* ------------------------------------------------------------------ */
+
+static const uint8_t BCAST[6] = { 0xff, 0xff, 0xff, 0xff, 0xff, 0xff };
+static const uint8_t MCAST[6] = { 0x01, 0x00, 0x5e, 0x00, 0x00, 0x01 };
+
+static void case_rx_stats(void)
+{
+    /* 线上长度（含 FCS）落在每一档的两端，第 13.7.21-26 节 */
+    static const struct { uint32_t wire, reg; } sizes[] = {
+        { 64, 0x405C }, { 65, 0x4060 }, { 127, 0x4060 }, { 128, 0x4064 }, { 255, 0x4064 },
+        { 256, 0x4068 }, { 511, 0x4068 }, { 512, 0x406C }, { 1023, 0x406C },
+        { 1024, 0x4070 }, { 1518, 0x4070 },
+    };
+    uint8_t f[2048];
+    size_t i;
+
+    T_CASE("接收统计：包数、字节数、广播和多播，字节数含补齐和 FCS，不受 SECRC 影响；读清零");
+    fresh();
+    rx_setup(E1000_RCTL_SECRC | E1000_RCTL_MPE);
+    rx(f, frame(f, BCAST, 42));
+    rx(f, frame(f, MCAST, 100));
+    rx(f, frame(f, MAC, 200));
+    rx(f, frame(f, (const uint8_t *)"\x52\x54\x00\x00\x00\x01", 300));   /* 不是发给它的 */
+    CHECK_U64(rd(E1000_GPRC), 3, "GPRC");
+    CHECK_U64(rd(E1000_GPRC), 0, "GPRC cleared by the read");
+    CHECK_U64(rd(E1000_BPRC), 1, "BPRC");
+    CHECK_U64(rd(E1000_MPRC), 1, "MPRC without broadcasts");
+    CHECK_U64(rd(E1000_TPR), 3, "TPR");
+    CHECK_U64(rd(E1000_GORCL), 64 + 104 + 204, "GORCL");
+    CHECK_U64(rd(E1000_GORCL), 64 + 104 + 204, "reading the low half keeps the value");
+    CHECK_U64(rd(E1000_GORCL + 4), 0, "GORCH");
+    CHECK_U64(rd(E1000_GORCL), 0, "reading the high half clears both");
+    CHECK_U64(rd(E1000_TORL), 64 + 104 + 204, "TORL");
+
+    T_CASE("接收统计：按线上长度分档，边界两侧各归各档");
+    for (i = 0; i < sizeof(sizes) / sizeof(sizes[0]); i++) {
+        fresh();
+        rx_setup(0);
+        rx(f, frame(f, MAC, sizes[i].wire - 4));
+        CHECK_U64(rd(sizes[i].reg), 1, "a %u-byte frame in 0x%x", sizes[i].wire, sizes[i].reg);
+    }
+
+    T_CASE("接收统计：超长帧计入 ROC、RLEC 和总数，不算好帧；RCTL.EN=0 时什么都不计");
+    fresh();
+    rx_setup(0);
+    rx(f, frame(f, MAC, 1519));
+    CHECK_U64(rd(E1000_ROC), 1, "ROC");
+    CHECK_U64(rd(E1000_RLEC), 1, "RLEC");
+    CHECK_U64(rd(E1000_TPR), 1, "TPR");
+    CHECK_U64(rd(E1000_GPRC), 0, "GPRC");
+    wr(E1000_RCTL, 0);
+    rx(f, frame(f, MAC, 1519));
+    CHECK_U64(rd(E1000_ROC) + rd(E1000_TPR), 0, "receiver disabled");
+
+    T_CASE("RNBC：一帧等多久、重试几次都只算一次；等到之后才算收到");
+    fresh();
+    rx_setup(0);
+    for (i = 0; i < RX_N - 1; i++)
+        rx(f, frame(f, MAC, 100));
+    CHECK_U64(rx(f, 100), NETDEV_RX_FULL, "ring full");
+    CHECK_U64(rx(f, 100), NETDEV_RX_FULL, "retry");
+    CHECK_U64(rd(E1000_GPRC), RX_N - 1, "a waiting frame is not received yet");
+    wr(E1000_RDT, 2);
+    CHECK_U64(rx(f, 100), NETDEV_RX_DONE, "delivered");
+    CHECK_U64(rd(E1000_RNBC), 1, "RNBC");
+    CHECK_U64(rd(E1000_GPRC), 1, "GPRC");
+    CHECK_U64(rd(E1000_MPC), 0, "nothing was lost");
+    rx(f, 100);
+    rx(f, 100);
+    CHECK_U64(rx(f, 100), NETDEV_RX_FULL, "full again");
+    CHECK_U64(rd(E1000_RNBC), 1, "the next waiting frame is counted too");
+
+    T_CASE("统计寄存器到最大值就停住，64 位的也是；写被忽略");
+    fresh();
+    rx_setup(0);
+    S->regs[E1000_GPRC / 4] = 0xFFFFFFFF;
+    S->regs[E1000_GORCL / 4] = S->regs[E1000_GORCL / 4 + 1] = 0xFFFFFFFF;
+    S->regs[E1000_TORL / 4] = 0xFFFFFFFF;
+    rx(f, frame(f, MAC, 100));
+    CHECK_U64(rd(E1000_GPRC), 0xFFFFFFFF, "GPRC sticks");
+    CHECK_U64(rd(E1000_GORCL), 0xFFFFFFFF, "GORC sticks");
+    CHECK_U64(rd(E1000_TORL), 103, "carry out of the low half");
+    CHECK_U64(rd(E1000_TORL + 4), 1, "carry into the high half");
+    wr(E1000_TPR, 77);
+    CHECK_U64(rd(E1000_TPR), 1, "read-only");
+}
+
+static void case_tx_stats(void)
+{
+    uint8_t *p = g_ram + BUF;
+    const uint8_t tso = E1000_TUCMD_TSE | E1000_TUCMD_TCP | E1000_TUCMD_IP;
+    uint32_t len;
+
+    T_CASE("发送统计：补齐后的长度加 FCS；没补齐的短帧只计入总数");
+    fresh();
+    tx_setup();
+    frame(p, BCAST, 42);
+    legacy(0, BUF, 42, E1000_TXD_CMD_EOP, 0, 0);
+    wr(E1000_TDT, 1);
+    CHECK_U64(rd(E1000_GPTC), 1, "GPTC");
+    CHECK_U64(rd(E1000_BPTC), 1, "BPTC");
+    CHECK_U64(rd(E1000_MPTC), 0, "MPTC without broadcasts");
+    CHECK_U64(rd(E1000_PTC64), 1, "PTC64");
+    CHECK_U64(rd(E1000_GOTCL), 64, "GOTCL");
+    wr(E1000_TCTL, E1000_TCTL_EN);           /* 不带 PSP */
+    legacy(1, BUF, 42, E1000_TXD_CMD_EOP, 0, 0);
+    wr(E1000_TDT, 2);
+    CHECK_U64(rd(E1000_GPTC), 0, "a runt is not a good packet");
+    CHECK_U64(rd(E1000_TPT), 2, "TPT");
+    CHECK_U64(rd(E1000_TOTL), 64 + 46, "TOTL");
+
+    T_CASE("发送统计：一次 TSO 是一个 TSCTC 和好几个包；参数不合法的计入 TSCTFC");
+    fresh();
+    tx_setup();
+    len = build_tcp(p, 3000, 0x10);
+    ctxd(0, 14, 24, 33, 34, 50, 3000, tso, 54, 1460);
+    datad(1, BUF, len, E1000_TXD_CMD_EOP | E1000_TXD_CMD_TSE, 3);
+    wr(E1000_TDT, 2);
+    CHECK_U64(rd(E1000_TSCTC), 1, "TSCTC");
+    CHECK_U64(rd(E1000_GPTC), 3, "three segments on the wire");
+    ctxd(2, 14, 24, 33, 34, 50, 3000, tso, 54, 0);
+    datad(3, BUF, len, E1000_TXD_CMD_EOP | E1000_TXD_CMD_TSE, 3);
+    wr(E1000_TDT, 4);
+    CHECK_U64(rd(E1000_TSCTFC), 1, "TSCTFC");
+    CHECK_U64(rd(E1000_TSCTC) + rd(E1000_GPTC), 0, "nothing sent");
+    /* 头和一部分载荷读出来了，后面的读不了 */
+    ctxd(4, 14, 24, 33, 34, 50, 3000, tso, 54, 1460);
+    datad(5, BUF, 500, E1000_TXD_CMD_TSE, 3);
+    datad(6, UINT64_MAX - 4096, 2554, E1000_TXD_CMD_EOP | E1000_TXD_CMD_TSE, 3);
+    wr(E1000_TDT, 7);
+    CHECK_U64(rd(E1000_TSCTFC), 1, "TSCTFC for an unreadable buffer");
+    CHECK_U64(rd(E1000_TSCTC) + rd(E1000_GPTC), 0, "no partial segment");
+}
+
+static void phy_wr(uint32_t r, uint16_t v) { mdic(E1000_MDIC_OP_WRITE, E1000_PHY_ADDR, r, v); }
+
+static void case_loopback(void)
+{
+    uint8_t f[256], *p = g_ram + BUF;
+    int i;
+
+    T_CASE("PHY 环回：发出的帧从接收环回来、不上网线，网线上的帧收不到；关掉之后恢复");
+    fresh();
+    tx_setup();
+    rx_setup(0);
+    phy_wr(PHY_CTRL, 0x4140);                /* 第 15.1.3.1 节的步骤 */
+    frame(p, BCAST, 100);
+    legacy(0, BUF, 100, E1000_TXD_CMD_EOP, 0, 0);
+    wr(E1000_TDT, 1);
+    CHECK_U64(g_ntx, 0, "nothing on the wire");
+    CHECK_U64(rd(E1000_RDH), 1, "received");
+    CHECK_U64(g16(rxd(0) + 8), 104, "length with FCS");
+    CHECK(!memcmp(g_ram + RXBUF, p, 100), "same bytes");
+    CHECK_U64(rd(E1000_GPTC), 1, "counted as sent");
+    CHECK_U64(rd(E1000_GPRC), 1, "counted as received");
+    CHECK_U64(rx(f, frame(f, MAC, 100)), NETDEV_RX_DROPPED, "the wire is disconnected");
+    phy_wr(PHY_CTRL, 0x0140);
+    legacy(1, BUF, 100, E1000_TXD_CMD_EOP, 0, 0);
+    wr(E1000_TDT, 2);
+    CHECK_U64(g_ntx, 1, "on the wire again");
+    CHECK_U64(rx(f, frame(f, MAC, 100)), NETDEV_RX_DONE, "receives from the wire again");
+
+    T_CASE("PHY 环回时接收环满：帧丢掉，计入 MPC，置 RXO");
+    fresh();
+    tx_setup();
+    rx_setup(0);
+    wr(E1000_RDT, 1);                        /* 只有一个空闲描述符 */
+    phy_wr(PHY_CTRL, 0x4140);
+    frame(p, BCAST, 100);
+    for (i = 0; i < 3; i++)
+        legacy(i, BUF, 100, E1000_TXD_CMD_EOP, 0, 0);
+    wr(E1000_TDT, 3);
+    CHECK_U64(rd(E1000_RDH), 1, "one delivered");
+    CHECK_U64(rd(E1000_MPC), 2, "MPC");
+    CHECK_U64(rd(E1000_GPRC), 1, "GPRC");
+    CHECK_U64(rd(E1000_TPR), 3, "TPR includes missed packets");
+    CHECK(rd(E1000_ICR) & E1000_ICR_RXO, "ICR.RXO");
+    phy_wr(PHY_CTRL, 0x0140);
+    rd(E1000_RNBC);
+    CHECK_U64(rx(f, frame(f, MAC, 100)), NETDEV_RX_FULL, "a frame from the wire waits");
+    CHECK_U64(rd(E1000_RNBC), 1, "and is counted");
+}
+
 int main(int argc, char **argv)
 {
     T_MAIN_BEGIN();
@@ -884,6 +1073,9 @@ int main(int argc, char **argv)
     case_rx_filter();
     case_rx_ring();
     case_rx_vlan();
+    case_rx_stats();
+    case_tx_stats();
+    case_loopback();
     free(S);
     return T_SUMMARY();
 }

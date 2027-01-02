@@ -2,7 +2,8 @@
  *
  * 寄存器、简化项和锁的约定见 include/devices/pci/e1000.h。本文件按数据流分段：
  *   寄存器表与读写分发 → EEPROM（Microwire / EERD）→ PHY（MDIC）
- *   → 中断 → TX（描述符环、校验和、TSO）→ RX（过滤、描述符环）→ PCI 与 --device
+ *   → 中断 → 统计 → TX（描述符环、校验和、TSO）→ RX（过滤、描述符环）
+ *   → PCI 与 --device
  */
 #include <pthread.h>
 #include <stdio.h>
@@ -10,10 +11,17 @@
 #include <string.h>
 
 #include "vmm.h"
+#include "iov.h"
 #include "opts.h"
 #include "net/checksum.h"
 #include "net/netdev.h"
 #include "devices/pci/e1000.h"
+
+#define ETH_ALEN      6
+#define ETH_HLEN      14
+#define ETH_ZLEN      60          /* 不含 FCS 的最短帧 */
+#define VLAN_HLEN     4
+#define ETH_FCS_LEN   4
 
 /* ------------------------------------------------------------------ */
 /* 日志                                                                */
@@ -312,10 +320,97 @@ static void e1000_reset(struct e1000 *s)
 
     memset(&s->ee, 0, sizeof(s->ee));
     s->ioaddr = 0;
+    s->rx_waiting = false;
     phy_reset(s);
     tx_reset(s);
     if (s->pci.bus)
         update_irq(s);                       /* ICR、IMS 都清零了，撤销 INTx */
+}
+
+/* ------------------------------------------------------------------ */
+/* 统计寄存器（第 13.7 节）                                            */
+/* ------------------------------------------------------------------ */
+
+/* 计数到最大值就停住，不回绕 */
+static void stat_add(struct e1000 *s, uint32_t off, uint32_t n)
+{
+    uint32_t *r = reg(s, off);
+
+    *r = n > UINT32_MAX - *r ? UINT32_MAX : *r + n;
+}
+
+static void stat_add64(struct e1000 *s, uint32_t off_low, uint32_t n)
+{
+    uint32_t *lo = reg(s, off_low), *hi = reg(s, off_low + 4);
+    uint64_t v = (uint64_t)*hi << 32 | *lo;
+
+    v = n > UINT64_MAX - v ? UINT64_MAX : v + n;
+    *lo = (uint32_t)v;
+    *hi = (uint32_t)(v >> 32);
+}
+
+/* 读清零。64 位计数先读低半、后读高半，读高半时才把两半一起清掉，
+ * 否则两次读之间的进位会丢 */
+static uint32_t stat_read(struct e1000 *s, uint32_t off)
+{
+    uint32_t v = *reg(s, off);
+
+    switch (off) {
+    case E1000_GORCL:
+    case E1000_GOTCL:
+    case E1000_TORL:
+    case E1000_TOTL:
+        return v;
+    case E1000_GORCL + 4:
+    case E1000_GOTCL + 4:
+    case E1000_TORL + 4:
+    case E1000_TOTL + 4:
+        *reg(s, off - 4) = 0;
+        break;
+    }
+    *reg(s, off) = 0;
+    return v;
+}
+
+/* 收、发两个方向各有一组含义相同的寄存器 */
+struct stat_dir {
+    uint32_t packets, octets, bcast, mcast, size64, all_packets, all_octets;
+};
+
+static const struct stat_dir stat_rx = {
+    E1000_GPRC, E1000_GORCL, E1000_BPRC, E1000_MPRC, E1000_PRC64, E1000_TPR, E1000_TORL,
+};
+static const struct stat_dir stat_tx = {
+    E1000_GPTC, E1000_GOTCL, E1000_BPTC, E1000_MPTC, E1000_PTC64, E1000_TPT, E1000_TOTL,
+};
+
+/* 出错的、没收下的帧只计入总数 */
+static void stat_any(struct e1000 *s, const struct stat_dir *d, uint32_t wire_len)
+{
+    stat_add(s, d->all_packets, 1);
+    stat_add64(s, d->all_octets, wire_len);
+}
+
+/* 一帧正常收到或发出。wire_len 是线上从目的地址到 FCS 的长度，和 guest
+ * 缓冲里的长度不同：FCS 和 VLAN tag 可能已经被剥掉 */
+static void stat_frame(struct e1000 *s, const struct stat_dir *d, const uint8_t *dst,
+                       uint32_t wire_len)
+{
+    static const uint32_t longest[] = { 64, 127, 255, 511, 1023 };
+    uint32_t i = 0;
+
+    stat_any(s, d, wire_len);
+    if (wire_len < ETH_ZLEN + ETH_FCS_LEN)
+        return;
+    stat_add(s, d->packets, 1);
+    stat_add64(s, d->octets, wire_len);
+    if (!memcmp(dst, "\xff\xff\xff\xff\xff\xff", ETH_ALEN))
+        stat_add(s, d->bcast, 1);
+    else if (dst[0] & 1)
+        stat_add(s, d->mcast, 1);
+    while (i < sizeof(longest) / sizeof(longest[0]) && wire_len > longest[i])
+        i++;
+    stat_add(s, d->size64 + 4 * i, 1);
 }
 
 /* ------------------------------------------------------------------ */
@@ -352,11 +447,25 @@ static void csum_insert(struct e1000 *s, uint8_t *pkt, uint32_t len,
 /* TX                                                                  */
 /* ------------------------------------------------------------------ */
 
-#define ETH_ALEN      6
-#define ETH_HLEN      14
-#define ETH_ZLEN      60          /* 不含 FCS 的最短帧 */
-#define VLAN_HLEN     4
-#define ETH_FCS_LEN   4
+static bool phy_loopback(const struct e1000 *s)
+{
+    return s->phy[PHY_CTRL] & PHY_CTRL_LOOPBACK;
+}
+
+static enum netdev_rx_result rx_frame_in(struct e1000 *s, const uint8_t *frame, size_t len);
+
+/* 环回的帧在 PHY 里掉头，直接进接收方向。真实硬件有片内 FIFO 缓一下，这里没有，
+ * 也没有后端可以等，环满就是丢 */
+static void tx_loop_back(struct e1000 *s, const struct iovec *iov, int n, uint32_t len)
+{
+    iov_read(iov, n, 0, s->rx_frame, len);
+    if (rx_frame_in(s, s->rx_frame, len) != NETDEV_RX_FULL)
+        return;
+    s->rx_waiting = false;
+    stat_any(s, &stat_rx, (len < ETH_ZLEN ? ETH_ZLEN : len) + ETH_FCS_LEN);
+    stat_add(s, E1000_MPC, 1);
+    raise_icr(s, E1000_ICR_RXO);
+}
 
 /* 把一帧交给后端：按需插入 VLAN tag、补齐短帧。
  * IFCS（让硬件追加 FCS）不需要处理：后端收发的帧不带 FCS（见 net/netdev.h），
@@ -386,7 +495,12 @@ static void tx_emit(struct e1000 *s, uint8_t *pkt, uint32_t len)
     /* PSP：短帧补到 64 字节（含 FCS），即不含 FCS 的 60 字节 */
     if ((*reg(s, E1000_TCTL) & E1000_TCTL_PSP) && total < ETH_ZLEN)
         iov[n++] = (struct iovec){ (void *)zeros, ETH_ZLEN - total };
-    netdev_send(s->net, 0, iov, n);
+    total = (uint32_t)iov_len(iov, n);
+    stat_frame(s, &stat_tx, pkt, total + ETH_FCS_LEN);
+    if (phy_loopback(s))
+        tx_loop_back(s, iov, n, total);
+    else
+        netdev_send(s->net, 0, iov, n);
 }
 
 /* 非 TSO 包的校验和插入：legacy 描述符的 IC，或者扩展描述符的 POPTS
@@ -585,13 +699,14 @@ static void tx_desc(struct e1000 *s, const uint8_t *d)
         t->vle = cmd & E1000_TXD_CMD_VLE;
         t->vlan = get16(d + 14);
     }
-    if (!t->drop) {
-        if (t->tse) {
-            if (t->have_proto && t->len > t->tso.hdrlen)
-                tso_segment(s, t->len, true);
-        } else {
-            tx_finish_plain(s, d[10], dext ? false : (cmd & E1000_TXD_CMD_IC) != 0);
-        }
+    if (t->tse) {
+        bool done = !t->drop && t->have_proto && t->len > t->tso.hdrlen;
+
+        if (done)
+            tso_segment(s, t->len, true);
+        stat_add(s, done ? E1000_TSCTC : E1000_TSCTFC, 1);
+    } else if (!t->drop) {
+        tx_finish_plain(s, d[10], dext ? false : (cmd & E1000_TXD_CMD_IC) != 0);
     }
     tx_end_packet(s);
 }
@@ -791,46 +906,45 @@ static bool rx_ring_put(struct e1000 *s, uint32_t len, uint8_t status, uint16_t 
     return true;
 }
 
-/* I/O 线程上的后端回调。只有一个队列（attach 时检查过），qi 总是 0 */
-static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
-                                           const uint8_t *frame, size_t len)
+/* 一帧到达接收方向，持着 io_lock。frame 可以就是 s->rx_frame（环回） */
+static enum netdev_rx_result rx_frame_in(struct e1000 *s, const uint8_t *frame, size_t len)
 {
-    struct e1000 *s = opaque;
-    uint32_t rctl, vet, max, total;
+    uint32_t rctl = *reg(s, E1000_RCTL), vet, max, total, wire_len;
     uint8_t status = E1000_RXD_STAT_IXSM;
     uint16_t special = 0;
-    enum netdev_rx_result res = NETDEV_RX_DROPPED;
     bool tagged;
 
-    (void)qi;
-    lock_take(&s->vm->io_lock);
-    rctl = *reg(s, E1000_RCTL);
     if (!(rctl & E1000_RCTL_EN) || len < ETH_HLEN || !rx_filter(s, frame))
-        goto out;
+        return NETDEV_RX_DROPPED;
 
     vet = *reg(s, E1000_VET) & 0xFFFF;
     tagged = len >= ETH_HLEN + VLAN_HLEN && vet && get_be16(frame + 12) == vet;
     /* 长度限制按线上的帧算，含 FCS（第 13.4.22 节 LPE） */
     max = rctl & E1000_RCTL_LPE ? 16384 : 1522;
-    if (len + ETH_FCS_LEN > max)
-        goto out;
+    if (len + ETH_FCS_LEN > max) {
+        stat_any(s, &stat_rx, (uint32_t)len + ETH_FCS_LEN);
+        stat_add(s, E1000_ROC, 1);
+        stat_add(s, E1000_RLEC, 1);
+        return NETDEV_RX_DROPPED;
+    }
     if (tagged && (rctl & E1000_RCTL_VFE)) {
         uint16_t tci = get_be16(frame + 14), vid = tci & 0xFFF;
 
         if ((rctl & E1000_RCTL_CFIEN) && !!(tci & 0x1000) != !!(rctl & E1000_RCTL_CFI))
-            goto out;
+            return NETDEV_RX_DROPPED;
         if (!((*reg(s, E1000_VFTA + 4 * (vid >> 5)) >> (vid & 31)) & 1))
-            goto out;
+            return NETDEV_RX_DROPPED;
     }
 
     /* 线上的帧至少 60 字节加 FCS，发送端负责补齐；TAP 交上来的帧没经过线，
      * 这里替发送端补。FCS 按补齐后、去 tag 之前的线上帧计算 */
     total = (uint32_t)len;
-    memcpy(s->rx_frame, frame, len);
+    memmove(s->rx_frame, frame, len);
     if (total < ETH_ZLEN) {
         memset(s->rx_frame + total, 0, ETH_ZLEN - total);
         total = ETH_ZLEN;
     }
+    wire_len = total + ETH_FCS_LEN;
     if (!(rctl & E1000_RCTL_SECRC)) {
         uint32_t fcs = eth_crc32(s->rx_frame, total);
 
@@ -845,8 +959,29 @@ static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
         total -= VLAN_HLEN;
     }
 
-    res = rx_ring_put(s, total, status, special) ? NETDEV_RX_DONE : NETDEV_RX_FULL;
-out:
+    if (!rx_ring_put(s, total, status, special)) {
+        /* 后端每次重试都会再走到这里，同一帧只计一次 */
+        if (!s->rx_waiting)
+            stat_add(s, E1000_RNBC, 1);
+        s->rx_waiting = true;
+        return NETDEV_RX_FULL;
+    }
+    s->rx_waiting = false;
+    stat_frame(s, &stat_rx, s->rx_frame, wire_len);
+    return NETDEV_RX_DONE;
+}
+
+/* I/O 线程上的后端回调。只有一个队列（attach 时检查过），qi 总是 0 */
+static enum netdev_rx_result e1000_receive(void *opaque, unsigned qi,
+                                           const uint8_t *frame, size_t len)
+{
+    struct e1000 *s = opaque;
+    enum netdev_rx_result res = NETDEV_RX_DROPPED;
+
+    (void)qi;
+    lock_take(&s->vm->io_lock);
+    if (!phy_loopback(s))                    /* 环回时 PHY 和网线断开 */
+        res = rx_frame_in(s, frame, len);
     lock_release(&s->vm->io_lock);
     return res;
 }
@@ -877,6 +1012,8 @@ static const struct reg_desc plain_regs[] = {
     { E1000_VET,      1, 0x0000FFFF },
     { E1000_ITR,      1, 0x0000FFFF },
     { E1000_FCTTV,    1, 0x0000FFFF },
+    /* 手册说 TXCW 不适用于 82540EM，但驱动的自检照样核对它能读能写 */
+    { E1000_TXCW,     1, 0xC000FFFF },
     { E1000_TIPG,     1, 0x3FFFFFFF },
     { E1000_AIT,      1, 0x0000FFFF },
     { E1000_LEDCTL,   1, 0xFFFFFFFF },
@@ -962,7 +1099,7 @@ uint32_t e1000_reg_read(struct e1000 *s, uint32_t off)
         return 0;                            /* 只写 */
     }
     if (off >= E1000_STATS_BEGIN && off < E1000_STATS_END)
-        return 0;
+        return stat_read(s, off);
     if (plain_lookup(off))
         return *reg(s, off);
     unknown_reg(s, off, false, 0);
@@ -1034,6 +1171,8 @@ void e1000_reg_write(struct e1000 *s, uint32_t off, uint32_t val)
         return;
     r = plain_lookup(off);
     if (r) {
+        if (r->off == E1000_RA && (off & 4))
+            val &= E1000_RAH_MASK;
         *reg(s, off) = val & r->wmask;
         return;
     }

@@ -25,8 +25,12 @@
  *     指示”），驱动退回软件校验。Linux 驱动默认写 RXCSUM.TUOFL 打开
  *     这项 offload，但 e1000_rx_checksum() 见到 IXSM 直接返回，效果
  *     和没打开一样
- *   - 统计寄存器（0x4000-0x40FC）读 0：Linux 驱动的收发包数、字节数在
- *     软件里计，这组寄存器只汇入错误计数和 ethtool -S
+ *   - 统计寄存器（第 13.7 节）只对这个模型里会发生的事计数，其余的（碰撞、
+ *     CRC 错误等来自物理线路的）读 0。没有片内接收 FIFO，环满时帧留在后端
+ *     里等，计入 RNBC；后端装不下时帧丢在 host 上，网卡看不见，所以 MPC 不
+ *     包含它们。MPC 只在环回时增加：那里没有后端可以等
+ *   - 环回只有 PHY 环回一种（第 15.1.3 节），由 PHY_CTRL 决定，不看
+ *     RCTL.LBM：手册要求两边都设，但 Linux 驱动的自检只设 PHY
  * TX 方向的 offload（scatter-gather、校验和插入、TSO）按手册实现，因为
  * Linux 驱动默认打开它们（e1000_probe 的 netdev->features），一旦不做，
  * guest 发出的 TCP 包校验和就是错的。
@@ -78,6 +82,7 @@ struct netdev;
 #define E1000_IMC       0x000D8
 #define E1000_RCTL      0x00100
 #define E1000_FCTTV     0x00170
+#define E1000_TXCW      0x00178
 #define E1000_TCTL      0x00400
 #define E1000_TIPG      0x00410
 #define E1000_AIT       0x00458
@@ -104,6 +109,26 @@ struct netdev;
 #define E1000_TADV      0x0382C
 #define E1000_TSPMT     0x03830
 #define E1000_STATS_BEGIN 0x04000        /* CRCERRS */
+#define E1000_MPC       0x04010
+#define E1000_RLEC      0x04040
+#define E1000_PRC64     0x0405C          /* 按帧长分的 6 个，见 stat_frame */
+#define E1000_GPRC      0x04074
+#define E1000_BPRC      0x04078
+#define E1000_MPRC      0x0407C
+#define E1000_GPTC      0x04080
+#define E1000_GORCL     0x04088          /* 64 位计数的低半，高半在 +4，下同 */
+#define E1000_GOTCL     0x04090
+#define E1000_RNBC      0x040A0
+#define E1000_ROC       0x040AC
+#define E1000_TORL      0x040C0
+#define E1000_TOTL      0x040C8
+#define E1000_TPR       0x040D0
+#define E1000_TPT       0x040D4
+#define E1000_PTC64     0x040D8
+#define E1000_MPTC      0x040F0
+#define E1000_BPTC      0x040F4
+#define E1000_TSCTC     0x040F8
+#define E1000_TSCTFC    0x040FC
 #define E1000_STATS_END   0x04100        /* TSCTFC 之后，不含 */
 #define E1000_RXCSUM    0x05000
 #define E1000_MTA       0x05200          /* 128 个 */
@@ -193,6 +218,7 @@ struct netdev;
 #define E1000_TCTL_PSP     (1u << 3)
 
 #define E1000_RAH_AV       (1u << 31)
+#define E1000_RAH_MASK     0x8003FFFFu   /* AV、AS、地址高 16 位；其余保留，读 0 */
 
 /* ---- 描述符（第 3.2.3、3.3 节），都是 16 字节、小端 ---- */
 #define E1000_DESC_SIZE     16
@@ -242,6 +268,7 @@ struct netdev;
 #define PHY_SPEC_CTRL       0x10
 #define PHY_SPEC_STATUS     0x11
 #define PHY_CTRL_RESTART_AN (1u << 9)
+#define PHY_CTRL_LOOPBACK   (1u << 14)
 #define PHY_CTRL_RESET      (1u << 15)
 
 /* TX 拼包缓冲。普通帧最长 16288 字节（单个描述符上限，第 3.3.3 节），
@@ -313,6 +340,7 @@ struct e1000 {
 
     struct e1000_tx tx;
     uint8_t  rx_frame[E1000_RX_BUF];
+    bool     rx_waiting;           /* 后端手里有一帧在等空闲描述符，已计入 RNBC */
 
     uint32_t warned;               /* warn_once 的位图，见 e1000.c */
     uint8_t  reg_warned[E1000_NREGS / 8];
